@@ -11,7 +11,6 @@ use super::{read_u16, read_u32, read_u64};
 use crate::error::{Error, Result};
 
 pub const RECORD_MAGIC: [u8; 4] = *b"FILE";
-pub const CORRUPT_MAGIC: [u8; 4] = *b"BAAD";
 pub const FLAG_IN_USE: u16 = 0x0001;
 pub const FLAG_DIRECTORY: u16 = 0x0002;
 

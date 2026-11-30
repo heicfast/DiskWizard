@@ -194,7 +194,7 @@ mod tests {
         c[6] = 0;
         c[7] = 0;
         c[8..16].copy_from_slice(&5u64.to_le_bytes());
-        c[16..24].copy_from_slice(&super::super::make_reference(9, 1).to_le_bytes());
+        c[16..24].copy_from_slice(&(9u64 | (1u64 << 48)).to_le_bytes()); // record 9, seq 1
         c[24..26].copy_from_slice(&2u16.to_le_bytes());
         let entries = parse_attr_list(&c).unwrap();
         assert_eq!(entries.len(), 1);

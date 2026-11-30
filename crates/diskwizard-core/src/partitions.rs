@@ -74,7 +74,6 @@ fn parse_mbr(sector: &[u8], ss: u64) -> Vec<PartitionEntry> {
     let mut out = Vec::new();
     for i in 0..4usize {
         let base = 446 + i * 16;
-        let status = sector[base];
         let ptype = sector[base + 4];
         let Some(start) = read_u32_opt(sector, base + 8) else {
             continue;
@@ -92,7 +91,6 @@ fn parse_mbr(sector: &[u8], ss: u64) -> Vec<PartitionEntry> {
         if ptype == 0x05 || ptype == 0x0F {
             continue;
         }
-        let _ = status;
         out.push(PartitionEntry {
             index: i,
             style: PartitionStyle::Mbr,
@@ -113,9 +111,9 @@ fn parse_gpt(device: &dyn Device, ss: u64) -> Result<Vec<PartitionEntry>> {
     if &header[0..8] != b"EFI PART" {
         return Err(Error::parse("GPT header signature missing", 1));
     }
-    let entries_lba = read_u64_le(&header, 72)?;
-    let num_entries = read_u32_le(&header, 80)? as usize;
-    let entry_size = read_u32_le(&header, 84)? as usize;
+    let entries_lba = crate::ntfs::read_u64(&header, 72)?;
+    let num_entries = crate::ntfs::read_u32(&header, 80)? as usize;
+    let entry_size = crate::ntfs::read_u32(&header, 84)? as usize;
     if num_entries > GPT_MAX_ENTRIES {
         return Err(Error::parse("GPT entry count beyond bound", 80));
     }
@@ -139,8 +137,8 @@ fn parse_gpt(device: &dyn Device, ss: u64) -> Result<Vec<PartitionEntry>> {
         if type_id == "00000000-0000-0000-0000-000000000000" {
             continue;
         }
-        let start = read_u64_le(e, 32)?;
-        let end = read_u64_le(e, 40)?;
+        let start = crate::ntfs::read_u64(e, 32)?;
+        let end = crate::ntfs::read_u64(e, 40)?;
         if end < start {
             return Err(Error::parse("GPT entry end LBA below start", 40));
         }
@@ -195,17 +193,14 @@ fn guid_le(buf: &[u8], off: usize) -> String {
     let d3 = u16::from_le_bytes([buf[off + 6], buf[off + 7]]);
     let d4 = &buf[off + 8..off + 16];
     format!(
-        "{d1:08x}-{d2:04x}-{d3:04x}-{}-{}",
-        hex_byte_pair(d4[0], d4[1]),
+        "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{}",
+        d4[0],
+        d4[1],
         d4[2..8]
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     )
-}
-
-fn hex_byte_pair(a: u8, b: u8) -> String {
-    format!("{a:02x}{b:02x}")
 }
 
 fn read_u32_opt(buf: &[u8], off: usize) -> Option<u32> {
@@ -219,14 +214,6 @@ fn read_u32_opt(buf: &[u8], off: usize) -> Option<u32> {
     } else {
         None
     }
-}
-
-fn read_u32_le(buf: &[u8], off: usize) -> Result<u32> {
-    crate::ntfs::read_u32(buf, off)
-}
-
-fn read_u64_le(buf: &[u8], off: usize) -> Result<u64> {
-    crate::ntfs::read_u64(buf, off)
 }
 
 #[cfg(test)]

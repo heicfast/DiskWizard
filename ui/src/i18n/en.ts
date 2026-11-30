@@ -2,7 +2,7 @@
 
 export const en = {
   app: {
-    name: 'EaseUS Data Recovery Wizard Free',
+    name: 'DiskWizard',
   },
   about: {
     subtitle: 'Build and runtime information — every row comes from the data source.',
@@ -20,7 +20,7 @@ export const en = {
   activation: {
     open: 'Activate license',
     buyPill: 'Buy Now',
-    title: 'Activate EaseUS Data Recovery Wizard',
+    title: 'Activate DiskWizard',
     description: 'Enter your license to enjoy full features and unlimited recovery.',
     keyLabel: 'Product key',
     placeholder: 'Enter license code "XXXXX-XXXXX-XXXXX-XXXXX-XXXX..."',

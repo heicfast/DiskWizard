@@ -16,8 +16,6 @@ uuid = { workspace = true }
 # needs beyond core: free space, logical drives, per-disk device numbers.
 windows = { version = "0.62.2", features = [
   "Win32_Storage_FileSystem",
-  "Win32_System_Ioctl",
-  "Win32_Foundation",
 ] }
 
 [dev-dependencies]

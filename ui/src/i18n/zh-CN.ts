@@ -4,7 +4,7 @@ import type { TranslationSchema } from './en';
 
 export const zhCN: TranslationSchema = {
   app: {
-    name: 'EaseUS Data Recovery Wizard Free',
+    name: 'DiskWizard',
   },
   about: {
     subtitle: '构建与运行信息——每一项都来自数据源。',
@@ -22,7 +22,7 @@ export const zhCN: TranslationSchema = {
   activation: {
     open: '激活许可证',
     buyPill: '立即购买',
-    title: '激活 EaseUS Data Recovery Wizard',
+    title: '激活 DiskWizard',
     description: '输入您的许可证代码以解锁全部功能与无限恢复额度。',
     keyLabel: '产品密钥',
     placeholder: '请输入许可证代码 "XXXXX-XXXXX-XXXXX-XXXXX-XXXX..."',

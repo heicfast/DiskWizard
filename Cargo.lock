@@ -587,7 +587,6 @@ dependencies = [
 name = "diskwizard-app"
 version = "0.1.0"
 dependencies = [
- "diskwizard-core",
  "diskwizard-ipc",
  "serde",
  "serde_json",

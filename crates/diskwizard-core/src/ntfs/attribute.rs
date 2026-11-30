@@ -6,13 +6,8 @@ use super::{read_u16, read_u32, read_u64};
 use crate::error::{Error, Result};
 
 pub const ATTR_STANDARD_INFORMATION: u32 = 0x10;
-pub const ATTR_ATTRIBUTE_LIST: u32 = 0x20;
 pub const ATTR_FILE_NAME: u32 = 0x30;
-pub const ATTR_VOLUME_NAME: u32 = 0x60;
-pub const ATTR_VOLUME_INFORMATION: u32 = 0x70;
 pub const ATTR_DATA: u32 = 0x80;
-pub const ATTR_INDEX_ROOT: u32 = 0x90;
-pub const ATTR_INDEX_ALLOCATION: u32 = 0xA0;
 pub const ATTR_BITMAP: u32 = 0xB0;
 
 pub const ATTR_FLAG_COMPRESSED: u16 = 0x0001;
@@ -60,9 +55,6 @@ pub struct Attribute {
 impl Attribute {
     pub fn is_unnamed(&self) -> bool {
         self.name.is_none()
-    }
-    pub fn name_is(&self, want: &str) -> bool {
-        self.name.as_deref() == Some(want)
     }
 }
 

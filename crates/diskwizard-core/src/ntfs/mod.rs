@@ -23,25 +23,12 @@ use crate::error::{Error, Result};
 use std::sync::Arc;
 
 pub const ROOT_RECORD: u64 = 5;
-pub const MFT_RECORD: u64 = 0;
-pub const MFTMIRR_RECORD: u64 = 1;
-pub const LOGFILE_RECORD: u64 = 2;
-pub const VOLUME_RECORD: u64 = 3;
-pub const ATTRDEF_RECORD: u64 = 4;
 pub const BITMAP_RECORD: u64 = 6;
 
 /// MFT record reference: low 48 bits record number, high 16 sequence
 /// (REF-FORENSIC.md — TSK; REF-NTFS-DEEP.md — parent-ref decoding).
 pub fn record_number(reference: u64) -> u64 {
     reference & 0x0000_FFFF_FFFF_FFFF
-}
-
-pub fn sequence_of(reference: u64) -> u16 {
-    (reference >> 48) as u16
-}
-
-pub fn make_reference(record: u64, sequence: u16) -> u64 {
-    (record & 0x0000_FFFF_FFFF_FFFF) | ((sequence as u64) << 48)
 }
 
 /// NTFS timestamps: 100ns units since 1601-01-01 UTC (PLATFORM-DOCS.md §3).

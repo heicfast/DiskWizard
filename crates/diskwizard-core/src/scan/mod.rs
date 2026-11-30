@@ -145,7 +145,7 @@ pub fn quick_scan(
         let in_use = record::parse_header(&buf)
             .map(|h| h.in_use)
             .unwrap_or(false);
-        let (node, live) = match node_from_record(volume, n, &buf, bitmap.as_ref()) {
+        let (node, live) = match node_from_record(n, &buf, bitmap.as_ref()) {
             Some(v) => v,
             None => {
                 if in_use {
@@ -176,7 +176,6 @@ pub fn quick_scan(
 }
 
 fn node_from_record(
-    _volume: &NtfsVolume,
     n: u64,
     buf: &[u8],
     bitmap: Option<&ClusterBitmap>,
@@ -264,13 +263,7 @@ fn node_from_record(
     let confidence = if hdr.in_use {
         Confidence::High
     } else {
-        confidence_for(
-            hdr.is_directory,
-            runs.as_deref(),
-            resident.is_some(),
-            sparse,
-            bitmap,
-        )
+        confidence_for(runs.as_deref(), resident.is_some(), sparse, bitmap)
     };
     let live = hdr.in_use;
     Some((
@@ -297,7 +290,6 @@ fn node_from_record(
 /// viability against $Bitmap; sparse/compressed files cannot be reconstructed
 /// from raw runs in this phase.
 fn confidence_for(
-    _is_directory: bool,
     runs: Option<&[DataRun]>,
     resident: bool,
     sparse: bool,

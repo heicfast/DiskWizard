@@ -560,14 +560,14 @@ describe('MockConnector — health & repair', () => {
   });
 });
 
-describe("Tauri adapter (real bridge)", () => {
-  it("fails typed outside the Tauri runtime instead of pretending", async () => {
+describe('Tauri adapter (real bridge)', () => {
+  it('fails typed outside the Tauri runtime instead of pretending', async () => {
     const c = createTauriConnector();
     await expect(c.devices.listDevices()).rejects.toMatchObject({
-      code: "not-implemented",
+      code: 'not-implemented',
     });
     await expect(c.system.getAppInfo()).rejects.toMatchObject({
-      code: "not-implemented",
+      code: 'not-implemented',
     });
   });
 });

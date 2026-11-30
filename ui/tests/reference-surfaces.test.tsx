@@ -35,7 +35,7 @@ afterEach(() => {
 describe('reference UI surfaces and sidebar', () => {
   it('renders the 3-section sidebar and header without any simulator badge', () => {
     wrap(<WizardShell />);
-    expect(screen.getByText('EaseUS Data Recovery Wizard Free')).toBeVisible();
+    expect(screen.getByText('DiskWizard')).toBeVisible();
     expect(screen.queryByText(/built-in simulator/i)).toBeNull();
     expect(screen.getByText('Hardware Disk')).toBeVisible();
     expect(screen.getByText('SD Card')).toBeVisible();
@@ -52,9 +52,7 @@ describe('reference UI surfaces and sidebar', () => {
 
   it('renders the Activate dialog with Paste bubble, Activate CTA, and Buy a License Now button', async () => {
     wrap(<ActivationDialog open onOpenChange={() => undefined} />);
-    expect(
-      await screen.findByRole('dialog', { name: /activate easeus data recovery wizard/i }),
-    ).toBeVisible();
+    expect(await screen.findByRole('dialog', { name: /activate diskwizard/i })).toBeVisible();
     expect(screen.getByText('Paste')).toBeVisible();
     expect(screen.getByRole('button', { name: /^activate$/i })).toBeVisible();
     expect(screen.getByRole('button', { name: /buy a license now/i })).toBeVisible();

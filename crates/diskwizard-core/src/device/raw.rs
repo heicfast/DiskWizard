@@ -29,7 +29,7 @@ use windows::Win32::System::Ioctl::{
     IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_QUERY_PROPERTY,
     STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
 };
-use windows::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
+use windows::Win32::System::IO::DeviceIoControl;
 
 /// SAFETY invariant: a Windows HANDLE is a kernel object handle; reads via
 /// ReadFileW are thread-safe. Windows file handles do not carry thread
@@ -271,13 +271,4 @@ pub fn enumerate_physical_drives() -> Result<Vec<DeviceDescriptor>> {
         }
     }
     Ok(out)
-}
-
-// Compile-time reference for the overlapped reader structure deferred to the
-// roadmap (documented design; requires on-device measurement):
-// OVERLAPPED-based sliding window with N outstanding ReadFileW calls, events
-// + WaitForMultipleObjects, completion-driven refill.
-#[allow(dead_code)]
-fn _overlapped_shape_note() -> Option<OVERLAPPED> {
-    None
 }
