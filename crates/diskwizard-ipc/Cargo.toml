@@ -21,4 +21,4 @@ windows = { version = "0.62.2", features = [
 [dev-dependencies]
 sha2 = { workspace = true }
 hex = { workspace = true }
-diskwizard-testkit = { path = "../diskwizard-testkit" }
+diskwizard-testkit = { path = "../diskwizard-testkit", version = "0.1.0" }

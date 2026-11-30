@@ -17,6 +17,11 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release
+      - name: Licenses + advisories (cargo-deny)
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny --version
+          cargo deny check
   windows:
     # src-tauri (Tauri) needs webkit2gtk system libs unavailable in the Linux
     # container, so the full-workspace build is exercised on Windows (e2e.yml

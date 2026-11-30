@@ -25,4 +25,4 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
-diskwizard-testkit = { path = "../diskwizard-testkit" }
+diskwizard-testkit = { path = "../diskwizard-testkit", version = "0.1.0" }

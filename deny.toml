@@ -1,0 +1,55 @@
+# cargo-deny configuration — licenses + advisories (CONTRIBUTING.md gates).
+# Run: cargo deny check
+
+[graph]
+# Check the full workspace the same way CI does; src-tauri is a member.
+all-features = true
+
+[advisories]
+# Deny known-vulnerable dependency versions. The database is fetched from
+# the RustSec advisory DB at check time.
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# The engine is MIT (LICENSE). Allow the permissive licenses that appear in
+# the dependency tree; deny anything copyleft or unreviewed.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+  "CC0-1.0",
+  "0BSD",
+  # MPL-2.0 arrives transitively via tauri/wry (selectors <- dom_query).
+  # File-level copyleft: modifications to MPL-covered FILES must be shared;
+  # it does not extend to the linking application. We ship them unmodified
+  # from crates.io, so the obligation is attribution + license text —
+  # the same assessment every Tauri application ships under. Reviewed
+  # 2026-12-01 in the production-hardening session.
+  "MPL-2.0",
+]
+confidence-threshold = 0.93
+
+[bans]
+# Duplicated versions are warnings, not failures (ecosystem reality);
+# multiple-versions = "warn" is the honest setting.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# Everything must come from crates.io or the local workspace.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

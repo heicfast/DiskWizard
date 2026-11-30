@@ -5,7 +5,7 @@
   "identifier": "com.heicfast.diskwizard",
   "build": {
     "beforeDevCommand": "pnpm --dir ../ui dev",
-    "devUrl": "http://localhost:5173",
+    "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm --dir ../ui install && pnpm --dir ../ui build",
     "frontendDist": "../ui/dist"
   },

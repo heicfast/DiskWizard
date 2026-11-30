@@ -19,4 +19,4 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 # diskwizard-core intentionally NOT a direct dependency: the shell talks only
 # to diskwizard-ipc (the typed bridge); the engine never leaks past it.
-diskwizard-ipc = { path = "../crates/diskwizard-ipc" }
+diskwizard-ipc = { path = "../crates/diskwizard-ipc", version = "0.1.0" }

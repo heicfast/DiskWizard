@@ -23,7 +23,7 @@ pnpm test:coverage    # unit tests with enforced v8 coverage thresholds
 pnpm e2e              # 12 Playwright e2e tests (serves dist/ via preview)
 pnpm visual:compare   # verify captured e2e step screenshots against corpus geometry
 pnpm build            # production bundle (budget-gated)
-pnpm tauri dev        # full Tauri shell (needs Rust toolchain)
+cargo tauri dev       # full product shell from the repo root (needs Rust toolchain)
 pnpm tauri build      # NSIS installer (unsigned; see release workflow)
 ```
 
