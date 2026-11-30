@@ -144,3 +144,24 @@ Work Log:
 
 Stage Summary:
 - (in progress — Phase 0 read phase)
+
+---
+
+## Task ID: 8
+Agent: main agent (Z.ai) — continuation of Task ID 5's session ("real-device E2E + UI bridge"); this entry closes the worklog gap Task 6 noted (the session was mid-flight when that entry was written).
+Task: Realistic Windows device-level E2E with virtual drives + the T15 UI connector→IPC bridge.
+
+Work Log:
+- Sandbox was fully recycled mid-session; everything was recovered from GitHub (the pushed history was the source of truth) — toolchain reinstalled, repo re-cloned at a70511a.
+- Partition layer (9f75bda): MBR+GPT parse + NTFS boot probe + device::OffsetDevice; unused-record classification (real volumes' zero-filled MFT slots are unused, not corrupt); testkit bitmap sized for real multi-cluster volumes; dw-e2e runner (seed/plan/scan/recover, exit-code-enforced manifest expectations) — locally validated 11/11 byte-identical through the partition layer.
+- Real-Windows device E2E (windows-e2e/*.ps1 + device-e2e.yml): FIXED VHDs via diskpart, real NTFS formats, real seeding incl. interleaved fragmentation, real deletions (permanent, recycle-bin via VB FileIO — which WORKS on the headless runner, folder), engine-located MFT record corruption through the detached VHD, quick-format phase, artifacts uploaded.
+- First device-e2e run (46498702569): seeding + ALL deletion scenarios worked; plan failed "MBR signature missing" — REAL ENGINE BUG: RawDevice::read_at never sought (ReadFile consumes the handle pointer; probe(0) advanced it and the partition read returned sector 1). Fixed with SetFilePointerEx before every read (2cfb940) + a permanent raw-device self-check workflow step. This is exactly what real-device validation exists to catch — Linux tests never saw it (ImageDevice always seeks).
+- T15 UI bridge (49d18b4): crates/diskwizard-ipc (Tauri-free, 8 Linux tests: monotonic streamed progress, honest pause/resume/cancel state machine, filter/sort/tree/detail, text/hex preview with bounds, .rsf session roundtrip, recover-all byte-identical vs manifest, collision policies) + 37-command src-tauri shell + real TS adapter (Channels for progress subscriptions, AppError→ConnectorError mapping). Engine: ScanControl (pause), no more zero-size phantom files. UI: tsc clean, 145/145 tests, vite build with VITE_CONNECTOR=tauri (e2e.yml now builds the real connector). Dialog plugin dropped (rfd↔webkit2gtk conflict would break Linux cargo commands) — pickDirectory honestly null; native picker deferred (docs/ROADMAP.md).
+- Fix cycles after that: workflow YAML quote (0s failure, 46499887280), cfg(windows) blind-spot compile errors (Linux clippy cannot see cfg'd-out blocks — Windows clippy caught them in ~1.5 min; 46507742541/46507742833 + 46510053675), self-check path forms (\\?\ verbatim + RawDevice file-geometry fallback via GetFileSizeEx), 6bce36c latest.
+
+CI observations: 9f75bda ci/e2e/fuzz ✓, device-e2e ✗ (pointer bug); 2cfb940 ci/e2e/fuzz ✓, device-e2e ✗ (YAML); 49d18b4 fuzz ✓, ci/e2e/device-e2e ✗ (cfg field + self-check path); 6bce36c: all four workflows in flight at session close — statuses live at github.com/heicfast/DiskWizard/actions.
+
+Stage Summary:
+- Done: partition layer, real-Windows device E2E (with one real engine bug found+fixed by it), the full 35-op UI bridge to the real engine, pause support, docs/ROADMAP.md updated to reality.
+- Not verified at close: the final CI runs (6bce36c) were in flight; if any is red, its log is the next session's first input. The parallel benchmarking session (Task 6/7) owns metrics/baselines — this session deliberately did not touch that scope.
+- Deferred (scoped in docs/ROADMAP.md): deep scan, $ATTRIBUTE_LIST following, native folder picker, overlapped reader.
