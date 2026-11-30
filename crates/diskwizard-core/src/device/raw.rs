@@ -21,8 +21,8 @@ use std::path::PathBuf;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, ReadFile, SetFilePointerEx, FILE_BEGIN, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
     PropertyStandardQuery, StorageAccessAlignmentProperty, DISK_GEOMETRY_EX,
@@ -97,9 +97,24 @@ impl RawDevice {
                 offset as usize,
             ));
         }
-        // SAFETY: `handle` is a valid owned read-only file handle; `buf` is a
-        // valid writable slice; synchronous read (no OVERLAPPED). windows 0.62
-        // ReadFile takes the buffer as a slice — the length is part of it.
+        // Every read seeks absolutely: ReadFile consumes the handle's file
+        // pointer, and engine access is NOT sequential (boot probe at 0,
+        // partition tables, then MFT extents). Found on real-device
+        // validation (run 46498702569): the boot probe advanced the pointer
+        // and the partition read returned sector 1 instead of sector 0.
+        let signed_offset = i64::try_from(offset)
+            .map_err(|_| Error::parse("read offset beyond i64", offset as usize))?;
+        // SAFETY: valid owned handle; seeking to a sector-aligned offset is
+        // safe on any handle.
+        unsafe {
+            SetFilePointerEx(self.handle, signed_offset, None, FILE_BEGIN).map_err(|e| {
+                Error::Io(std::io::Error::other(format!(
+                    "SetFilePointerEx @ {offset}: {e}"
+                )))
+            })?;
+        }
+        // SAFETY: `buf` is a valid writable slice; synchronous read (no
+        // OVERLAPPED). windows 0.62 ReadFile takes the buffer as a slice.
         let mut read = 0u32;
         let r = unsafe { ReadFile(self.handle, Some(buf), Some(&mut read), None) };
         match r {

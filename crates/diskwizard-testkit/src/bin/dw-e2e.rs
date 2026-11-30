@@ -261,6 +261,22 @@ fn run_seed(args: &[String]) -> std::result::Result<(), String> {
 fn run_plan(args: &[String]) -> std::result::Result<(), String> {
     let device = req_arg(args, "--device")?;
     let dev = open_device(&device).map_err(|e| e.to_string())?;
+    // Diagnostic for real-device debugging: geometry + the actual bytes at
+    // LBA0 (this is how the raw-read pointer bug was first spotted).
+    {
+        let d = dev.descriptor();
+        let mut first = vec![0u8; 512];
+        if dev.read_at(0, &mut first).is_ok() {
+            let hex: Vec<String> = first[..64].iter().map(|b| format!("{b:02x}")).collect();
+            println!(
+                "plan: sector_size={} physical={} size={} lba0[0..64]={}",
+                d.sector_size,
+                d.physical_sector_size,
+                d.size,
+                hex.join(" ")
+            );
+        }
+    }
     let mut parts = Vec::new();
     let whole_ntfs = partitions::probe_ntfs(&*dev, 0);
     if !whole_ntfs {
