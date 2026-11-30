@@ -89,7 +89,9 @@ impl RawDevice {
     }
 
     fn aligned_read(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
-        if offset % self.sector as u64 != 0 || buf.len() % self.sector as usize != 0 {
+        if !offset.is_multiple_of(self.sector as u64)
+            || !buf.len().is_multiple_of(self.sector as usize)
+        {
             return Err(Error::parse(
                 "unaligned physical transfer attempted",
                 offset as usize,
@@ -167,7 +169,7 @@ fn query_geometry(handle: windows::Win32::Foundation::HANDLE) -> (u64, u32, u32)
         // first in the output buffer; r2 confirms it fits — copying a POD.
         let desc: STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR =
             unsafe { *(out.as_ptr() as *const STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR) };
-        physical = desc.BytesPerPhysicalSector.max(0);
+        physical = desc.BytesPerPhysicalSector;
     }
     (size, sector, physical)
 }
@@ -194,7 +196,7 @@ impl Device for RawDevice {
             return Err(Error::parse("read beyond end of device", end as usize));
         }
         let start = offset - (offset % ss);
-        let stop = ((end + ss - 1) / ss) * ss;
+        let stop = end.div_ceil(ss) * ss;
         let mut done = offset - start;
         let total = stop - start;
         let mut guard = self
@@ -203,7 +205,7 @@ impl Device for RawDevice {
             .map_err(|_| Error::parse("device scratch lock poisoned", 0))?;
         let mut pos = 0u64;
         while pos < total {
-            let chunk = (total - pos).min(guard.len() as u64) as u64;
+            let chunk = (total - pos).min(guard.len() as u64);
             let chunk = chunk - (chunk % ss);
             if chunk == 0 {
                 break;

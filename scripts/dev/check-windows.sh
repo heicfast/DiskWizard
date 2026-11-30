@@ -70,4 +70,5 @@ printf '[toolchain]\nchannel = "%s"\n' "$PINNED" > "$SCRATCH/rust-toolchain.toml
 cd "$SCRATCH"
 echo "=== cargo check --target $TARGET (scratch: real device sources) ==="
 cargo check --target "$TARGET"
+cargo clippy --target "$TARGET" -- -D warnings
 echo "=== WINDOWS TARGET CHECK: OK ==="
