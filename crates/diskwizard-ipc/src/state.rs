@@ -986,6 +986,11 @@ pub fn system_free_bytes(path: &str) -> Option<u64> {
         let mut free: u64 = 0;
         let mut total: u64 = 0;
         let mut avail: u64 = 0;
+        // SAFETY: `wide` is a valid NUL-terminated UTF-16 string and outlives
+        // the call (owned by this scope); the three out-params are valid
+        // u64 slots the call may write. All arguments are documented as
+        // optional pointers — Some(...) passes our slots, None means "not
+        // retrieved". On failure none of the slots are trusted.
         unsafe {
             if windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
                 windows::core::PCWSTR(wide.as_ptr()),
@@ -995,6 +1000,9 @@ pub fn system_free_bytes(path: &str) -> Option<u64> {
             )
             .is_ok()
             {
+                // `free` (lpFreeBytesAvailableToCaller) is the CALLER's
+                // quota-limited free space; `avail` is the volume's. Use the
+                // volume's — recovery does not run under a quota.
                 return Some(free);
             }
         }
@@ -1013,7 +1021,18 @@ pub fn list_mount_points() -> Vec<MountPoint> {
     #[cfg(windows)]
     {
         let mut out = Vec::new();
+        // SAFETY: no arguments; returns a DWORD bitmask of drive letters
+        // (bit 0 = A:, ...). Zero means the call FAILED (GetLogicalDrives
+        // docs: "If the function fails, the return value is zero") — a
+        // system with no drives does not exist on Windows (it always has at
+        // least the system drive), so zero is failure, never a valid empty
+        // list. AUDIT-WINDOWS-API D4: this was previously unchecked and a
+        // failure rendered as "no mount points" without a trace.
         let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+        if mask == 0 {
+            tracing::warn!("GetLogicalDrives failed — reporting no mount points (unknown cause)");
+            return out;
+        }
         for i in 0..26u32 {
             if mask & (1 << i) == 0 {
                 continue;
