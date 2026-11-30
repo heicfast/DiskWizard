@@ -75,8 +75,8 @@ pub struct MftReader {
 }
 
 impl MftReader {
-    fn data_runs_of_record0(buf: &mut [u8]) -> Result<(Vec<DataRun>, u64)> {
-        record::apply_fixup(buf, 512)?;
+    fn data_runs_of_record0(buf: &mut [u8], sector_size: u16) -> Result<(Vec<DataRun>, u64)> {
+        record::apply_fixup(buf, sector_size)?;
         let hdr = record::parse_header(buf)?;
         let attrs =
             attribute::iterate(buf, hdr.attributes_offset as usize, hdr.used_size as usize)?;
@@ -104,7 +104,7 @@ impl MftReader {
         let mut buf = vec![0u8; rs as usize];
         let primary = (|| -> Result<(Vec<DataRun>, u64)> {
             dev.read_at(boot.mft_lcn * cs, &mut buf)?;
-            Self::data_runs_of_record0(&mut buf)
+            Self::data_runs_of_record0(&mut buf, boot.bytes_per_sector)
         })();
         let (runs, real_size) = match primary {
             Ok(v) => v,
@@ -112,7 +112,7 @@ impl MftReader {
                 tracing::warn!(error = %primary_err, "$MFT bootstrap failed; falling back to $MFTMirr");
                 let mut mirr = vec![0u8; rs as usize];
                 dev.read_at(boot.mftmirr_lcn * cs, &mut mirr)?;
-                Self::data_runs_of_record0(&mut mirr)?
+                Self::data_runs_of_record0(&mut mirr, boot.bytes_per_sector)?
             }
         };
         let total_records = real_size / rs;

@@ -80,11 +80,15 @@ pub fn content_bytes(seed: u64, len: usize) -> Vec<u8> {
     out
 }
 
-fn be_minimal(v: u64) -> Vec<u8> {
-    // Big-endian minimal byte encoding without leading zero bytes.
-    let b = v.to_be_bytes();
-    let first = b.iter().position(|x| *x != 0).unwrap_or(7);
-    b[first..].to_vec()
+fn le_minimal(v: u64) -> Vec<u8> {
+    // Little-endian minimal byte encoding without trailing zero bytes (the
+    // runlist fields are little-endian on real NTFS volumes — see
+    // diskwizard-core runlist.rs module docs; the seeded images must encode
+    // exactly what Windows would, so they can never again diverge from the
+    // real format the way the original big-endian encoder did).
+    let b = v.to_le_bytes();
+    let significant = b.iter().rposition(|x| *x != 0).map(|i| i + 1).unwrap_or(1);
+    b[..significant.max(1)].to_vec()
 }
 
 fn encode_runs(runs: &[(u64, u64)]) -> Vec<u8> {
@@ -96,19 +100,14 @@ fn encode_runs(runs: &[(u64, u64)]) -> Vec<u8> {
         } else {
             *lcn
         };
-        let mut delta_bytes = be_minimal(delta);
-        if delta_bytes.is_empty() {
+        let mut delta_bytes = le_minimal(delta);
+        // Reserve the sign bit: if the most significant byte (the LAST byte
+        // in little-endian) has its high bit set, append a zero byte so the
+        // decoder's sign extension stays positive.
+        if *delta_bytes.last().unwrap() & 0x80 != 0 {
             delta_bytes.push(0);
         }
-        if delta_bytes[0] & 0x80 != 0 {
-            delta_bytes.insert(0, 0); // keep positive sign
-        }
-        let len_bytes = be_minimal(*clusters);
-        let len_bytes = if len_bytes.is_empty() {
-            vec![0]
-        } else {
-            len_bytes
-        };
+        let len_bytes = le_minimal(*clusters);
         out.push(((delta_bytes.len() as u8) << 4) | len_bytes.len() as u8);
         out.extend_from_slice(&len_bytes);
         out.extend_from_slice(&delta_bytes);

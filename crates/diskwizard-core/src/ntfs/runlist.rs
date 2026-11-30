@@ -1,8 +1,21 @@
-//! Runlist decoding: header nibbles are length/offset field sizes; LCN deltas
-//! are signed big-endian; offset-field-size 0 marks a sparse run.
-//! Algorithm re-implemented from TSK ntfs.c (REF-FORENSIC.md) and
-//! ntfs-recover data_runs.rs (REF-NTFS-DEEP.md), with our must-fix list
-//! applied: field-size bounds, run-count bound, checked accumulation.
+//! Runlist decoding: header nibbles are length/offset field sizes; both the
+//! length and the offset fields are LITTLE-ENDIAN (NTFS is a little-endian
+//! format throughout — the runlist fields follow, TSK `ntfs.c:660-718` per
+//! REF-FORENSIC.md §2.4; ntfs-recover `data_runs.rs` per REF-NTFS-DEEP.md
+//! §4.2; mft-rescue `_decode_runlist` per §4.3 — three independent
+//! references agree); the offset field is sign-extended from its top bit
+//! and is a delta relative to the previous run's LCN; offset-field-size 0
+//! marks a sparse run.
+//!
+//! Endianness was wrong until the production-hardening session: the
+//! decoder read big-endian (matching the testkit's big-endian encoder —
+//! every synthetic round-trip passed) and worked on no real volume until
+//! device-e2e ran against a REAL Windows-formatted NTFS VHD (phase 1 at
+//! 9011918: "scan failed: runlist error: negative absolute LCN" — a
+//! big-endian read of a little-endian field is garbage whenever the
+//! field's low byte has its high bit set). Fixed here: little-endian
+//! fields everywhere, verified against all three cited references; the
+//! encoder writes little-endian to match the real format.
 
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -17,13 +30,14 @@ pub struct DataRun {
     pub clusters: u64,
 }
 
-fn read_be(buf: &[u8], off: usize, n: usize) -> Result<u64> {
+/// Read `n` little-endian bytes as an unsigned value.
+fn read_le(buf: &[u8], off: usize, n: usize) -> Result<u64> {
     if off.checked_add(n).is_none_or(|e| e > buf.len()) {
         return Err(Error::Runlist("run field truncated"));
     }
     let mut v: u64 = 0;
     for i in 0..n {
-        v = (v << 8) | buf[off + i] as u64;
+        v |= (buf[off + i] as u64) << (i * 8);
     }
     Ok(v)
 }
@@ -50,7 +64,7 @@ pub fn decode(buf: &[u8]) -> Result<Vec<DataRun>> {
         if off_size > 8 {
             return Err(Error::Runlist("run offset field size out of 0..=8"));
         }
-        let clusters = read_be(buf, off, len_size)?;
+        let clusters = read_le(buf, off, len_size)?;
         if clusters == 0 {
             return Err(Error::Runlist("zero-length run"));
         }
@@ -58,9 +72,10 @@ pub fn decode(buf: &[u8]) -> Result<Vec<DataRun>> {
         let lcn_field = if off_size == 0 {
             None
         } else {
-            let raw = read_be(buf, off, off_size)? as i128;
+            // Little-endian signed field: sign-extend from the top bit of
+            // the field's most significant (last) byte.
+            let raw = read_le(buf, off, off_size)? as i128;
             off += off_size;
-            // Sign-extend the most significant byte of the field.
             let bits = (off_size * 8) as u32;
             let sign_bit = 1i128 << (bits - 1);
             let delta = if (raw & sign_bit) != 0 {
@@ -155,6 +170,25 @@ mod tests {
     }
 
     #[test]
+    fn multi_byte_fields_are_little_endian() {
+        // Length 0x0100 = 256 clusters (2-byte LE field: 00 01), delta
+        // +0x0C80 = 3200 (2-byte LE field: 80 0C — a low byte with its high
+        // bit set, exactly the real-volume failure shape: device-e2e phase 1
+        // at 9011918 read such fields big-endian, got 0x800C, sign-extended
+        // it to a negative LCN, and the whole scan failed on a volume
+        // Windows itself had just formatted).
+        let runs = decode(&[0x22, 0x00, 0x01, 0x80, 0x0C, 0]).unwrap();
+        assert_eq!(
+            runs,
+            vec![DataRun {
+                vcn: 0,
+                lcn: Some(3200),
+                clusters: 256
+            }]
+        );
+    }
+
+    #[test]
     fn negative_delta_run() {
         // delta 0xF0 sign-extends to -16: 5 - 16 < 0 -> whole runlist rejected
         assert!(decode(&[0x11, 4, 5, 0x11, 4, 0xF0]).is_err());
@@ -164,6 +198,16 @@ mod tests {
     fn negative_delta_overall() {
         // delta -16 from LCN 5 → negative absolute → must be rejected
         assert!(decode(&[0x11, 4, 5, 0x11, 1, 0xF0]).is_err());
+    }
+
+    #[test]
+    fn multi_byte_negative_delta_sign_extends_from_top_bit() {
+        // 2-byte LE offset field F0 FF = 0xFFF0 → sign-extend from bit 15 →
+        // -16; LCN 5 - 16 < 0 → rejected. (Header 0x21: len 1 byte, off 2.)
+        assert!(decode(&[0x21, 4, 0xF0, 0xFF, 0]).is_err());
+        // Same negative delta from a big enough base stays valid: 33 - 16.
+        let runs = decode(&[0x11, 4, 33, 0x21, 1, 0xF0, 0xFF, 0]).unwrap();
+        assert_eq!(runs[1].lcn, Some(33 - 16));
     }
 
     #[test]
