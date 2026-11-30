@@ -1,5 +1,8 @@
 [workspace]
 resolver = "2"
+# The cargo-fuzz project builds with a nightly toolchain and sanitizer flags;
+# it must stay OUTSIDE the workspace (its own build universe).
+exclude = ["crates/diskwizard-core/fuzz"]
 members = ["crates/diskwizard-core", "crates/diskwizard-testkit", "src-tauri"]
 # Linux containers in CI cannot build src-tauri (needs webkit2gtk system libs);
 # default members are the pure-Rust engine + testkit. Windows CI (e2e.yml) builds

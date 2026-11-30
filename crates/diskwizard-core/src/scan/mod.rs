@@ -332,7 +332,7 @@ pub fn build_paths(nodes: Vec<FileNode>) -> (Vec<PathEntry>, TreeStats) {
         let node = by_record.get(&record).cloned().unwrap();
         match path {
             Ok(p) => {
-                // resolve_path returns the full path INCLUDING this nodes own
+                // resolve_path returns the full path INCLUDING this node's own
                 // name; the root record resolves to "" and is not emitted.
                 if !p.is_empty() && record != ROOT_RECORD {
                     stats.resolved += 1;

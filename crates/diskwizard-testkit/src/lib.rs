@@ -189,7 +189,7 @@ fn attr_nonres_data(runs: &[(u64, u64)], allocated: u64, real: u64, init: u64, i
 }
 
 /// $Bitmap data must use attribute type 0xB0 ($BITMAP), not $DATA — the
-/// engine$SingleQuote$s ClusterBitmap looks for the typed attribute.
+/// engine's ClusterBitmap looks for the typed attribute.
 fn attr_nonres_bitmap(
     runs: &[(u64, u64)],
     allocated: u64,
