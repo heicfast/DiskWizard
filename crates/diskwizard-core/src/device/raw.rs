@@ -19,17 +19,17 @@ use super::{Device, DeviceDescriptor};
 use crate::error::{Error, Result};
 use std::path::PathBuf;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, GENERIC_READ};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, GENERIC_READ, OPEN_EXISTING,
+    CreateFileW, ReadFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
-    DeviceIoControl, DISK_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
-    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_PROPERTY_ID,
-    STORAGE_PROPERTY_QUERY, STORAGE_QUERY_TYPE,
+    PropertyStandardQuery, StorageAccessAlignmentProperty, DISK_GEOMETRY_EX,
+    IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_QUERY_PROPERTY,
+    STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
 };
-use windows::Win32::System::IO::OVERLAPPED;
+use windows::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
 
 /// SAFETY invariant: a Windows HANDLE is a kernel object handle; reads via
 /// ReadFileW are thread-safe. Windows file handles do not carry thread
@@ -96,23 +96,15 @@ impl RawDevice {
             ));
         }
         // SAFETY: `handle` is a valid owned read-only file handle; `buf` is a
-        // valid writable slice of exactly `buf.len()` bytes; synchronous read
-        // (no OVERLAPPED). Kernel writes at most `buf.len()` bytes into it.
+        // valid writable slice; synchronous read (no OVERLAPPED). windows 0.62
+        // ReadFile takes the buffer as a slice — the length is part of it.
         let mut read = 0u32;
-        let r = unsafe {
-            ReadFileW(
-                self.handle,
-                buf.as_mut_ptr(),
-                buf.len() as u32,
-                Some(&mut read),
-                None,
-            )
-        };
+        let r = unsafe { ReadFile(self.handle, Some(buf), Some(&mut read), None) };
         match r {
             Ok(()) if read as usize == buf.len() => Ok(()),
             Ok(()) => Err(Error::parse("short read from raw device", offset as usize)),
             Err(e) => Err(Error::Io(std::io::Error::other(format!(
-                "ReadFileW @ {offset}: {e}"
+                "ReadFile @ {offset}: {e}"
             )))),
         }
     }
@@ -149,8 +141,10 @@ fn query_geometry(handle: windows::Win32::Foundation::HANDLE) -> (u64, u32, u32)
     let mut physical = 0u32;
     // SAFETY: POD query struct; a zeroed AdditionalParameters array is valid.
     let mut query: STORAGE_PROPERTY_QUERY = unsafe { std::mem::zeroed() };
-    query.PropertyId = STORAGE_PROPERTY_ID::StorageAccessAlignmentProperty;
-    query.QueryType = STORAGE_QUERY_TYPE::PropertyStandardQuery;
+    // windows 0.62 exposes these as free constants — STORAGE_PROPERTY_ID(6)
+    // and STORAGE_QUERY_TYPE(0) — not as enum members.
+    query.PropertyId = StorageAccessAlignmentProperty;
+    query.QueryType = PropertyStandardQuery;
     let mut out = [0u8; 256];
     let mut r2 = 0u32;
     // SAFETY: query buffer is a valid POD struct; out buffer is 256 bytes
