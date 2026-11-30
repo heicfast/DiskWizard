@@ -555,7 +555,13 @@ fn run_recover_cmd(args: &[String]) -> std::result::Result<usize, String> {
                     let mut matched = false;
                     let mut last_err = None;
                     for (record, path_here) in state.paths.iter() {
-                        if !path_here.contains("$Recycle.Bin") {
+                        // NTFS names are case-insensitive: the runner created
+                        // the folder as "$RECYCLE.BIN" while the reference
+                        // spelled it "$Recycle.Bin" — match case-insensitively
+                        // (found in the phase-1 artifact of run 46529066159:
+                        // the $R twin existed and matched by size, but the
+                        // case-sensitive contains() never found it).
+                        if !path_here.to_lowercase().contains("$recycle.bin") {
                             continue;
                         }
                         let Some(node) = node_by_record(*record) else {

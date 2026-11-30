@@ -37,6 +37,19 @@ function New-DwVhd {
     [Parameter(Mandatory)][ValidateSet('MBR', 'GPT')][string]$PartitionStyle,
     [Parameter(Mandatory)][string]$DriveLetter
   )
+  # TRIM on delete would defeat the entire deleted-file-recovery
+  # validation: the runner's NTFS sends UNMAP for freed clusters, the VHD
+  # stack deallocates those pages in the backing file, and every deleted
+  # file's extents read back as zeros — proven in the phase-1 artifact of
+  # run 46529066159 (every deleted non-resident file recovered as
+  # exactly-sized zero buffers while every live file was byte-identical;
+  # the resident 100 B file survived because resident data lives in the
+  # MFT record). disabledeletenotify stops Windows from sending trims for
+  # deletions after the switch (fsutil behavior docs) — the harness must
+  # guarantee the on-disk state is the state the manifest expects.
+  fsutil behavior set disabledeletenotify 1 | Out-Null
+  $trimState = (fsutil behavior query disabledeletenotify) -join ' '
+  Write-Host "phase: delete-trim disabled for the VHD lifecycle ($trimState)"
   if (Test-Path $VhdPath) { Remove-Item -Path $VhdPath -Force }
   $dir = Split-Path $VhdPath -Parent
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
