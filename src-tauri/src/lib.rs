@@ -1,73 +1,99 @@
-//! Tauri 2 shell: thin, typed IPC surface over diskwizard-core.
+//! Tauri 2 shell: thin, typed IPC over the real engine.
 //!
 //! Contract source of truth: ui/src/connector/contract.ts (the UI's
-//! RecoveryConnector; see worklog/UI-SURFACE.md). Commands here are the
-//! request/response surface; high-frequency streaming (scan progress, result
-//! batches) belongs on `tauri::ipc::Channel<T>` (Tauri 2 docs: events are not
-//! for high throughput — Channels are). The full connector bridge is tracked
-//! in worklog.md remaining-scope; what exists here is real and typed — no
-//! mock, no simulated data.
+//! `RecoveryConnector`; worklog/UI-SURFACE.md). All bridge logic lives in
+//! the `diskwizard-ipc` crate (Tauri-free, tested on Linux against seeded
+//! images); this shell only adapts `#[tauri::command]`s and
+//! `tauri::ipc::Channel<T>` sinks. Commands are the request/response surface;
+//! Channels are the Tauri-2-correct primitive for the high-frequency scan
+//! and recovery progress streams — not events, not polling. No mock, no
+//! simulated data, anywhere in this shell.
 
-use serde::Serialize;
+mod commands;
 
-#[derive(Serialize)]
-pub struct AppInfo {
-    name: &'static str,
-    version: &'static str,
-    engine: &'static str,
-}
+use diskwizard_ipc::AppState;
+use std::sync::Arc;
 
-/// Deterministic error surface mapped from the engine's error type
-/// (worklog/BUILD-PLAN.md §4). Serialized as {kind, message}.
+/// Deterministic error surface mapped from the bridge's `IpcError`
+/// (worklog/BUILD-PLAN.md §4). Serialized as `{kind, code, message}`.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
-    #[error("{0}")]
-    Engine(String),
-    #[error("not available on this platform: {0}")]
-    NotAvailable(String),
+    #[error("{1}")]
+    Ipc(String, String),
 }
 
-impl From<diskwizard_core::Error> for AppError {
-    fn from(e: diskwizard_core::Error) -> Self {
-        AppError::Engine(e.to_string())
+impl From<diskwizard_ipc::IpcError> for AppError {
+    fn from(e: diskwizard_ipc::IpcError) -> Self {
+        AppError::Ipc(e.code, e.message)
     }
 }
 
-impl Serialize for AppError {
+impl serde::Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let kind = match self {
-            AppError::Engine(_) => "engine",
-            AppError::NotAvailable(_) => "not-available",
+        let (code, message) = match self {
+            AppError::Ipc(code, message) => (code, message),
         };
-        let mut st = s.serialize_struct("AppError", 2)?;
-        st.serialize_field("kind", kind)?;
-        st.serialize_field("message", &self.to_string())?;
+        let mut st = s.serialize_struct("AppError", 3)?;
+        st.serialize_field("kind", "ipc")?;
+        st.serialize_field("code", code)?;
+        st.serialize_field("message", message)?;
         st.end()
     }
-}
-
-#[tauri::command]
-fn get_app_info() -> AppInfo {
-    AppInfo {
-        name: "DiskWizard",
-        version: env!("CARGO_PKG_VERSION"),
-        engine: "diskwizard-core (ntfs, pure rust)",
-    }
-}
-
-/// Real device enumeration through the engine device layer. On Windows this
-/// probes `\\.\PhysicalDriveN`; on non-Windows it returns an empty list (the
-/// honest platform state — no simulated devices ever).
-#[tauri::command]
-fn list_devices() -> Result<Vec<diskwizard_core::device::DeviceDescriptor>, AppError> {
-    diskwizard_core::device::list_devices().map_err(AppError::from)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_app_info, list_devices])
+        .setup(|app| {
+            use tauri::Manager;
+            let dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            std::fs::create_dir_all(&dir)?;
+            app.manage(Arc::new(AppState::new(dir.join("sessions"))));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_devices,
+            commands::get_device_info,
+            commands::refresh_devices,
+            commands::start_scan,
+            commands::pause_scan,
+            commands::resume_scan,
+            commands::cancel_scan,
+            commands::get_scan_state,
+            commands::subscribe_scan_progress,
+            commands::unsubscribe_scan_progress,
+            commands::get_result_tree,
+            commands::query_results,
+            commands::get_node_detail,
+            commands::count_results,
+            commands::request_preview,
+            commands::get_thumbnail,
+            commands::save_session,
+            commands::list_sessions,
+            commands::load_session,
+            commands::get_session_meta,
+            commands::start_recovery,
+            commands::cancel_recovery,
+            commands::get_recovery_state,
+            commands::get_recovery_items,
+            commands::subscribe_recovery_progress,
+            commands::get_recovery_report,
+            commands::get_health,
+            commands::dry_run_repair,
+            commands::apply_repair,
+            commands::get_undo_log,
+            commands::undo_repairs,
+            commands::get_driver_status,
+            commands::get_app_info,
+            commands::validate_destination,
+            commands::pick_directory,
+            commands::list_mount_points,
+            commands::open_path,
+        ])
         .run(tauri::generate_context!())
         .expect("tauri runtime failed to start");
 }

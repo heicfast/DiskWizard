@@ -68,6 +68,11 @@ impl ClusterBitmap {
     }
 
     /// `None` = beyond the loaded bitmap.
+    /// Count of allocated clusters (popcount over the loaded bitmap bytes).
+    pub fn allocated_count(&self) -> u64 {
+        self.bits.iter().map(|b| b.count_ones() as u64).sum()
+    }
+
     pub fn is_allocated(&self, cluster: u64) -> Option<bool> {
         let byte = (cluster / 8) as usize;
         if byte >= self.bits.len() {

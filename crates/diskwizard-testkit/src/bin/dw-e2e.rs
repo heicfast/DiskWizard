@@ -21,13 +21,12 @@ use diskwizard_core::device::{Device, DeviceDescriptor, ImageDevice, OffsetDevic
 use diskwizard_core::ntfs::NtfsVolume;
 use diskwizard_core::partitions::{self, PartitionEntry};
 use diskwizard_core::recover::recover_file;
-use diskwizard_core::scan::{build_paths, quick_scan, FileNode, ScanCallbacks};
+use diskwizard_core::scan::{build_paths, quick_scan, FileNode, ScanCallbacks, ScanControl};
 use diskwizard_core::{Error, Result};
 use serde::Serialize;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -137,13 +136,13 @@ fn run_scan(dev: Arc<dyn Device>, prefer: Option<usize>) -> Result<ScanState> {
     let (volume_dev, partition) = resolve_volume(dev, prefer)?;
     let volume = NtfsVolume::open(volume_dev)?;
     let started = Instant::now();
-    let cancel = AtomicBool::new(false);
+    let control = ScanControl::new();
     let mut nodes: Vec<FileNode> = Vec::new();
     let mut cbs = ScanCallbacks {
         on_node: &mut |n: FileNode| nodes.push(n),
         on_progress: &mut |_| {},
     };
-    let summary = quick_scan(&volume, &cancel, &mut cbs)?;
+    let summary = quick_scan(&volume, &control, &mut cbs)?;
     let scan_ms = started.elapsed().as_millis();
     let (entries, _stats) = build_paths(nodes);
     let paths: Vec<(u64, String)> = entries

@@ -560,10 +560,14 @@ describe('MockConnector — health & repair', () => {
   });
 });
 
-describe('Tauri stub adapter', () => {
-  it('throws NotImplementedError on every domain', async () => {
-    const stub = createTauriConnector();
-    await expect(async () => stub.devices.listDevices()).rejects.toThrow(/not implemented/i);
-    await expect(async () => stub.system.getAppInfo()).rejects.toThrow(/CONNECTOR-CONTRACT/i);
+describe("Tauri adapter (real bridge)", () => {
+  it("fails typed outside the Tauri runtime instead of pretending", async () => {
+    const c = createTauriConnector();
+    await expect(c.devices.listDevices()).rejects.toMatchObject({
+      code: "not-implemented",
+    });
+    await expect(c.system.getAppInfo()).rejects.toMatchObject({
+      code: "not-implemented",
+    });
   });
 });

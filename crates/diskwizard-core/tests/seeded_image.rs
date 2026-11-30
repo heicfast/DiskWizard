@@ -9,7 +9,7 @@ use diskwizard_core::scan::{self, FileNode};
 use diskwizard_testkit::{build, SeedFile};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 fn specs() -> Vec<SeedFile> {
@@ -45,14 +45,14 @@ fn scan_image(
     std::fs::write(&img, &seeded.image).unwrap();
     let dev = Arc::new(ImageDevice::open(&img).unwrap());
     let volume = NtfsVolume::open(dev).unwrap();
-    let cancel = AtomicBool::new(false);
+    let control = scan::ScanControl::new();
     let mut nodes = Vec::new();
     let mut progress = Vec::new();
     let mut cb = scan::ScanCallbacks {
         on_node: &mut |n: FileNode| nodes.push(n),
         on_progress: &mut |p| progress.push(p),
     };
-    let summary = scan::quick_scan(&volume, &cancel, &mut cb).unwrap();
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
     (volume, nodes, summary, progress)
 }
 
@@ -128,13 +128,13 @@ fn torn_record_is_skipped_not_swallowed() {
     std::fs::write(&img, &image).unwrap();
     let dev = Arc::new(ImageDevice::open(&img).unwrap());
     let volume = NtfsVolume::open(dev).unwrap();
-    let cancel = AtomicBool::new(false);
+    let control = scan::ScanControl::new();
     let mut nodes = Vec::new();
     let mut cb = scan::ScanCallbacks {
         on_node: &mut |n| nodes.push(n),
         on_progress: &mut |_p| {},
     };
-    let summary = scan::quick_scan(&volume, &cancel, &mut cb).unwrap();
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
     assert_eq!(summary.torn, 1, "torn record counted, not swallowed");
     assert!(
         nodes.iter().all(|n| n.name != "photo.jpg"),
@@ -150,16 +150,16 @@ fn cancellation_preserves_partial_results() {
     std::fs::write(&img, &seeded.image).unwrap();
     let dev = Arc::new(ImageDevice::open(&img).unwrap());
     let volume = NtfsVolume::open(dev).unwrap();
-    let cancel = AtomicBool::new(false);
+    let control = scan::ScanControl::new();
     let mut nodes = Vec::new();
     let mut cb = scan::ScanCallbacks {
         on_node: &mut |n| {
             nodes.push(n);
-            cancel.store(true, Ordering::Relaxed); // cancel after first node
+            control.cancel.store(true, Ordering::Relaxed); // cancel after first node
         },
         on_progress: &mut |_p| {},
     };
-    let summary = scan::quick_scan(&volume, &cancel, &mut cb).unwrap();
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
     assert!(summary.cancelled, "cancellation must be reported");
     assert!(!nodes.is_empty(), "partial results preserved");
 }
@@ -172,13 +172,13 @@ fn recovery_roundtrip_byte_identical() {
     std::fs::write(&img, &seeded.image).unwrap();
     let dev = Arc::new(ImageDevice::open(&img).unwrap());
     let volume = NtfsVolume::open(dev).unwrap();
-    let cancel = AtomicBool::new(false);
+    let control = scan::ScanControl::new();
     let mut nodes = Vec::new();
     let mut cb = scan::ScanCallbacks {
         on_node: &mut |n| nodes.push(n),
         on_progress: &mut |_p| {},
     };
-    scan::quick_scan(&volume, &cancel, &mut cb).unwrap();
+    scan::quick_scan(&volume, &control, &mut cb).unwrap();
     let dest = dir.join("out");
     std::fs::create_dir_all(&dest).unwrap();
     for entry in &seeded.manifest {
@@ -220,13 +220,13 @@ fn deleted_file_recovery_with_intact_extents() {
     std::fs::write(&img, &seeded.image).unwrap();
     let dev = Arc::new(ImageDevice::open(&img).unwrap());
     let volume = NtfsVolume::open(dev).unwrap();
-    let cancel = AtomicBool::new(false);
+    let control = scan::ScanControl::new();
     let mut nodes = Vec::new();
     let mut cb = scan::ScanCallbacks {
         on_node: &mut |n| nodes.push(n),
         on_progress: &mut |_p| {},
     };
-    scan::quick_scan(&volume, &cancel, &mut cb).unwrap();
+    scan::quick_scan(&volume, &control, &mut cb).unwrap();
     let dest = dir.join("out");
     std::fs::create_dir_all(&dest).unwrap();
     let node = nodes.iter().find(|n| n.name == "deleted_doc.docx").unwrap();

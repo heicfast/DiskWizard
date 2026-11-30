@@ -18,3 +18,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 diskwizard-core = { workspace = true }
+diskwizard-ipc = { path = "../crates/diskwizard-ipc" }

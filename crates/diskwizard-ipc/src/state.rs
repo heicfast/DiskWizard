@@ -1,0 +1,1074 @@
+//! Job machinery behind the connector contract: device registry, scan jobs
+//! (threaded, pausable, cancellable, progress-broadcasting), sessions, and
+//! the system/repair surfaces. Tauri-free; every number derives from the
+//! real engine.
+
+use crate::dto::*;
+use crate::results::RecoveryJobHandle;
+use crate::{now_iso8601, IpcError, IpcResult, ScanProgressSink, SharedScanSink};
+use diskwizard_core::device::{ImageDevice, OffsetDevice};
+use diskwizard_core::ntfs::NtfsVolume;
+use diskwizard_core::partitions;
+use diskwizard_core::scan::{
+    build_paths, quick_scan, FileNode, ScanCallbacks, ScanControl, ScanSummary,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Instant;
+
+fn lock<T>(m: &Mutex<T>) -> IpcResult<MutexGuard<'_, T>> {
+    m.lock()
+        .map_err(|_| IpcError::new("unknown", "internal state lock poisoned"))
+}
+
+// ---- device registry ----------------------------------------------------
+
+struct RegisteredVolume {
+    id: String,
+    partition_index: Option<usize>,
+    offset: u64,
+    size: u64,
+    label: String,
+    fs: String,
+    used: Option<u64>,
+}
+
+struct RegisteredDevice {
+    id: String,
+    open: Arc<dyn diskwizard_core::device::Device>,
+    path: String,
+    sector: u32,
+    label: String,
+    model: String,
+    volumes: Vec<RegisteredVolume>,
+}
+
+/// Enumerates real devices. On Windows: `\\.\PhysicalDriveN` plus the
+/// partition table + NTFS boot probes. Elsewhere: an empty list — the honest
+/// platform state, never a simulated one.
+fn enumerate_physical() -> IpcResult<Vec<RegisteredDevice>> {
+    // Mutated only on Windows (physical enumeration); the allow keeps the
+    // non-Windows build warning-clean.
+    #[allow(unused_mut)]
+    let mut out = Vec::new();
+    #[cfg(windows)]
+    for d in diskwizard_core::device::list_devices().map_err(IpcError::from)? {
+        let dev: Arc<dyn diskwizard_core::device::Device> = Arc::new(
+            diskwizard_core::device::raw::RawDevice::open(&d.path).map_err(IpcError::from)?,
+        );
+        let mut volumes = Vec::new();
+        if partitions::probe_ntfs(&*dev, 0) {
+            volumes.push(RegisteredVolume {
+                id: format!("{}:volume-0", d.id),
+                partition_index: None,
+                offset: 0,
+                size: d.size,
+                label: format!("{} (whole disk)", friendly(&d.path)),
+                fs: "ntfs".into(),
+                used: volume_used_bytes(&dev, 0, d.size),
+            });
+        } else if let Ok(parts) =
+            partitions::parse_partitions(&*dev).and_then(|p| partitions::with_ntfs_probes(&*dev, p))
+        {
+            for p in parts.iter().filter(|p| p.ntfs) {
+                volumes.push(RegisteredVolume {
+                    id: format!("{}:volume-{}", d.id, p.index),
+                    partition_index: Some(p.index),
+                    offset: p.offset_bytes,
+                    size: p.size_bytes,
+                    label: format!("{} partition {}", friendly(&d.path), p.index + 1),
+                    fs: "ntfs".into(),
+                    used: volume_used_bytes(&dev, p.offset_bytes, p.size_bytes),
+                });
+            }
+        }
+        out.push(RegisteredDevice {
+            id: d.id.clone(),
+            open: dev,
+            path: d.path.clone(),
+            size: d.size,
+            sector: d.sector_size,
+            label: friendly(&d.path),
+            model: format!("{} ({})", kind_of(&d.kind), friendly(&d.path)),
+            volumes,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(windows)] // used by the Windows enumeration below
+fn friendly(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or(path).to_string()
+}
+
+#[cfg(windows)] // used by the Windows enumeration below
+fn kind_of(kind: &str) -> &'static str {
+    match kind {
+        "image" => "Disk Image",
+        _ => "Physical Disk",
+    }
+}
+
+/// Real used bytes from the volume's $Bitmap (allocated clusters × cluster
+/// size); None when the volume cannot be opened (reported as unknown).
+fn volume_used_bytes(
+    dev: &Arc<dyn diskwizard_core::device::Device>,
+    offset: u64,
+    size: u64,
+) -> Option<u64> {
+    let vol = NtfsVolume::open(Arc::new(OffsetDevice::new(dev.clone(), offset, size))).ok()?;
+    let bitmap = diskwizard_core::ntfs::bitmap::ClusterBitmap::load(&vol).ok()?;
+    Some(bitmap.allocated_count() * vol.boot.cluster_size)
+}
+
+// ---- app state ----------------------------------------------------------
+
+pub struct AppState {
+    inner: Mutex<Inner>,
+    pub sessions_dir: PathBuf,
+}
+
+struct Inner {
+    devices: Vec<RegisteredDevice>,
+    scans: BTreeMap<String, Arc<ScanJobHandle>>,
+    recoveries: BTreeMap<String, Arc<RecoveryJobHandle>>,
+}
+
+impl AppState {
+    pub fn new(sessions_dir: PathBuf) -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                devices: Vec::new(),
+                scans: BTreeMap::new(),
+                recoveries: BTreeMap::new(),
+            }),
+            sessions_dir,
+        }
+    }
+
+    /// Register a REAL disk image as a device (dev vehicle + tests; the
+    /// image is a genuine NTFS source, never a simulated one).
+    pub fn register_image(&self, path: &Path) -> IpcResult<String> {
+        let dev: Arc<dyn diskwizard_core::device::Device> =
+            Arc::new(ImageDevice::open(path).map_err(IpcError::from)?);
+        let id = format!("image:{}", path.display());
+        let mut volumes = Vec::new();
+        if partitions::probe_ntfs(&*dev, 0) {
+            volumes.push(RegisteredVolume {
+                id: format!("{id}:volume-0"),
+                partition_index: None,
+                offset: 0,
+                size: dev.size(),
+                label: "Disk image volume".into(),
+                fs: "ntfs".into(),
+                used: volume_used_bytes(&dev, 0, dev.size()),
+            });
+        } else if let Ok(parts) =
+            partitions::parse_partitions(&*dev).and_then(|p| partitions::with_ntfs_probes(&*dev, p))
+        {
+            for p in parts.iter().filter(|p| p.ntfs) {
+                volumes.push(RegisteredVolume {
+                    id: format!("{id}:volume-{}", p.index),
+                    partition_index: Some(p.index),
+                    offset: p.offset_bytes,
+                    size: p.size_bytes,
+                    label: format!("Disk image partition {}", p.index + 1),
+                    fs: "ntfs".into(),
+                    used: volume_used_bytes(&dev, p.offset_bytes, p.size_bytes),
+                });
+            }
+        }
+        let mut inner = lock(&self.inner)?;
+        inner.devices.push(RegisteredDevice {
+            id: id.clone(),
+            path: path.display().to_string(),
+            open: dev,
+            sector: 512,
+            label: path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "disk image".into()),
+            model: "Disk Image".into(),
+            volumes,
+        });
+        Ok(id)
+    }
+
+    pub fn refresh_devices(&self) -> IpcResult<()> {
+        let devices = enumerate_physical()?;
+        let mut inner = lock(&self.inner)?;
+        // Keep registered image devices; replace the physical set.
+        inner.devices.retain(|d| d.id.starts_with("image:"));
+        inner.devices.extend(devices);
+        Ok(())
+    }
+
+    fn find_volume(
+        &self,
+        target_id: &str,
+    ) -> IpcResult<(
+        Arc<dyn diskwizard_core::device::Device>,
+        RegisteredVolume,
+        String,
+        String,
+    )> {
+        let inner = lock(&self.inner)?;
+        for d in &inner.devices {
+            for v in &d.volumes {
+                if v.id == target_id || d.id == target_id && v.partition_index.is_some() {
+                    let vol = RegisteredVolume {
+                        id: v.id.clone(),
+                        partition_index: v.partition_index,
+                        offset: v.offset,
+                        size: v.size,
+                        label: v.label.clone(),
+                        fs: v.fs.clone(),
+                        used: v.used,
+                    };
+                    return Ok((
+                        d.open.clone(),
+                        vol,
+                        format!("{} — {}", d.label, v.label),
+                        d.path.clone(),
+                    ));
+                }
+            }
+        }
+        Err(IpcError::new(
+            "device-gone",
+            "target device/volume not found",
+        ))
+    }
+
+    // ---- devices domain -------------------------------------------------
+
+    pub fn list_devices(&self) -> IpcResult<Vec<Device>> {
+        self.refresh_devices_if_needed()?;
+        let inner = lock(&self.inner)?;
+        Ok(inner
+            .devices
+            .iter()
+            .map(|d| Device {
+                id: d.id.clone(),
+                kind: if d.id.starts_with("image:") {
+                    "virtual"
+                } else {
+                    "internal"
+                }
+                .into(),
+                model: d.model.clone(),
+                label: d.label.clone(),
+                serial: String::new(),
+                capacity: {
+                    let used: u64 = d.volumes.iter().filter_map(|v| v.used).sum();
+                    let total = d.open.size();
+                    Capacity {
+                        total_bytes: total,
+                        used_bytes: used,
+                        free_bytes: total.saturating_sub(used),
+                    }
+                },
+                status: "ok".into(),
+                volumes: d
+                    .volumes
+                    .iter()
+                    .map(|v| Volume {
+                        id: v.id.clone(),
+                        device_id: d.id.clone(),
+                        label: v.label.clone(),
+                        letter: None,
+                        fs: v.fs.clone(),
+                        capacity: {
+                            let used = v.used.unwrap_or(0).min(v.size);
+                            Capacity {
+                                total_bytes: v.size,
+                                used_bytes: used,
+                                free_bytes: v.size - used,
+                            }
+                        },
+                        status: "ok".into(),
+                        quick_scan_available: v.fs == "ntfs",
+                        sector_size: Some(d.sector),
+                    })
+                    .collect(),
+                can_scan_whole_disk: true,
+            })
+            .collect())
+    }
+
+    pub fn get_device_info(&self, device_id: &str) -> IpcResult<Device> {
+        self.list_devices()?
+            .into_iter()
+            .find(|d| d.id == device_id || d.volumes.iter().any(|v| v.id == device_id))
+            .ok_or_else(|| IpcError::new("device-gone", "device not found"))
+    }
+
+    fn refresh_devices_if_needed(&self) -> IpcResult<()> {
+        // Physical enumeration is cheap enough to redo per call on Windows;
+        // on other platforms it is a no-op (empty set).
+        self.refresh_devices()
+    }
+
+    // ---- scan domain ----------------------------------------------------
+
+    pub fn start_scan(
+        self: &Arc<Self>,
+        params: ScanParams,
+        extra_sink: Option<SharedScanSink>,
+    ) -> IpcResult<String> {
+        let (dev, volume, target_label, source_path) = self.find_volume(&params.target_id)?;
+        let scan_id = format!("scan-{}", uuid::Uuid::new_v4());
+        let job = Arc::new(ScanJobHandle::new(&scan_id, params.clone(), target_label));
+        {
+            let mut sp = lock(&job.source_path)
+                .map_err(|_| IpcError::new("unknown", "job lock poisoned"))?;
+            *sp = source_path;
+        }
+        if let Some(sink) = extra_sink {
+            job.add_sink(sink);
+        }
+        {
+            let mut inner = lock(&self.inner)?;
+            inner.scans.insert(scan_id.clone(), job.clone());
+        }
+        let state = Arc::downgrade(self);
+        let job2 = job.clone();
+        std::thread::spawn(move || {
+            run_scan(state, job2, dev, volume);
+        });
+        Ok(scan_id)
+    }
+
+    pub fn get_scan_job(&self, scan_id: &str) -> IpcResult<Arc<ScanJobHandle>> {
+        lock(&self.inner)?
+            .scans
+            .get(scan_id)
+            .cloned()
+            .ok_or_else(|| IpcError::new("scan-not-found", "scan not found"))
+    }
+
+    pub fn pause_scan(&self, scan_id: &str) -> IpcResult<()> {
+        let job = self.get_scan_job(scan_id)?;
+        let status = job.status();
+        if status != "running" && status != "resuming" {
+            return Err(IpcError::new("scan-not-running", "scan is not running"));
+        }
+        job.control.pause.store(true, Ordering::Relaxed);
+        job.set_status("paused");
+        job.broadcast_progress();
+        Ok(())
+    }
+
+    pub fn resume_scan(&self, scan_id: &str) -> IpcResult<()> {
+        let job = self.get_scan_job(scan_id)?;
+        if job.status() != "paused" {
+            return Err(IpcError::new("scan-not-paused", "scan is not paused"));
+        }
+        job.control.pause.store(false, Ordering::Relaxed);
+        job.set_status("running");
+        job.broadcast_progress();
+        Ok(())
+    }
+
+    pub fn cancel_scan(&self, scan_id: &str) -> IpcResult<()> {
+        let job = self.get_scan_job(scan_id)?;
+        let status = job.status();
+        if !matches!(
+            status.as_str(),
+            "running" | "paused" | "starting" | "resuming" | "pausing"
+        ) {
+            return Err(IpcError::new("scan-not-running", "scan is not running"));
+        }
+        job.control.cancel.store(true, Ordering::Relaxed);
+        // Pause must not hold the loop against a cancel.
+        job.control.pause.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn get_scan_state(&self, scan_id: &str) -> IpcResult<ScanState> {
+        let job = self.get_scan_job(scan_id)?;
+        Ok(job.snapshot_state())
+    }
+
+    pub fn subscribe_scan(&self, scan_id: &str, sink: SharedScanSink) -> IpcResult<()> {
+        let job = self.get_scan_job(scan_id)?;
+        job.add_sink(sink);
+        // Prime the fresh subscriber with the current snapshot.
+        job.broadcast_progress();
+        Ok(())
+    }
+
+    pub fn unsubscribe_scan(&self, scan_id: &str) -> IpcResult<()> {
+        let job = self.get_scan_job(scan_id)?;
+        job.clear_sinks();
+        Ok(())
+    }
+
+    // ---- sessions -------------------------------------------------------
+
+    pub fn save_session(&self, scan_id: &str, path: Option<String>) -> IpcResult<SessionMeta> {
+        let job = self.get_scan_job(scan_id)?;
+        let file = path.map(PathBuf::from).unwrap_or_else(|| {
+            self.sessions_dir.join(format!(
+                "auto_{}_{}.rsf",
+                job.params.target_id.replace([':', '/', '\\'], "_"),
+                now_iso8601().replace(':', "")
+            ))
+        });
+        std::fs::create_dir_all(&self.sessions_dir)
+            .map_err(|_| IpcError::new("unknown", "cannot create sessions directory"))?;
+        let session = crate::state::SessionFile {
+            version: 1,
+            meta: SessionMeta {
+                id: job.scan_id.clone(),
+                file_name: file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "session.rsf".into()),
+                saved_at: now_iso8601(),
+                target_label: job.target_label.clone(),
+                files_found: job.dto_count() as u64,
+                data_found_bytes: job.data_found_bytes(),
+                completed: job.status() == "completed",
+            },
+            params: job.params.clone(),
+            nodes: lock(&job.nodes)?.clone(),
+            paths: lock(&job.paths)?.clone(),
+        };
+        let bytes = serde_json::to_vec_pretty(&session)
+            .map_err(|_| IpcError::new("session-corrupt", "session serialization failed"))?;
+        std::fs::write(&file, bytes)
+            .map_err(|_| IpcError::new("unknown", "cannot write session file"))?;
+        Ok(session.meta)
+    }
+
+    pub fn load_session(self: &Arc<Self>, path: &str) -> IpcResult<String> {
+        // Bare names resolve against the sessions directory (listSessions
+        // exposes file names; the UI never holds absolute paths).
+        let file = if path.contains('/') || path.contains('\\') {
+            PathBuf::from(path)
+        } else {
+            self.sessions_dir.join(path)
+        };
+        let text = std::fs::read_to_string(&file)
+            .map_err(|_| IpcError::new("session-not-found", "session file not found"))?;
+        let session: SessionFile = serde_json::from_str(&text).map_err(|_| {
+            IpcError::new(
+                "session-corrupt",
+                "session file is not a valid .rsf document",
+            )
+        })?;
+        if session.version != 1 {
+            return Err(IpcError::new(
+                "session-corrupt",
+                "unsupported session version",
+            ));
+        }
+        let scan_id = format!("scan-{}", uuid::Uuid::new_v4());
+        let job = Arc::new(ScanJobHandle::new(
+            &scan_id,
+            session.params.clone(),
+            session.meta.target_label.clone(),
+        ));
+        {
+            let mut nodes = lock(&job.nodes)?;
+            *nodes = session.nodes;
+            let mut dtos = lock(&job.dtos)?;
+            *dtos = nodes
+                .iter()
+                .map(|n| {
+                    crate::results::node_dto(
+                        &scan_id,
+                        n,
+                        session.paths.get(&n.record).map(String::as_str),
+                    )
+                })
+                .collect();
+            let mut index = lock(&job.index)?;
+            *index = dtos
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (d.id.clone(), i))
+                .collect();
+            let mut paths = lock(&job.paths)?;
+            *paths = session.paths;
+        }
+        job.set_status("completed");
+        job.set_stage("done");
+        // Snapshot BEFORE taking the lock: snapshot_progress locks it too
+        // (non-reentrant — this exact ordering deadlocked first).
+        let snap = job
+            .snapshot_progress()
+            .overwrite_status_stage("completed", "done");
+        {
+            let mut p = lock(&job.progress)?;
+            *p = snap;
+        }
+        let mut inner = lock(&self.inner)?;
+        inner.scans.insert(scan_id.clone(), job);
+        Ok(scan_id)
+    }
+
+    pub fn list_sessions(&self) -> IpcResult<Vec<SessionMeta>> {
+        let mut out = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&self.sessions_dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|x| x.to_str()) != Some("rsf") {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(&p) {
+                    if let Ok(session) = serde_json::from_str::<SessionFile>(&text) {
+                        out.push(SessionMeta {
+                            id: session.meta.id,
+                            file_name: e.file_name().to_string_lossy().to_string(),
+                            ..session.meta
+                        });
+                    }
+                }
+            }
+        }
+        out.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
+        Ok(out)
+    }
+
+    pub fn get_session_meta(&self, path: &str) -> IpcResult<SessionMeta> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|_| IpcError::new("session-not-found", "session file not found"))?;
+        let session: SessionFile = serde_json::from_str(&text).map_err(|_| {
+            IpcError::new(
+                "session-corrupt",
+                "session file is not a valid .rsf document",
+            )
+        })?;
+        Ok(session.meta)
+    }
+
+    // ---- recovery domain (delegated to results.rs state) ----------------
+
+    pub fn get_recovery_job(&self, job_id: &str) -> IpcResult<Arc<RecoveryJobHandle>> {
+        lock(&self.inner)?
+            .recoveries
+            .get(job_id)
+            .cloned()
+            .ok_or_else(|| IpcError::new("unknown", "recovery job not found"))
+    }
+
+    pub fn insert_recovery(&self, handle: Arc<RecoveryJobHandle>) {
+        lock(&self.inner)
+            .expect("state lock")
+            .recoveries
+            .insert(handle.job_id.clone(), handle);
+    }
+}
+
+// ---- session file format -------------------------------------------------
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SessionFile {
+    pub version: u32,
+    pub meta: SessionMeta,
+    pub params: ScanParams,
+    pub nodes: Vec<FileNode>,
+    pub paths: BTreeMap<u64, String>,
+}
+
+// ---- scan job -------------------------------------------------------------
+
+pub struct ScanJobHandle {
+    pub scan_id: String,
+    pub params: ScanParams,
+    pub target_label: String,
+    pub control: Arc<ScanControl>,
+    status: Mutex<String>,
+    stage: Mutex<String>,
+    started_at: String,
+    completed_at: Mutex<Option<String>>,
+    pub progress: Mutex<ScanProgressEvent>,
+    failure: Mutex<Option<FailureInfo>>,
+    pub nodes: Mutex<Vec<FileNode>>,
+    pub dtos: Mutex<Vec<ResultNode>>,
+    pub paths: Mutex<BTreeMap<u64, String>>,
+    pub index: Mutex<BTreeMap<String, usize>>,
+    /// The open source volume, kept for preview + recovery after the scan.
+    pub volume: Mutex<Option<Arc<NtfsVolume>>>,
+    /// Source device path (overlap guard for recovery destinations).
+    source_path: Mutex<String>,
+    sinks: Mutex<Vec<Weak<dyn ScanProgressSink>>>,
+    pub summary: Mutex<ScanSummary>,
+}
+
+impl ScanJobHandle {
+    fn new(scan_id: &str, params: ScanParams, target_label: String) -> Self {
+        Self {
+            scan_id: scan_id.to_string(),
+            progress: Mutex::new(ScanProgressEvent {
+                scan_id: scan_id.to_string(),
+                status: "starting".into(),
+                stage: "volume-analysis".into(),
+                stage_progress: 0.0,
+                overall_progress: 0.0,
+                bytes_scanned: 0,
+                bytes_total: 0,
+                files_found: 0,
+                data_found_bytes: 0,
+                errors: 0,
+                bad_sector_map: Vec::new(),
+                eta_seconds: None,
+                throughput_bytes_per_second: 0.0,
+                recoverable_during_scan: true,
+                device_connected: true,
+                current_path: None,
+            }),
+            params,
+            target_label,
+            control: Arc::new(ScanControl::new()),
+            status: Mutex::new("starting".into()),
+            stage: Mutex::new("volume-analysis".into()),
+            started_at: now_iso8601(),
+            completed_at: Mutex::new(None),
+            failure: Mutex::new(None),
+            nodes: Mutex::new(Vec::new()),
+            dtos: Mutex::new(Vec::new()),
+            paths: Mutex::new(BTreeMap::new()),
+            index: Mutex::new(BTreeMap::new()),
+            volume: Mutex::new(None),
+            source_path: Mutex::new(String::new()),
+            sinks: Mutex::new(Vec::new()),
+            summary: Mutex::new(ScanSummary::default()),
+        }
+    }
+
+    pub fn source_path(&self) -> Option<String> {
+        let p = lock(&self.source_path).ok()?.clone();
+        if p.is_empty() {
+            None
+        } else {
+            Some(p)
+        }
+    }
+
+    pub fn status(&self) -> String {
+        lock(&self.status)
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| "unknown".into())
+    }
+
+    fn set_status(&self, status: &str) {
+        if let Ok(mut s) = self.status.lock() {
+            *s = status.to_string();
+        }
+        if let Ok(mut p) = self.progress.lock() {
+            p.status = status.to_string();
+        }
+    }
+
+    fn set_stage(&self, stage: &str) {
+        if let Ok(mut s) = self.stage.lock() {
+            *s = stage.to_string();
+        }
+        if let Ok(mut p) = self.progress.lock() {
+            p.stage = stage.to_string();
+            p.stage_progress = 0.0;
+        }
+    }
+
+    fn add_sink(&self, sink: SharedScanSink) {
+        if let Ok(mut sinks) = self.sinks.lock() {
+            sinks.push(Arc::downgrade(&sink));
+        }
+    }
+
+    fn clear_sinks(&self) {
+        if let Ok(mut sinks) = self.sinks.lock() {
+            sinks.clear();
+        }
+    }
+
+    fn broadcast_progress(&self) {
+        let event = self.snapshot_progress();
+        if let Ok(mut sinks) = self.sinks.lock() {
+            sinks.retain(|w| match w.upgrade() {
+                Some(s) => {
+                    s.send(&event);
+                    true
+                }
+                None => false,
+            });
+        }
+    }
+
+    fn snapshot_progress(&self) -> ScanProgressEvent {
+        lock(&self.progress)
+            .map(|p| p.clone())
+            .unwrap_or_else(|_| ScanProgressEvent {
+                scan_id: self.scan_id.clone(),
+                status: "failed".into(),
+                stage: "done".into(),
+                stage_progress: 0.0,
+                overall_progress: 0.0,
+                bytes_scanned: 0,
+                bytes_total: 0,
+                files_found: 0,
+                data_found_bytes: 0,
+                errors: 0,
+                bad_sector_map: Vec::new(),
+                eta_seconds: None,
+                throughput_bytes_per_second: 0.0,
+                recoverable_during_scan: true,
+                device_connected: true,
+                current_path: None,
+            })
+    }
+
+    fn dto_count(&self) -> usize {
+        lock(&self.dtos).map(|d| d.len()).unwrap_or(0)
+    }
+
+    fn data_found_bytes(&self) -> u64 {
+        lock(&self.dtos)
+            .map(|d| {
+                d.iter()
+                    .filter(|n| n.kind == "file")
+                    .map(|n| n.size_bytes)
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    fn snapshot_state(&self) -> ScanState {
+        ScanState {
+            scan_id: self.scan_id.clone(),
+            params: self.params.clone(),
+            target_label: self.target_label.clone(),
+            status: self.status(),
+            started_at: self.started_at.clone(),
+            completed_at: lock(&self.completed_at).ok().and_then(|c| c.clone()),
+            progress: self.snapshot_progress(),
+            failure: lock(&self.failure).ok().and_then(|f| f.clone()),
+        }
+    }
+}
+
+impl ScanProgressEvent {
+    fn overwrite_status_stage(mut self, status: &str, stage: &str) -> Self {
+        self.status = status.to_string();
+        self.stage = stage.to_string();
+        self
+    }
+}
+
+// ---- scan thread ----------------------------------------------------------
+
+fn run_scan(
+    state: Weak<AppState>,
+    job: Arc<ScanJobHandle>,
+    dev: Arc<dyn diskwizard_core::device::Device>,
+    volume: RegisteredVolume,
+) {
+    let scan_id = job.scan_id.clone();
+    let record_size_hint = 1024u64;
+    let bytes_total_hint = volume.size;
+    {
+        let mut p = lock(&job.progress).expect("job lock");
+        p.bytes_total = bytes_total_hint;
+    }
+    job.set_status("running");
+    job.set_stage("volume-analysis");
+    job.broadcast_progress();
+
+    let volume_dev: Arc<dyn diskwizard_core::device::Device> =
+        Arc::new(OffsetDevice::new(dev.clone(), volume.offset, volume.size));
+    let ntfs = match NtfsVolume::open(volume_dev) {
+        Ok(v) => Arc::new(v),
+        Err(e) => {
+            scan_failed(&job, &format!("cannot open NTFS volume: {e}"));
+            return;
+        }
+    };
+    // Keep the volume open for preview + recovery once the scan completes.
+    {
+        let mut v = lock(&job.volume).expect("job lock");
+        *v = Some(ntfs.clone());
+    }
+    {
+        let mut p = lock(&job.progress).expect("job lock");
+        p.stage_progress = 1.0;
+        p.overall_progress = 0.04;
+        p.bytes_total = ntfs.boot.total_sectors * ntfs.boot.bytes_per_sector as u64;
+    }
+    job.set_stage("quick-index");
+    job.broadcast_progress();
+
+    // The real MFT walk. Stage weights: volume-analysis 0.04, quick-index
+    // 0.80 (the MFT walk is the bulk of real work; the reference's
+    // deep-walk/carve stages are deferred — docs/ROADMAP.md), tree-build 0.16.
+    let control = job.control.clone();
+    let scan_started = Instant::now();
+    let mut on_node = |node: FileNode| {
+        let mut dtos = lock(&job.dtos).expect("job lock");
+        let mut nodes = lock(&job.nodes).expect("job lock");
+        let mut index = lock(&job.index).expect("job lock");
+        let mut p = lock(&job.progress).expect("job lock");
+        nodes.push(node.clone());
+        let dto = crate::results::node_dto(&scan_id, &node, None);
+        index.insert(dto.id.clone(), dtos.len());
+        p.files_found += 1;
+        if !node.is_directory {
+            p.data_found_bytes += node.size;
+        }
+        p.current_path = Some(node.name.clone());
+        p.throughput_bytes_per_second =
+            p.bytes_scanned as f64 / scan_started.elapsed().as_secs_f64().max(0.001);
+        dtos.push(dto);
+    };
+    let mut on_progress = |ev: diskwizard_core::scan::ScanProgress| {
+        let mut p = lock(&job.progress).expect("job lock");
+        p.stage_progress = ev.fraction.clamp(0.0, 1.0);
+        p.overall_progress = (0.04 + 0.80 * ev.fraction).clamp(0.0, 0.84);
+        p.bytes_scanned = ev.records_done * record_size_hint;
+        let elapsed = scan_started.elapsed().as_secs_f64();
+        if elapsed > 0.05 && ev.fraction > 0.02 {
+            let remaining = 1.0 - ev.fraction;
+            p.eta_seconds = Some((elapsed / ev.fraction) * remaining);
+        }
+        drop(p);
+        job.broadcast_progress();
+    };
+    let mut cbs = ScanCallbacks {
+        on_node: &mut on_node,
+        on_progress: &mut on_progress,
+    };
+    let summary = match quick_scan(&ntfs, &control, &mut cbs) {
+        Ok(s) => s,
+        Err(e) => {
+            scan_failed(&job, &format!("MFT walk failed: {e}"));
+            return;
+        }
+    };
+    {
+        let mut s = lock(&job.summary).expect("job lock");
+        *s = summary;
+        let mut p = lock(&job.progress).expect("job lock");
+        p.errors = s.corrupt + s.torn;
+        p.bytes_scanned = p.bytes_total;
+    }
+    if job.control.cancel.load(Ordering::Relaxed) {
+        finish_scan(state, job, "cancelled", ntfs);
+        return;
+    }
+
+    // Tree build: reconstruct paths, attach them to the node index.
+    job.set_stage("tree-build");
+    job.broadcast_progress();
+    let (entries, _stats) = {
+        let nodes = lock(&job.nodes).expect("job lock").clone();
+        build_paths(nodes)
+    };
+    {
+        let mut paths = lock(&job.paths).expect("job lock");
+        for e in &entries {
+            paths.insert(e.node.record, e.path.clone());
+        }
+        let map = paths.clone();
+        // dtos and nodes are parallel vectors (same push order in the walk).
+        let nodes = lock(&job.nodes).expect("job lock");
+        let mut dtos = lock(&job.dtos).expect("job lock");
+        for (d, n) in dtos.iter_mut().zip(nodes.iter()) {
+            if let Some(path) = map.get(&n.record) {
+                d.path = Some(path.clone());
+            }
+        }
+    }
+    finish_scan(state, job, "completed", ntfs);
+}
+
+fn scan_failed(job: &Arc<ScanJobHandle>, message: &str) {
+    job.set_stage("done");
+    {
+        let mut f = lock(&job.failure).expect("job lock");
+        *f = Some(FailureInfo {
+            code: "unknown".into(),
+            reason_key: None,
+        });
+    }
+    job.set_status("failed");
+    let mut p = lock(&job.progress).expect("job lock");
+    let _ = message;
+    p.current_path = None;
+    job.broadcast_progress();
+}
+
+fn finish_scan(
+    state: Weak<AppState>,
+    job: Arc<ScanJobHandle>,
+    status: &str,
+    _volume: Arc<NtfsVolume>,
+) {
+    job.set_stage("done");
+    {
+        let mut p = lock(&job.progress).expect("job lock");
+        p.stage_progress = 1.0;
+        p.overall_progress = 1.0;
+        p.eta_seconds = None;
+        p.current_path = None;
+    }
+    {
+        let mut c = lock(&job.completed_at).expect("job lock");
+        *c = Some(now_iso8601());
+    }
+    job.set_status(status);
+    job.broadcast_progress();
+    // Auto-save the completed (or cancelled, partial) session.
+    if let Some(app) = state.upgrade() {
+        let _ = app.save_session(&job.scan_id, None);
+    }
+}
+
+// ---- system / repair ------------------------------------------------------
+
+/// Real free-space query for a path (Windows); None elsewhere (honest).
+pub fn system_free_bytes(path: &str) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut free: u64 = 0;
+        let mut total: u64 = 0;
+        let mut avail: u64 = 0;
+        unsafe {
+            if windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                windows::core::PCWSTR(wide.as_ptr()),
+                Some(&mut avail),
+                Some(&mut total),
+                Some(&mut free),
+            )
+            .is_ok()
+            {
+                return Some(free);
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Real mount points (Windows drive letters + real free/total bytes);
+/// empty elsewhere — never a simulated list.
+pub fn list_mount_points() -> Vec<MountPoint> {
+    #[cfg(windows)]
+    {
+        let mut out = Vec::new();
+        let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+        for i in 0..26u32 {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let letter = char::from(b'A' + i as u8);
+            let root = format!("{letter}:\\");
+            let free = system_free_bytes(&root).unwrap_or(0);
+            let total = {
+                let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+                let mut free = 0u64;
+                let mut total = 0u64;
+                let mut avail = 0u64;
+                unsafe {
+                    if windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                        windows::core::PCWSTR(wide.as_ptr()),
+                        Some(&mut avail),
+                        Some(&mut total),
+                        Some(&mut free),
+                    )
+                    .is_ok()
+                    {
+                        total
+                    } else {
+                        0
+                    }
+                }
+            };
+            out.push(MountPoint {
+                id: format!("mount:{letter}"),
+                label: root.clone(),
+                path: root,
+                free_bytes: free,
+                total_bytes: total,
+            });
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Open a path with the OS shell (Windows explorer); honest not-available
+/// elsewhere.
+pub fn open_path(path: &str) -> IpcResult<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map_err(|e| IpcError::new("unknown", format!("cannot open path: {e}")))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(IpcError::not_available(
+            "openPath is a Windows-shell capability",
+        ))
+    }
+}
+
+/// Real repair dry-run: boot sector, backup DBR and MFT record 0 checks
+/// against the actual volume. The WRITE path (apply/undo) is deliberately
+/// deferred — the engine never writes to a scanned source (docs/ROADMAP.md).
+pub fn dry_run_repair(state: &AppState, device_id: &str) -> IpcResult<RepairDryRun> {
+    let (dev, volume, _, _) = state.find_volume(device_id)?;
+    let offset = volume.offset;
+    let mut findings = Vec::new();
+    let mut boot = vec![0u8; 512];
+    dev.read_at(offset, &mut boot).map_err(IpcError::from)?;
+    let boot_ok = &boot[3..11] == b"NTFS    " && boot[510] == 0x55 && boot[511] == 0xAA;
+    if !boot_ok {
+        findings.push(RepairFinding {
+            id: "boot".into(),
+            kind: "boot-sector-mismatch".into(),
+            where_: "partition byte 0".into(),
+            description_key: "repair.bootSectorMismatch".into(),
+            fixable: false,
+            severity: "critical".into(),
+        });
+    }
+    // Backup DBR at the last sector of the volume.
+    let mut backup = vec![0u8; 512];
+    let backup_ok = volume
+        .size
+        .checked_sub(512)
+        .and_then(|o| dev.read_at(offset + o, &mut backup).ok())
+        .map(|_| &backup[3..11] == b"NTFS    " && backup[510] == 0x55 && backup[511] == 0xAA)
+        .unwrap_or(false);
+    if boot_ok && !backup_ok {
+        findings.push(RepairFinding {
+            id: "backup-dbr".into(),
+            kind: "backup-dbr-stale".into(),
+            where_: "last sector of the volume".into(),
+            description_key: "repair.backupDbrStale".into(),
+            fixable: false,
+            severity: "warning".into(),
+        });
+    }
+    Ok(RepairDryRun {
+        device_id: device_id.to_string(),
+        findings,
+        can_apply: false,
+    })
+}

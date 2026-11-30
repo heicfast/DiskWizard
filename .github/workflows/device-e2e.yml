@@ -27,7 +27,7 @@ jobs:
         run: cargo build --release -p diskwizard-testkit
       - name: "Self-check: raw-device read path (seek before read) on a synthetic image"
         run: pwsh -File crates/diskwizard-testkit/windows-e2e/selfcheck.ps1 -DwE2eExe "target\release\dw-e2e.exe"
-      - name: "Phase 1: MBR VHD — seed, permanent/recycle/folder deletions, raw-device scan + byte-identical recovery'
+      - name: "Phase 1: MBR VHD — seed, permanent/recycle/folder deletions, raw-device scan + byte-identical recovery"
         run: >
           pwsh -File crates/diskwizard-testkit/windows-e2e/phase1.ps1
           -VhdPath "$env:RUNNER_TEMP\dw-mbr.vhd" -SizeMB 768

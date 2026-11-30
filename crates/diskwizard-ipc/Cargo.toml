@@ -1,0 +1,26 @@
+[package]
+name = "diskwizard-ipc"
+description = "The UI connector-contract bridge: typed DTOs, scan/recovery job machinery, result queries, sessions (Tauri-free; tested on Linux against seeded images)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diskwizard-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Same windows crate + version as diskwizard-core; only the APIs this bridge
+# needs beyond core: free space, logical drives, per-disk device numbers.
+windows = { version = "0.62.2", features = [
+  "Win32_Storage_FileSystem",
+  "Win32_System_Ioctl",
+  "Win32_Foundation",
+] }
+
+[dev-dependencies]
+sha2 = { workspace = true }
+hex = { workspace = true }
+diskwizard-testkit = { path = "../diskwizard-testkit" }

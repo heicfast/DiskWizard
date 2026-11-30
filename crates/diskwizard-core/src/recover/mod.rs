@@ -69,7 +69,11 @@ fn collision_free_path(dir: &Path, name: &str) -> Result<PathBuf> {
 }
 
 /// Read the file's data through the same device layer and hash it.
-fn read_data(volume: &NtfsVolume, node: &FileNode, sink: &mut dyn Write) -> Result<(u64, String)> {
+pub fn read_data(
+    volume: &NtfsVolume,
+    node: &FileNode,
+    sink: &mut dyn Write,
+) -> Result<(u64, String)> {
     let mut hasher = Sha256::new();
     let mut total = 0u64;
     let budget = node.initialized.min(node.size);

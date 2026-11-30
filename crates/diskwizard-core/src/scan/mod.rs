@@ -17,7 +17,7 @@ use crate::ntfs::runlist::DataRun;
 use crate::ntfs::{NtfsVolume, ROOT_RECORD};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 pub const PROGRESS_INTERVAL_RECORDS: u64 = 128;
@@ -74,6 +74,20 @@ pub struct ScanSummary {
     pub elapsed_ms: u128,
 }
 
+/// Cooperative scan control: pause holds the loop without consuming records;
+/// cancellation always wins so a paused scan can still be stopped cleanly.
+#[derive(Debug, Default)]
+pub struct ScanControl {
+    pub cancel: std::sync::atomic::AtomicBool,
+    pub pause: std::sync::atomic::AtomicBool,
+}
+
+impl ScanControl {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 pub struct ScanCallbacks<'a> {
     pub on_node: &'a mut dyn FnMut(FileNode),
     pub on_progress: &'a mut dyn FnMut(ScanProgress),
@@ -84,7 +98,7 @@ pub struct ScanCallbacks<'a> {
 /// from records processed vs total (BUILD-PLAN §5).
 pub fn quick_scan(
     volume: &NtfsVolume,
-    cancel: &AtomicBool,
+    control: &ScanControl,
     cb: &mut ScanCallbacks,
 ) -> Result<ScanSummary> {
     let total = volume.mft.total_records;
@@ -96,7 +110,12 @@ pub fn quick_scan(
     let started = Instant::now();
     let mut buf: Vec<u8> = Vec::new();
     for n in 0..total {
-        if cancel.load(Ordering::Relaxed) {
+        // Pause holds the loop; cancellation always wins so a paused scan
+        // can still be stopped cleanly.
+        while control.pause.load(Ordering::Relaxed) && !control.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if control.cancel.load(Ordering::Relaxed) {
             summary.cancelled = true;
             break;
         }
@@ -231,8 +250,11 @@ fn node_from_record(
         }
     }
     let best = filename::choose(&names)?;
-    if !hdr.in_use && runs.is_none() && resident.is_none() {
-        return None; // deleted with no data description: not recoverable via MFT
+    // Recoverable-via-MFT means data to show: a directory (tree structure) or a
+    // file with a $DATA description. Metadata records like $Bitmap keep their
+    // data in typed attributes (0xB0) — no $DATA, nothing to list or recover.
+    if !hdr.is_directory && runs.is_none() && resident.is_none() {
+        return None;
     }
     // $STANDARD_INFORMATION times win; fall back to $FILE_NAME times when
     // SI did not provide them.

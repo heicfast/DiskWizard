@@ -20,8 +20,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Build UI
-        run: pnpm --dir ui install --frozen-lockfile && pnpm --dir ui build
+      - name: Build UI with the REAL connector bridge
+        # VITE_CONNECTOR=tauri bakes in the real IPC adapter — the same
+        # build the desktop shell ships (no mock build anywhere in CI).
+        run: $env:VITE_CONNECTOR='tauri'; pnpm --dir ui install --frozen-lockfile; pnpm --dir ui typecheck; pnpm --dir ui test; pnpm --dir ui build
       - name: Test full workspace (engine + testkit + src-tauri)
         run: cargo test --workspace
       - name: Build full workspace release

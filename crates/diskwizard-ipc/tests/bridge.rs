@@ -1,0 +1,476 @@
+//! Bridge integration tests — the connector-contract surface against a real
+//! seeded NTFS image through ImageDevice (the same AppState the Tauri shell
+//! manages). No mocks: scans, queries, previews, sessions, and recovery all
+//! run the real engine; every byte compared is measured.
+
+use diskwizard_ipc::dto::*;
+use diskwizard_ipc::{results, AppState, RecordingRecoverySink, RecordingScanSink};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn setup(name: &str) -> (Arc<AppState>, std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("dw-ipc-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (img, manifest) = diskwizard_testkit::seed::write_seed(&dir).unwrap();
+    let state = Arc::new(AppState::new(dir.join("sessions")));
+    (state, img, manifest)
+}
+
+fn wait_scan_done(state: &AppState, scan_id: &str) -> ScanState {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = state.get_scan_state(scan_id).unwrap();
+        if matches!(s.status.as_str(), "completed" | "cancelled" | "failed") {
+            return s;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "scan did not finish in time: {s:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn scan_seed(state: &Arc<AppState>, img: &std::path::Path) -> String {
+    let target = state.register_image(img).unwrap();
+    let scan_id = state
+        .start_scan(
+            ScanParams {
+                target_id: target,
+                path_scope: None,
+            },
+            None,
+        )
+        .unwrap();
+    let s = wait_scan_done(state, &scan_id);
+    assert_eq!(s.status, "completed", "seeded scan must complete: {s:?}");
+    scan_id
+}
+
+#[test]
+fn scan_streams_monotonic_progress_and_completes() {
+    let (state, img, _m) = setup("scan-progress");
+    let target = state.register_image(&img).unwrap();
+    let sink = Arc::new(RecordingScanSink::default());
+    let scan_id = state
+        .start_scan(
+            ScanParams {
+                target_id: target,
+                path_scope: None,
+            },
+            Some(sink.clone()),
+        )
+        .unwrap();
+    let s = wait_scan_done(&state, &scan_id);
+    assert_eq!(s.status, "completed");
+    assert!(s.progress.overall_progress + 1e-9 >= 1.0);
+    assert_eq!(s.progress.stage, "done");
+    let events = sink.0.lock().unwrap();
+    assert!(events.len() >= 2, "progress must stream, not just complete");
+    let mut last = 0.0f64;
+    for e in events.iter() {
+        assert!(
+            e.overall_progress + 1e-9 >= last,
+            "overall progress must never regress: {} < {last}",
+            e.overall_progress
+        );
+        last = e.overall_progress;
+    }
+    assert_eq!(events.last().unwrap().stage, "done");
+    assert!(events.last().unwrap().bytes_scanned >= events.last().unwrap().bytes_total);
+    assert!(s.progress.files_found >= 9);
+}
+
+#[test]
+fn pause_resume_cancel_state_machine_is_honest() {
+    let (state, img, _m) = setup("scan-states");
+    let scan_id = scan_seed(&state, &img);
+    // A finished scan can no longer be paused or resumed — typed errors,
+    // not silent no-ops.
+    assert_eq!(
+        state.pause_scan(&scan_id).unwrap_err().code,
+        "scan-not-running"
+    );
+    assert_eq!(
+        state.resume_scan(&scan_id).unwrap_err().code,
+        "scan-not-paused"
+    );
+    assert_eq!(
+        state.cancel_scan(&scan_id).unwrap_err().code,
+        "scan-not-running"
+    );
+}
+
+#[test]
+fn results_query_filter_sort_tree_detail() {
+    let (state, img, _m) = setup("results-query");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+
+    // Query with a real filter + sort.
+    let filter = ResultsFilter {
+        hide_empty_files: true,
+        ..Default::default()
+    };
+    let sort = SortSpec {
+        field: "size".into(),
+        direction: "desc".into(),
+    };
+    let page = results::query_results(
+        &job,
+        &filter,
+        &sort,
+        &PageSpec {
+            offset: 0,
+            limit: 5,
+        },
+    )
+    .unwrap();
+    assert!(page.total >= 9, "seeded files must be indexed: {page:?}");
+    for w in page.nodes.windows(2) {
+        assert!(w[0].size_bytes >= w[1].size_bytes, "sort must hold");
+    }
+
+    // Every file has its reconstructed path attached after tree-build.
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let files: Vec<_> = all.nodes.iter().filter(|n| n.kind == "file").collect();
+    assert!(files.len() >= 9);
+    for f in &files {
+        let path = f.path.as_deref().expect("path attached after tree build");
+        assert!(
+            path.ends_with(&f.name),
+            "path {path} must end in {}",
+            f.name
+        );
+    }
+
+    // Deleted files carry their origin.
+    assert!(
+        all.nodes.iter().any(|n| n.origin == "deleted"),
+        "the seeded deletions must be visible"
+    );
+
+    // Trees: path root + type categories.
+    let path_root = results::get_result_tree(&job, None, "path").unwrap();
+    assert!(!path_root.nodes.is_empty());
+    let type_root = results::get_result_tree(&job, None, "type").unwrap();
+    assert!(!type_root.nodes.is_empty());
+    assert!(type_root.nodes.iter().all(|n| n.icon == "category"));
+
+    // Detail carries engine facts.
+    let sample = &files[0];
+    let detail = results::get_node_detail(&job, &sample.id).unwrap();
+    assert_eq!(detail.node.id, sample.id);
+    assert!(detail.node.attributes.contains_key("mftRecord"));
+}
+
+#[test]
+fn preview_text_hex_and_bounds() {
+    let (state, img, _m) = setup("preview");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let text_node = all
+        .nodes
+        .iter()
+        .find(|n| n.extension.as_deref() == Some("txt"))
+        .expect("seeded text file");
+    match results::request_preview(&job, &text_node.id).unwrap() {
+        PreviewPayload::Text {
+            text,
+            encoding,
+            total_size,
+            truncated,
+        } => {
+            assert_eq!(encoding, "utf-8");
+            assert!(total_size > 0);
+            assert!(!truncated, "seeded text files are small");
+            assert!(!text.is_empty());
+        }
+        other => panic!("text file must preview as text: {other:?}"),
+    }
+    let bin_node = all
+        .nodes
+        .iter()
+        .find(|n| n.extension.as_deref() == Some("bin"))
+        .expect("seeded binary file");
+    match results::request_preview(&job, &bin_node.id).unwrap() {
+        PreviewPayload::Hex {
+            bytes,
+            total_size,
+            base_offset,
+        } => {
+            assert!(!bytes.is_empty());
+            assert!(total_size > 0);
+            assert_eq!(base_offset, 0);
+        }
+        other => panic!("binary file must preview as hex: {other:?}"),
+    }
+    let dir_node = all.nodes.iter().find(|n| n.kind == "directory").unwrap();
+    assert_eq!(
+        results::request_preview(&job, &dir_node.id)
+            .unwrap_err()
+            .code,
+        "preview-unsupported"
+    );
+}
+
+#[test]
+fn session_save_list_load_roundtrip() {
+    let (state, img, _m) = setup("sessions");
+    let scan_id = scan_seed(&state, &img);
+    let before = results::query_results(
+        &state.get_scan_job(&scan_id).unwrap(),
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+
+    let meta = state.save_session(&scan_id, None).unwrap();
+    assert!(meta.completed, "the scan completed before the save");
+    assert!(meta.files_found >= 9);
+
+    let listed = state.list_sessions().unwrap();
+    assert!(
+        listed.iter().any(|m| m.id == meta.id),
+        "saved session must list"
+    );
+
+    // loadSession resolves a bare file name against the sessions directory.
+    let loaded = state.load_session(&meta.file_name).unwrap();
+    let after = results::query_results(
+        &state.get_scan_job(&loaded).unwrap(),
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        before.total, after.total,
+        "node count must survive the roundtrip"
+    );
+    assert_eq!(before.total_bytes, after.total_bytes);
+
+    // Corrupt session files fail loudly, never partially load.
+    let bad = state.sessions_dir.join("corrupt.rsf");
+    std::fs::write(&bad, "{ not json").unwrap();
+    assert_eq!(
+        state.load_session("corrupt.rsf").unwrap_err().code,
+        "session-corrupt"
+    );
+}
+
+#[test]
+fn recovery_recover_all_is_byte_identical() {
+    let (state, img, manifest) = setup("recovery");
+    let scan_id = scan_seed(&state, &img);
+    let sink = Arc::new(RecordingRecoverySink::default());
+    let dest = state
+        .sessions_dir
+        .parent()
+        .unwrap()
+        .join("recovered")
+        .display()
+        .to_string();
+
+    let job_id = results::start_recovery(
+        &state,
+        &scan_id,
+        RecoverySelection::All {
+            filter: Box::new(ResultsFilter::default()),
+        },
+        dest.clone(),
+        RecoveryOptions::default(),
+        Some(sink.clone()),
+    )
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let report = loop {
+        let job = state.get_recovery_job(&job_id).unwrap();
+        match job.report() {
+            Ok(r) => break r,
+            Err(_) => {
+                assert!(Instant::now() < deadline, "recovery did not finish in time");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    assert_eq!(report.status, "completed", "{report:?}");
+    assert!(report.processed_total >= 9);
+    assert!(report.total_bytes_written > 0);
+    assert!(report.verified);
+
+    // Progress streamed and never regressed.
+    {
+        let events = sink.0.lock().unwrap();
+        let mut last = 0.0f64;
+        for e in events.iter() {
+            assert!(e.overall_progress + 1e-9 >= last);
+            last = e.overall_progress;
+        }
+        assert!(!events.is_empty());
+    }
+
+    // Every recovered file is byte-identical to the ground-truth manifest.
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    let mut checked = 0usize;
+    for entry in manifest["entries"].as_array().unwrap() {
+        let path = entry["path"].as_str().unwrap();
+        let sha = entry["sha256"].as_str().unwrap().to_lowercase();
+        let recovered = std::path::Path::new(&dest).join(path);
+        assert!(recovered.exists(), "recovered file missing: {path}");
+        let data = std::fs::read(&recovered).unwrap();
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(&data);
+        assert_eq!(
+            hex::encode(digest),
+            sha,
+            "recovered {path} must be byte-identical"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 9);
+}
+
+#[test]
+fn recovery_skip_and_overwrite_collision_policies() {
+    let (state, img, _m) = setup("collision");
+    let scan_id = scan_seed(&state, &img);
+    let dest = state
+        .sessions_dir
+        .parent()
+        .unwrap()
+        .join("coll")
+        .display()
+        .to_string();
+    // Seed the destination with a same-named file to collide against.
+    std::fs::create_dir_all(&dest).unwrap();
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let victim = all
+        .nodes
+        .iter()
+        .find(|n| n.kind == "file")
+        .expect("a seeded file");
+    std::fs::write(
+        std::path::Path::new(&dest).join(&victim.name),
+        b"pre-existing",
+    )
+    .unwrap();
+
+    let job_id = results::start_recovery(
+        &state,
+        &scan_id,
+        RecoverySelection::Nodes {
+            node_ids: vec![victim.id.clone()],
+        },
+        dest.clone(),
+        RecoveryOptions {
+            collision: Some("skip".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let report = wait_report(&state, &job_id);
+    assert_eq!(report.status, "completed");
+    assert_eq!(
+        report.skipped.len(),
+        1,
+        "skip policy must skip the collision"
+    );
+    assert_eq!(
+        std::fs::read(std::path::Path::new(&dest).join(&victim.name)).unwrap(),
+        b"pre-existing",
+        "skip must leave the existing file untouched"
+    );
+
+    let job_id = results::start_recovery(
+        &state,
+        &scan_id,
+        RecoverySelection::Nodes {
+            node_ids: vec![victim.id.clone()],
+        },
+        dest.clone(),
+        RecoveryOptions {
+            collision: Some("overwrite".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let report = wait_report(&state, &job_id);
+    assert_eq!(report.status, "completed");
+    let data = std::fs::read(std::path::Path::new(&dest).join(&victim.name)).unwrap();
+    assert_ne!(
+        data, b"pre-existing",
+        "overwrite must replace the existing file"
+    );
+    assert_eq!(data.len() as u64, victim.size_bytes);
+}
+
+fn wait_report(state: &AppState, job_id: &str) -> RecoveryReport {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let job = state.get_recovery_job(job_id).unwrap();
+        match job.report() {
+            Ok(r) => return r,
+            Err(_) => {
+                assert!(Instant::now() < deadline, "recovery did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
