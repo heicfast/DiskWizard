@@ -68,6 +68,7 @@ pub struct ScanSummary {
     pub live: u64,
     pub deleted: u64,
     pub corrupt: u64,
+    pub unused: u64,
     pub torn: u64,
     pub cancelled: bool,
     pub elapsed_ms: u128,
@@ -107,15 +108,32 @@ pub fn quick_scan(
             summary.corrupt += 1;
             continue;
         }
+        // Real volumes carry thousands of never-used MFT slots: zero-filled.
+        // They are unused records, not corrupt ones (first observed on
+        // real-device validation — worklog/VALIDATION/).
+        if buf.len() >= 16 && buf[..16].iter().all(|&b| b == 0) {
+            summary.unused += 1;
+            continue;
+        }
         if record::apply_fixup(&mut buf, volume.boot.bytes_per_sector).is_err() {
             // Torn record: rejected, never swallowed (REF-NTFS-DEEP must-fix #1).
             summary.torn += 1;
             continue;
         }
+        // A record that yields no node means different things by in-use
+        // state: a live record we failed to interpret is corrupt; a freed
+        // record with nothing recoverable to show is simply unused.
+        let in_use = record::parse_header(&buf)
+            .map(|h| h.in_use)
+            .unwrap_or(false);
         let (node, live) = match node_from_record(volume, n, &buf, bitmap.as_ref()) {
             Some(v) => v,
             None => {
-                summary.corrupt += 1;
+                if in_use {
+                    summary.corrupt += 1;
+                } else {
+                    summary.unused += 1;
+                }
                 continue;
             }
         };

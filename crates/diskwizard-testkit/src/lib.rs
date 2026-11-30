@@ -12,6 +12,8 @@
 
 use sha2::{Digest, Sha256};
 
+pub mod seed;
+
 pub struct SeedFile {
     pub name: String,
     pub size: u64,
@@ -259,7 +261,9 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
     let mirr_lcn = mft_lcn + mft_clusters + 1;
     let mirr_clusters = 4 * (RS / CS); // first four records
     let bitmap_lcn = mirr_lcn + mirr_clusters + 1;
-    let bitmap_clusters = 1u64;
+    // 8 clusters = 4096 bytes of bitmap covers volumes up to 32768 clusters
+    // (16 MiB at 512 B/cluster) — real volumes have multi-cluster bitmaps.
+    let bitmap_clusters = 8u64;
     let data_lcn = bitmap_lcn + bitmap_clusters;
 
     // Data allocation. Fragmented files split into two runs; second fragments
@@ -430,7 +434,7 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         image[off..off + 1024].copy_from_slice(rec);
     }
     // $Bitmap: mark live clusters
-    let mut bits = vec![0u8; 512];
+    let mut bits = vec![0u8; (bitmap_clusters * CS) as usize];
     let mark = |bits: &mut Vec<u8>, lcn: u64| {
         bits[(lcn / 8) as usize] |= 1 << (lcn % 8);
     };

@@ -133,6 +133,61 @@ impl AlignedBuf {
     }
 }
 
+/// A partition view over another device: reads clamp to `[base, base + len)`,
+/// bounds-enforced, read-only. This is the device the NTFS engine consumes
+/// when a whole-disk device is partitioned (see `partitions.rs`).
+pub struct OffsetDevice {
+    inner: std::sync::Arc<dyn Device>,
+    base: u64,
+    len: u64,
+    sector: u32,
+    physical: u32,
+    descriptor: DeviceDescriptor,
+}
+
+impl OffsetDevice {
+    pub fn new(inner: std::sync::Arc<dyn Device>, base: u64, len: u64) -> Self {
+        let sector = inner.sector_size();
+        let physical = inner.physical_sector_size();
+        let mut descriptor = inner.descriptor();
+        descriptor.id = format!("{}+{}", descriptor.id, base);
+        descriptor.kind = "partition";
+        descriptor.size = len;
+        Self {
+            inner,
+            base,
+            len,
+            sector,
+            physical,
+            descriptor,
+        }
+    }
+}
+
+impl Device for OffsetDevice {
+    fn size(&self) -> u64 {
+        self.len
+    }
+    fn sector_size(&self) -> u32 {
+        self.sector
+    }
+    fn physical_sector_size(&self) -> u32 {
+        self.physical
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .ok_or_else(|| Error::parse("partition read offset+length overflow", 0))?;
+        if end > self.len {
+            return Err(Error::parse("read beyond end of partition", end as usize));
+        }
+        self.inner.read_at(self.base + offset, buf)
+    }
+    fn descriptor(&self) -> DeviceDescriptor {
+        self.descriptor.clone()
+    }
+}
+
 /// Real device enumeration. Windows: probes `\\.\PhysicalDriveN` through the
 /// raw layer. Other platforms: empty list (the honest platform state — no
 /// simulated devices, ever).

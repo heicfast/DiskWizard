@@ -1,0 +1,47 @@
+name: device-e2e
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-device-e2e:
+    # Real-device validation on a Windows runner: FIXED VHDs created and
+    # attached with diskpart, real NTFS volumes formatted by Windows, real
+    # files seeded through the filesystem, real deletions (permanent,
+    # recycle-bin, folder), one MFT record corrupted through the VHD file,
+    # one quick format. diskwizard-core then scans \\.\PhysicalDriveN through
+    # its own raw-device layer + partition parser and every recovered file
+    # is verified byte-for-byte against the measured SHA-256 manifest
+    # (crates/diskwizard-testkit/windows-e2e/*.ps1 + dw-e2e). No image files,
+    # no mocks, no simulated progress anywhere in this job.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Explicit component install: the rust-toolchain.toml pin auto-installs
+      # with the runner's minimal rustup profile (observed on run 46481561215).
+      - run: rustup component add rustfmt clippy
+      - name: Build dw-e2e (release)
+        run: cargo build --release -p diskwizard-testkit
+      - name: 'Phase 1: MBR VHD — seed, permanent/recycle/folder deletions, raw-device scan + byte-identical recovery'
+        run: >
+          pwsh -File crates/diskwizard-testkit/windows-e2e/phase1.ps1
+          -VhdPath "$env:RUNNER_TEMP\dw-mbr.vhd" -SizeMB 768
+          -DwE2eExe "target\release\dw-e2e.exe" -ResultsDir "dw-e2e-results\phase1"
+      - name: 'Phase 2: GPT VHD — engine-located MFT record corruption, survivor recovery'
+        run: >
+          pwsh -File crates/diskwizard-testkit/windows-e2e/phase2.ps1
+          -VhdPath "$env:RUNNER_TEMP\dw-gpt.vhd" -SizeMB 512
+          -DwE2eExe "target\release\dw-e2e.exe" -ResultsDir "dw-e2e-results\phase2"
+      - name: 'Phase 3: quick format — clean rescan, zero phantom files'
+        run: >
+          pwsh -File crates/diskwizard-testkit/windows-e2e/phase3.ps1
+          -VhdPath "$env:RUNNER_TEMP\dw-gpt.vhd" -SizeMB 512
+          -DwE2eExe "target\release\dw-e2e.exe" -ResultsDir "dw-e2e-results\phase3"
+      - name: Upload device-e2e results
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-e2e-results
+          path: dw-e2e-results/

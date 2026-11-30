@@ -1,0 +1,100 @@
+# phase1.ps1 — MBR VHD: real seeding, real deletions (permanent, recycle-bin,
+# folder), then the engine scans + recovers through \\.\PhysicalDriveN.
+# Every expectation is enforced by dw-e2e's exit code; the manifest is the
+# ground truth (SHA-256 measured after writing, never assumed).
+
+param(
+  [Parameter(Mandatory)][string]$VhdPath,
+  [Parameter(Mandatory)][int]$SizeMB,
+  [Parameter(Mandatory)][string]$DwE2eExe,
+  [Parameter(Mandatory)][string]$ResultsDir
+)
+
+. "$PSScriptRoot/common.ps1"
+
+$info = New-DwVhd -VhdPath $VhdPath -SizeMB $SizeMB -PartitionStyle MBR -DriveLetter 'Y'
+$root = "$($info.Letter):\"
+$dev = "\\.\PhysicalDrive$($info.DiskNumber)"
+
+New-Item -ItemType Directory -Path $ResultsDir -Force | Out-Null
+$scanOut = Join-Path $ResultsDir 'scan.json'
+$resultsOut = Join-Path $ResultsDir 'results.json'
+$recovered = Join-Path $ResultsDir 'recovered'
+$manifestPath = Join-Path $ResultsDir 'manifest.json'
+
+# --- seed: categories, sizes, real fragmentation, folder structure ---
+$entries = @()
+$entries += New-DwSeedFile -RootPath $root -RelPath 'readme.txt' -SizeBytes 24 -Seed 1001
+$entries += New-DwSeedFile -RootPath $root -RelPath 'config.json' -SizeBytes 312 -Seed 1002
+$entries += New-DwSeedFile -RootPath $root -RelPath 'notes.md' -SizeBytes 780 -Seed 1003
+$entries += New-DwSeedFile -RootPath $root -RelPath 'docs/report.txt' -SizeBytes 300KB -Seed 1101
+$entries += New-DwSeedFile -RootPath $root -RelPath 'docs/draft.txt' -SizeBytes 45KB -Seed 1102
+$entries += New-DwSeedFile -RootPath $root -RelPath 'photos/pic_001.jpg' -SizeBytes 400KB -Seed 1201
+$entries += New-DwSeedFile -RootPath $root -RelPath 'photos/pic_002.jpg' -SizeBytes 180KB -Seed 1202
+$entries += New-DwSeedFile -RootPath $root -RelPath 'photos/pic_004.jpg' -SizeBytes 220KB -Seed 1203
+$entries += New-DwFragSet -RootPath $root -RelPaths @('media/frag1.bin', 'media/frag2.bin', 'media/frag3.bin') -EachBytes 2MB -Seed 1300
+$entries += New-DwSeedFile -RootPath $root -RelPath 'media/film.mp4' -SizeBytes 12MB -Seed 1301
+$entries += New-DwSeedFile -RootPath $root -RelPath 'media/clip.mp4' -SizeBytes 4MB -Seed 1302
+$entries += New-DwSeedFile -RootPath $root -RelPath 'media/archive.zip' -SizeBytes 5MB -Seed 1303
+$entries += New-DwSeedFile -RootPath $root -RelPath 'trash/old_notes.txt' -SizeBytes 100 -Seed 1401
+$entries += New-DwSeedFile -RootPath $root -RelPath 'trash/pic_005.jpg' -SizeBytes 500KB -Seed 1402
+Write-DwManifest -Entries $entries -Path $manifestPath
+
+# --- deletions: the REAL filesystem does the work ---
+# 1) permanent delete (Shift+Delete semantics)
+Remove-Item -LiteralPath (Join-Path $root 'trash/old_notes.txt') -Force
+Set-DwExpect -Entries $entries -Path 'trash/old_notes.txt' -Expect 'deleted'
+
+# 2) recycle-bin delete; verified honestly, with a recorded-reason fallback
+#    if the shell recycle API is unavailable in the headless session.
+try {
+  Add-Type -AssemblyName Microsoft.VisualBasic
+  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
+    (Join-Path $root 'photos/pic_004.jpg'),
+    [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+    [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
+  if (Test-Path (Join-Path $root 'photos/pic_004.jpg')) {
+    throw 'SendToRecycleBin returned but the file still exists'
+  }
+  Set-DwExpect -Entries $entries -Path 'photos/pic_004.jpg' -Expect 'recycle'
+  Write-Host 'delete: recycle-bin API moved pic_004.jpg to $Recycle.Bin (expect: recycle)'
+}
+catch {
+  Write-Host "WARNING: recycle API unavailable in this session ($($_.Exception.Message)); recording the reason and falling back to a permanent delete (expect: deleted). No result is faked."
+  if (Test-Path (Join-Path $root 'photos/pic_004.jpg')) {
+    Remove-Item -LiteralPath (Join-Path $root 'photos/pic_004.jpg') -Force
+  }
+  Set-DwExpect -Entries $entries -Path 'photos/pic_004.jpg' -Expect 'deleted'
+}
+
+# 3) folder delete: the whole media/ tree and its children
+Remove-Item -LiteralPath (Join-Path $root 'media') -Recurse -Force
+foreach ($e in $entries) {
+  if ($e.path -like 'media/*') { $e.expect = 'deleted' }
+}
+
+# 4) second permanent delete
+Remove-Item -LiteralPath (Join-Path $root 'trash/pic_005.jpg') -Force
+Set-DwExpect -Entries $entries -Path 'trash/pic_005.jpg' -Expect 'deleted'
+
+Write-DwManifest -Entries $entries -Path $manifestPath
+
+# --- validate through the RAW DEVICE (partition parser + engine) ---
+Write-Host "phase1: plan $dev"
+& $DwE2eExe 'plan' '--device' $dev
+if ($LASTEXITCODE -ne 0) { throw "dw-e2e plan failed with exit code $LASTEXITCODE" }
+
+Write-Host "phase1: scan $dev"
+& $DwE2eExe 'scan' '--device' $dev '--out' $scanOut
+if ($LASTEXITCODE -ne 0) { throw "dw-e2e scan failed with exit code $LASTEXITCODE" }
+
+Write-Host 'phase1: recover + byte-verify against the manifest'
+& $DwE2eExe 'recover' '--device' $dev '--manifest' $manifestPath '--out-dir' $recovered '--results' $resultsOut
+if ($LASTEXITCODE -ne 0) { throw "dw-e2e recover FAILED expectations (exit $LASTEXITCODE) — see $resultsOut" }
+
+if (@(Get-ChildItem -LiteralPath (Join-Path $root '$Recycle.Bin') -Recurse -Filter '$R*' -ErrorAction SilentlyContinue).Count -gt 0) {
+  Write-Host 'phase1: $Recycle.Bin holds $R twins (the recycle-moved data lives there, as expected)'
+}
+
+Dismount-DwVhd -VhdPath $VhdPath
+Write-Host 'phase1: PASS — seeded MBR VHD, permanent/recycle/folder deletions, raw-device scan + byte-identical recovery'

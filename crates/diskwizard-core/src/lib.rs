@@ -9,6 +9,7 @@ pub mod classify;
 pub mod device;
 pub mod error;
 pub mod ntfs;
+pub mod partitions;
 pub mod recover;
 pub mod scan;
 pub mod session;

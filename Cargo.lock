@@ -615,8 +615,10 @@ dependencies = [
 name = "diskwizard-testkit"
 version = "0.1.0"
 dependencies = [
+ "diskwizard-core",
  "hex",
  "serde",
+ "serde_json",
  "sha2",
 ]
 
