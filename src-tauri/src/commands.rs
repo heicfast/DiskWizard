@@ -11,7 +11,7 @@
 
 use diskwizard_ipc::dto::*;
 use diskwizard_ipc::results;
-use diskwizard_ipc::{AppState, IpcResult, RecoveryProgressSink, ScanProgressSink};
+use diskwizard_ipc::{AppState, IpcError, IpcResult, RecoveryProgressSink, ScanProgressSink};
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -310,10 +310,10 @@ pub fn get_health(
 ) -> Result<DiskHealth, AppError> {
     // SMART is explicitly deferred (docs/ROADMAP.md) — the typed error the UI
     // renders as a terminal diagnostic, never fabricated attributes.
-    Err(AppError::Ipc(
-        "health-unavailable".into(),
-        "S.M.A.R.T. reading is not part of the engine yet (docs/ROADMAP.md)".into(),
-    ))
+    Err(AppError::from(IpcError::new(
+        "health-unavailable",
+        "S.M.A.R.T. reading is not part of the engine yet (docs/ROADMAP.md)",
+    )))
 }
 
 #[tauri::command]
@@ -332,10 +332,10 @@ pub fn apply_repair(
 ) -> Result<RepairedCount, AppError> {
     // The engine never writes to a scanned source; the repair WRITE path is
     // deliberately deferred with consent/undo semantics (docs/ROADMAP.md).
-    Err(AppError::Ipc(
-        "not-implemented".into(),
-        "repair apply is deferred: the engine is read-only on sources (docs/ROADMAP.md)".into(),
-    ))
+    Err(AppError::from(IpcError::new(
+        "not-implemented",
+        "repair apply is deferred: the engine is read-only on sources (docs/ROADMAP.md)",
+    )))
 }
 
 #[derive(serde::Serialize)]
@@ -354,10 +354,10 @@ pub fn undo_repairs(
     _state: State<'_, Arc<AppState>>,
     _device_id: String,
 ) -> Result<RolledBack, AppError> {
-    Err(AppError::Ipc(
-        "not-implemented".into(),
-        "repair undo is deferred with the repair write path (docs/ROADMAP.md)".into(),
-    ))
+    Err(AppError::from(IpcError::new(
+        "not-implemented",
+        "repair undo is deferred with the repair write path (docs/ROADMAP.md)",
+    )))
 }
 
 #[derive(serde::Serialize)]

@@ -31,8 +31,13 @@ pub struct FileNode {
     pub is_directory: bool,
     pub deleted: bool,
     pub size: u64,
-    /// Extraction budget: initialized_size for non-resident data
-    /// (REF-NTFS-DEEP must-fix #6), content_len for resident.
+    /// For non-resident data: the $DATA `initialized_size` as reported by the
+    /// record. Informational only — NOT the extraction budget: Windows
+    /// zeroes this field on deleted records, proven on a real volume
+    /// (device-e2e run 46526525092 artifact: every deleted file recovered as
+    /// 0 bytes while every live file was byte-identical, because the budget
+    /// was initialized_size; the references budget real_size only —
+    /// REF-NTFS-DEEP §4.2 + must-fix #10).
     pub initialized: u64,
     pub runs: Option<Vec<DataRun>>,
     pub resident: Option<(usize, u32)>,

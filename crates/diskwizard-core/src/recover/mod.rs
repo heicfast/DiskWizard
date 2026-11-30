@@ -76,7 +76,14 @@ pub fn read_data(
 ) -> Result<(u64, String)> {
     let mut hasher = Sha256::new();
     let mut total = 0u64;
-    let budget = node.initialized.min(node.size);
+    // Extraction budget: real_size (node.size) for non-resident data.
+    // NOT initialized_size: Windows zeroes initialized_size on deleted
+    // records — proven on a real volume (device-e2e run 46526525092: every
+    // deleted file recovered as 0 bytes with the initialized-based budget,
+    // while every live file was byte-identical; the freed extents are the
+    // recoverable data, exactly what real_size covers). The references
+    // budget real_size only (REF-NTFS-DEEP §4.2, must-fix #10).
+    let budget = node.size;
     if let Some((_offset, _len)) = node.resident {
         // Resident: re-read the record (record bytes are not retained).
         let mut buf = Vec::new();

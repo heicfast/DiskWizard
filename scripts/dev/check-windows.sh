@@ -12,8 +12,13 @@
 # the "Windows-only clippy failure after push" class (ci run 46513579909,
 # ipc/state.rs:93 needless_borrow — found only on the Windows runner).
 #
-# src-tauri (the Tauri shell) is excluded: its webview stack needs the
-# platform UI toolchain; Windows CI (e2e.yml) compiles it on a real runner.
+# src-tauri (the Tauri shell) is Linux-blocked by webkit2gtk system libs for
+# the host target and by llvm-rc (resource embedding in tauri-build) for the
+# Windows target — it is type-checked by the Windows CI runner (e2e.yml).
+# When llvm-rc IS available, this script checks it too; otherwise it says so
+# loudly, because a src-tauri-only compile error then ships to CI
+# (that exact gap shipped AppError::Ipc breakage at 62b682b, caught only by
+# the Windows runner).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -30,4 +35,13 @@ echo "=== cargo check --target $TARGET (core + ipc + testkit) ==="
 cargo check -p diskwizard-core -p diskwizard-ipc -p diskwizard-testkit --target "$TARGET"
 echo "=== cargo clippy --target $TARGET (core + ipc + testkit) ==="
 cargo clippy -p diskwizard-core -p diskwizard-ipc -p diskwizard-testkit --target "$TARGET" -- -D warnings
+
+if command -v llvm-rc >/dev/null 2>&1; then
+  echo "=== cargo check --target $TARGET (src-tauri) ==="
+  cargo check -p diskwizard-app --target "$TARGET"
+else
+  echo "=== src-tauri: SKIPPED on this host (llvm-rc unavailable for resource"
+  echo "    embedding) — the Windows CI runner (e2e.yml) compiles it; do not"
+  echo "    push src-tauri changes without a green e2e run on the prior push. ==="
+fi
 echo "=== WINDOWS TARGET CHECK: OK ==="

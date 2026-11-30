@@ -23,6 +23,21 @@ fn lock<T>(m: &Mutex<T>) -> IpcResult<MutexGuard<'_, T>> {
         .map_err(|_| IpcError::new("unknown", "internal state lock poisoned"))
 }
 
+/// Poison-recovering lock for SINGLE-WRITER job state (the scan/recovery
+/// worker threads). Soundness: these fields have exactly one writer — the
+/// worker — so a poisoned lock can only mean this same worker panicked
+/// mid-update during unwinding; recovering the data keeps the job's state
+/// machine alive instead of stranding it "running" forever
+/// (AUDIT-QUALITY class 10: 19× .expect("job lock") had exactly that
+/// failure mode). Readers use fallible `lock()` — they never panic holding
+/// a guard of these fields.
+fn lock_writer<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 // ---- device registry ----------------------------------------------------
 
 struct RegisteredVolume {
@@ -58,32 +73,7 @@ fn enumerate_physical() -> IpcResult<Vec<RegisteredDevice>> {
         let dev: Arc<dyn diskwizard_core::device::Device> = Arc::new(
             diskwizard_core::device::raw::RawDevice::open(&d.path).map_err(IpcError::from)?,
         );
-        let mut volumes = Vec::new();
-        if partitions::probe_ntfs(&*dev, 0) {
-            volumes.push(RegisteredVolume {
-                id: format!("{}:volume-0", d.id),
-                partition_index: None,
-                offset: 0,
-                size: d.size,
-                label: format!("{} (whole disk)", friendly(&d.path)),
-                fs: "ntfs".into(),
-                used: volume_used_bytes(&dev, 0, d.size),
-            });
-        } else if let Ok(parts) =
-            partitions::parse_partitions(&*dev).and_then(|p| partitions::with_ntfs_probes(&*dev, p))
-        {
-            for p in parts.iter().filter(|p| p.ntfs) {
-                volumes.push(RegisteredVolume {
-                    id: format!("{}:volume-{}", d.id, p.index),
-                    partition_index: Some(p.index),
-                    offset: p.offset_bytes,
-                    size: p.size_bytes,
-                    label: format!("{} partition {}", friendly(&d.path), p.index + 1),
-                    fs: "ntfs".into(),
-                    used: volume_used_bytes(&dev, p.offset_bytes, p.size_bytes),
-                });
-            }
-        }
+        let volumes = discover_volumes(&dev, &friendly(&d.path));
         out.push(RegisteredDevice {
             id: d.id.clone(),
             open: dev,
@@ -122,6 +112,49 @@ fn volume_used_bytes(
     Some(bitmap.allocated_count() * vol.boot.cluster_size)
 }
 
+/// Discover the NTFS volumes of an already-open whole-disk device: a
+/// whole-disk NTFS volume when the boot sector sits at offset 0, else every
+/// partition-table entry whose boot probe says NTFS. One implementation for
+/// physical drives and registered images alike (the Windows enumeration and
+/// `register_image` previously carried two ~90% identical copies —
+/// AUDIT-DEAD-CODE C1).
+fn discover_volumes(
+    dev: &Arc<dyn diskwizard_core::device::Device>,
+    label_prefix: &str,
+) -> Vec<RegisteredVolume> {
+    let prefix = dev.descriptor().id;
+    if partitions::probe_ntfs(&**dev, 0) {
+        let size = dev.size();
+        return vec![RegisteredVolume {
+            id: format!("{prefix}:volume-0"),
+            partition_index: None,
+            offset: 0,
+            size,
+            label: format!("{label_prefix} (whole disk)"),
+            fs: "ntfs".into(),
+            used: volume_used_bytes(dev, 0, size),
+        }];
+    }
+    let Ok(parts) =
+        partitions::parse_partitions(&**dev).and_then(|p| partitions::with_ntfs_probes(&**dev, p))
+    else {
+        return Vec::new();
+    };
+    parts
+        .iter()
+        .filter(|p| p.ntfs)
+        .map(|p| RegisteredVolume {
+            id: format!("{prefix}:volume-{}", p.index),
+            partition_index: Some(p.index),
+            offset: p.offset_bytes,
+            size: p.size_bytes,
+            label: format!("{label_prefix} partition {}", p.index + 1),
+            fs: "ntfs".into(),
+            used: volume_used_bytes(dev, p.offset_bytes, p.size_bytes),
+        })
+        .collect()
+}
+
 // ---- app state ----------------------------------------------------------
 
 pub struct AppState {
@@ -153,32 +186,7 @@ impl AppState {
         let dev: Arc<dyn diskwizard_core::device::Device> =
             Arc::new(ImageDevice::open(path).map_err(IpcError::from)?);
         let id = format!("image:{}", path.display());
-        let mut volumes = Vec::new();
-        if partitions::probe_ntfs(&*dev, 0) {
-            volumes.push(RegisteredVolume {
-                id: format!("{id}:volume-0"),
-                partition_index: None,
-                offset: 0,
-                size: dev.size(),
-                label: "Disk image volume".into(),
-                fs: "ntfs".into(),
-                used: volume_used_bytes(&dev, 0, dev.size()),
-            });
-        } else if let Ok(parts) =
-            partitions::parse_partitions(&*dev).and_then(|p| partitions::with_ntfs_probes(&*dev, p))
-        {
-            for p in parts.iter().filter(|p| p.ntfs) {
-                volumes.push(RegisteredVolume {
-                    id: format!("{id}:volume-{}", p.index),
-                    partition_index: Some(p.index),
-                    offset: p.offset_bytes,
-                    size: p.size_bytes,
-                    label: format!("Disk image partition {}", p.index + 1),
-                    fs: "ntfs".into(),
-                    used: volume_used_bytes(&dev, p.offset_bytes, p.size_bytes),
-                });
-            }
-        }
+        let volumes = discover_volumes(&dev, "Disk image");
         let mut inner = lock(&self.inner)?;
         inner.devices.push(RegisteredDevice {
             id: id.clone(),
@@ -684,27 +692,25 @@ impl ScanJobHandle {
     }
 
     fn add_sink(&self, sink: SharedScanSink) {
-        if let Ok(mut sinks) = self.sinks.lock() {
-            sinks.push(Arc::downgrade(&sink));
-        }
+        lock_writer(&self.sinks).push(Arc::downgrade(&sink));
     }
 
     fn clear_sinks(&self) {
-        if let Ok(mut sinks) = self.sinks.lock() {
-            sinks.clear();
-        }
+        lock_writer(&self.sinks).clear();
     }
 
     fn broadcast_progress(&self) {
         let event = self.snapshot_progress();
-        if let Ok(mut sinks) = self.sinks.lock() {
-            sinks.retain(|w| match w.upgrade() {
-                Some(s) => {
-                    s.send(&event);
-                    true
-                }
-                None => false,
-            });
+        // Snapshot the live sinks under the lock, send OUTSIDE it: a slow
+        // or wedged subscriber must never stall scan control
+        // (pause/resume/subscribe) — AUDIT-QUALITY class 10.
+        let live: Vec<Arc<dyn ScanProgressSink>> = {
+            let mut sinks = lock_writer(&self.sinks);
+            sinks.retain(|w| w.upgrade().is_some());
+            sinks.iter().filter_map(Weak::upgrade).collect()
+        };
+        for sink in &live {
+            sink.send(&event);
         }
     }
 
@@ -780,7 +786,7 @@ fn run_scan(
     let record_size_hint = 1024u64;
     let bytes_total_hint = volume.size;
     {
-        let mut p = lock(&job.progress).expect("job lock");
+        let mut p = lock_writer(&job.progress);
         p.bytes_total = bytes_total_hint;
     }
     job.set_status("running");
@@ -798,11 +804,11 @@ fn run_scan(
     };
     // Keep the volume open for preview + recovery once the scan completes.
     {
-        let mut v = lock(&job.volume).expect("job lock");
+        let mut v = lock_writer(&job.volume);
         *v = Some(ntfs.clone());
     }
     {
-        let mut p = lock(&job.progress).expect("job lock");
+        let mut p = lock_writer(&job.progress);
         p.stage_progress = 1.0;
         p.overall_progress = 0.04;
         p.bytes_total = ntfs.boot.total_sectors * ntfs.boot.bytes_per_sector as u64;
@@ -816,10 +822,10 @@ fn run_scan(
     let control = job.control.clone();
     let scan_started = Instant::now();
     let mut on_node = |node: FileNode| {
-        let mut dtos = lock(&job.dtos).expect("job lock");
-        let mut nodes = lock(&job.nodes).expect("job lock");
-        let mut index = lock(&job.index).expect("job lock");
-        let mut p = lock(&job.progress).expect("job lock");
+        let mut dtos = lock_writer(&job.dtos);
+        let mut nodes = lock_writer(&job.nodes);
+        let mut index = lock_writer(&job.index);
+        let mut p = lock_writer(&job.progress);
         nodes.push(node.clone());
         let dto = crate::results::node_dto(&scan_id, &node, None);
         index.insert(dto.id.clone(), dtos.len());
@@ -833,7 +839,7 @@ fn run_scan(
         dtos.push(dto);
     };
     let mut on_progress = |ev: diskwizard_core::scan::ScanProgress| {
-        let mut p = lock(&job.progress).expect("job lock");
+        let mut p = lock_writer(&job.progress);
         p.stage_progress = ev.fraction.clamp(0.0, 1.0);
         p.overall_progress = (0.04 + 0.80 * ev.fraction).clamp(0.0, 0.84);
         p.bytes_scanned = ev.records_done * record_size_hint;
@@ -857,9 +863,9 @@ fn run_scan(
         }
     };
     {
-        let mut s = lock(&job.summary).expect("job lock");
+        let mut s = lock_writer(&job.summary);
         *s = summary;
-        let mut p = lock(&job.progress).expect("job lock");
+        let mut p = lock_writer(&job.progress);
         p.errors = s.corrupt + s.torn;
         p.bytes_scanned = p.bytes_total;
     }
@@ -872,18 +878,18 @@ fn run_scan(
     job.set_stage("tree-build");
     job.broadcast_progress();
     let (entries, _stats) = {
-        let nodes = lock(&job.nodes).expect("job lock").clone();
+        let nodes = lock_writer(&job.nodes).clone();
         build_paths(nodes)
     };
     {
-        let mut paths = lock(&job.paths).expect("job lock");
+        let mut paths = lock_writer(&job.paths);
         for e in &entries {
             paths.insert(e.node.record, e.path.clone());
         }
         let map = paths.clone();
         // dtos and nodes are parallel vectors (same push order in the walk).
-        let nodes = lock(&job.nodes).expect("job lock");
-        let mut dtos = lock(&job.dtos).expect("job lock");
+        let nodes = lock_writer(&job.nodes);
+        let mut dtos = lock_writer(&job.dtos);
         for (d, n) in dtos.iter_mut().zip(nodes.iter()) {
             if let Some(path) = map.get(&n.record) {
                 d.path = Some(path.clone());
@@ -900,7 +906,7 @@ fn scan_failed(job: &Arc<ScanJobHandle>, context: &str, error: diskwizard_core::
     let ipc = IpcError::from(error);
     job.set_stage("done");
     {
-        let mut f = lock(&job.failure).expect("job lock");
+        let mut f = lock_writer(&job.failure);
         *f = Some(FailureInfo {
             code: ipc.code.clone(),
             reason_key: ipc.reason_key.clone(),
@@ -908,7 +914,7 @@ fn scan_failed(job: &Arc<ScanJobHandle>, context: &str, error: diskwizard_core::
         });
     }
     job.set_status("failed");
-    let mut p = lock(&job.progress).expect("job lock");
+    let mut p = lock_writer(&job.progress);
     p.current_path = None;
     job.broadcast_progress();
 }
@@ -921,15 +927,14 @@ fn finish_scan(
 ) {
     job.set_stage("done");
     {
-        let mut p = lock(&job.progress).expect("job lock");
+        let mut p = lock_writer(&job.progress);
         p.stage_progress = 1.0;
         p.overall_progress = 1.0;
         p.eta_seconds = None;
         p.current_path = None;
     }
     {
-        let mut c = lock(&job.completed_at).expect("job lock");
-        *c = Some(now_iso8601());
+        *lock_writer(&job.completed_at) = Some(now_iso8601());
     }
     job.set_status(status);
     job.broadcast_progress();

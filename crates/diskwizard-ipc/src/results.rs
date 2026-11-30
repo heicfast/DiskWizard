@@ -887,7 +887,12 @@ impl RecoveryJobHandle {
     }
 
     pub fn broadcast(&self, event: &RecoveryProgressEvent) {
-        for s in self.sinks.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        // Snapshot the sinks under the lock, send OUTSIDE it — a wedged
+        // subscriber must never stall recovery control (AUDIT-QUALITY
+        // class 10). Single writer (the recovery worker) recovers poison.
+        let sinks: Vec<Arc<dyn RecoveryProgressSink>> =
+            self.sinks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for s in &sinks {
             s.send(event);
         }
     }

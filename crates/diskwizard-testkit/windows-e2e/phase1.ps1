@@ -41,11 +41,15 @@ $entries += New-DwSeedFile -RootPath $root -RelPath 'trash/pic_005.jpg' -SizeByt
 Write-DwManifest -Entries $entries -Path $manifestPath
 
 # --- deletions: the REAL filesystem does the work ---
-# 1) permanent delete (Shift+Delete semantics)
-Remove-Item -LiteralPath (Join-Path $root 'trash/old_notes.txt') -Force
-Set-DwExpect -Entries $entries -Path 'trash/old_notes.txt' -Expect 'deleted'
+# ORDER MATTERS: the recycle-bin delete CREATES new MFT records ($R/$I files
+# in $Recycle.Bin), and a freed record is prime reuse material — deleting a
+# file and then recycling another can steal the first one's MFT record,
+# making it unrecoverable via MFT scan (record reuse is real filesystem
+# behavior, not an engine bug; proven at run 46526525092: trash/old_notes.txt
+# 'not-found' because the recycle $R write reused its record). So: recycle
+# FIRST, then the permanent deletes — after which nothing creates records.
 
-# 2) recycle-bin delete; verified honestly, with a recorded-reason fallback
+# 1) recycle-bin delete; verified honestly, with a recorded-reason fallback
 #    if the shell recycle API is unavailable in the headless session.
 try {
   Add-Type -AssemblyName Microsoft.VisualBasic
@@ -66,6 +70,10 @@ catch {
   }
   Set-DwExpect -Entries $entries -Path 'photos/pic_004.jpg' -Expect 'deleted'
 }
+
+# 2) permanent delete (Shift+Delete semantics)
+Remove-Item -LiteralPath (Join-Path $root 'trash/old_notes.txt') -Force
+Set-DwExpect -Entries $entries -Path 'trash/old_notes.txt' -Expect 'deleted'
 
 # 3) folder delete: the whole media/ tree and its children
 Remove-Item -LiteralPath (Join-Path $root 'media') -Recurse -Force

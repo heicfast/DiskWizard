@@ -213,6 +213,74 @@ fn recovery_roundtrip_byte_identical() {
 }
 
 #[test]
+fn deleted_file_with_zeroed_initialized_size_recovers_fully() {
+    // Real-Windows behavior regression (device-e2e run 46526525092): Windows
+    // zeroes $DATA initialized_size on deleted records — a recovery budget
+    // derived from initialized_size recovered deleted files as 0 bytes while
+    // live files were byte-identical. The budget is real_size; this test
+    // simulates the zeroed field on disk and asserts full recovery.
+    let seeded = build(&specs());
+    let dir = temp_path("zeroed-init");
+    let img = dir.join("image.raw");
+    // Locate "deleted_doc.docx" (record 7+6 = 13) and zero its non-resident
+    // $DATA initialized_size field (attribute-level offset 0x38 from the
+    // attribute start; the testkit lays $DATA out last before the end
+    // marker — find it by scanning the record for the attribute).
+    let mut image = seeded.image.clone();
+    let rec_no: u64 = 13;
+    let rec_off = (seeded.mft_lcn * 512 + rec_no * 1024) as usize;
+    assert_eq!(&image[rec_off..rec_off + 4], b"FILE");
+    // Walk the record's attributes to find the unnamed $DATA (0x80).
+    let mut off = rec_off + 56; // attributes_offset per the testkit layout
+    loop {
+        let attr_type = u32::from_le_bytes(image[off..off + 4].try_into().unwrap());
+        if attr_type == 0xFFFF_FFFF {
+            panic!("no $DATA attribute found in the seeded record");
+        }
+        let len = u32::from_le_bytes(image[off + 4..off + 8].try_into().unwrap()) as usize;
+        if attr_type == 0x80 && image[off + 8] == 1 {
+            // Non-resident $DATA: zero initialized_size (attribute offset
+            // 0x38) — exactly what Windows leaves behind on a deleted file.
+            image[off + 0x38..off + 0x40].fill(0);
+            break;
+        }
+        off += len;
+    }
+    std::fs::write(&img, &image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_| {},
+    };
+    scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    let node = nodes
+        .iter()
+        .find(|n| n.name == "deleted_doc.docx")
+        .expect("deleted node still listed after initialized_size is zeroed");
+    assert_eq!(
+        node.initialized, 0,
+        "the zeroed field must be reported as-is"
+    );
+    let dest = dir.join("out");
+    std::fs::create_dir_all(&dest).unwrap();
+    let outcome = recover::recover_file(&volume, node, &dest, Some(&img)).unwrap();
+    let expected = seeded
+        .manifest
+        .iter()
+        .find(|m| m.name == "deleted_doc.docx")
+        .unwrap();
+    assert!(outcome.verified);
+    assert_eq!(
+        outcome.bytes, expected.size,
+        "full real_size budget recovered"
+    );
+    assert_eq!(outcome.sha256, expected.sha256);
+}
+
+#[test]
 fn deleted_file_recovery_with_intact_extents() {
     let seeded = build(&specs());
     let dir = temp_path("deleted");
