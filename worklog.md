@@ -116,3 +116,16 @@ Stage Summary:
 - Never claimed: Windows 7 (CI-limited, documented), throughput numbers (nothing measured on hardware), Windows runtime behavior of the raw layer.
 - Final CI status (captured at handoff close): 7a01b95 — ci 46484026284 **SUCCESS** (2m8s: fmt, clippy -D warnings, cargo test, release build on BOTH ubuntu-latest and windows-latest) and e2e 46484026532 **SUCCESS** (5m34s: pnpm UI build + cargo test --workspace on windows-latest — engine + testkit + the real src-tauri shell compile and the 33 tests pass on Windows + full-workspace release build). Docs push 47620ab — ci 46484393550 **SUCCESS**. With this, session gates 2–5 and 8 are met with captured evidence; the engine suite is proven on Windows runners against seeded images.
 - Fuzz smoke (final): 7a01b95 fuzz run 46484026351 **SUCCESS** — 60s each on fuzz_mft_record / fuzz_attribute / fuzz_runlist: no crash, no panic, no unbounded loop (gate 9 met).
+
+---
+
+## Task ID: 6
+Agent: main agent (Z.ai) — session "Realistic testing & benchmarking" (prompt saved token-redacted at worklog/session-benchmarking-prompt.md, sha256 dab82e72…)
+Task: Build the evidence-grade realistic testing & benchmarking suite — real NTFS VHDX scenarios, ground-truth metrics, reference-tool comparison, four CI workflows, versioned baseline, honest published numbers.
+
+Work Log:
+- T1: Cloned at 49d18b456637f55ac625879ff5548dc135565fd5 (main, clean). Repo state: engine (crates/diskwizard-core), IPC bridge (crates/diskwizard-ipc), testkit (crates/diskwizard-testkit), src-tauri commands, 4 CI workflows (ci/e2e/device-e2e/fuzz), ui/ with 35-op connector.
+- NOTED GAP (honesty): commits 9f75bda (device layer E2E), 41ac623→2cfb940 (fix cycle), 49d18b4 (IPC bridge T15) — the sessions between Task ID 5 and this session — have NO worklog.md entries. The worklog jumps from Task ID 5 to Task ID 6 (this entry). Their work is visible in the tree and CI history, but the append-only protocol was broken by that session. Recorded here; not back-filled (back-filling would fabricate history).
+
+Stage Summary:
+- Session open. Phase 0 parallel read next.
