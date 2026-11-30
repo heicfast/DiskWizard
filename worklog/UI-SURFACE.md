@@ -1,842 +1,573 @@
-# UI Surface Inventory — Phase 0 (agent A)
+# UI Surface Inventory — DiskWizard Phase 0 (agent A, session 6)
 
-Scope: everything a Rust engineer needs to implement the real backend behind the
-incoming UI. Two trees were inventoried, read-only:
+> **Supersedes the session-5 sheet; its content remains in git history.** The session-5
+> sheet described the UI as an external reference checkout (`refs/recovery-wizard-ui-new`)
+> with a throwing `tauri-connector` stub; since then the UI landed at `ui/`, the repo
+> gained `crates/diskwizard-ipc` + a real root `src-tauri` shell, and
+> `ui/src/connector/tauri/tauri-connector.ts` became a **real invoke/Channel adapter**.
+> Everything below is re-verified against the current tree at `49d18b4..845139c`
+> (2026-11-30). Only what is still true from session 5 was kept, with refreshed line numbers.
 
-- **NEW** = `/home/z/my-project/refs/recovery-wizard-ui-new` — "recovery-wizard-ui" v0.3.4 (React 19 + TS + Vite + Tauri 2, clean-room mock-connector UI) that lands in `ui/`.
-- **OLD** = `/home/z/my-project/DiskWizard` — the existing repo (older demo UI + mock Rust command shell) that the new UI supersedes.
+Purpose: the complete UI→core demand list — every page, interactive element, displayed
+value, filter control, progress indicator, and UI state in `ui/src`, each mapped to the
+connector op that feeds it, the exact TS/Rust DTO shape, the update cadence the UI
+assumes, and whether the value is real core data, an honest gap, or mock fabrication.
 
-Citations are `path:line` relative to those two roots (e.g. `NEW/src/connector/contract.ts:42`). No file or type below was invented; anything not confirmed is listed in "Unverified / gaps".
+Citations are `path:line` relative to the repo root (`ui/src/...`, `src-tauri/src/...`,
+`crates/diskwizard-ipc/src/...`). Rust backing status legend: **REAL** (engine-computed),
+**PARTIAL** (real but reduced semantics), **HONEST-EMPTY/ERROR** (typed gap, no fake
+data), **MOCK-ONLY** (only the simulator fabricates it), **UI-LOCAL** (hardcoded in the
+page, no op involved).
 
 ---
 
-## 1. NEW UI inventory (recovery-wizard-ui v0.3.4)
-
-### 1.1 Build / run toolchain
-
-`NEW/package.json` (name `recovery-wizard-ui`, `version 0.3.4`, `private: true`, `type: module`, `packageManager: pnpm@12.15.0`, `engines.node: >=24` — package.json:2-10).
-
-Scripts (package.json:11-30): `dev` (vite), `build` (vite build), `preview`, `typecheck` (`tsc --noEmit`), `lint` (`eslint .`), `format` / `format:check` (prettier), `test` / `test:watch` / `test:coverage` (vitest), `e2e` (`playwright test`), `tauri`, `icons` (`tauri icon src-tauri/app-icon.png`), `arch:lint` (`node scripts/arch-lint.mjs`), `knip`, `jscpd` (`jscpd src --min-tokens 70 …`), `bundle:check`, `visual:compare`.
-
-Exact pinned versions (all exact, no `^`, package.json:31-89):
-- Runtime: `react` / `react-dom` **19.3.1**, `react-router` **7.18.4**, `@tanstack/react-query` **5.104.5**, `@tanstack/react-virtual` **3.14.22**, `zustand` **5.0.16**, `i18next` **26.5.6**, `react-i18next` **17.1.4**, `sonner` **2.0.8**, `lucide-react` **1.61.0**, `class-variance-authority` 0.7.1, `clsx` 2.1.1, `tailwind-merge` 3.7.0, 11 × `@radix-ui/react-*` primitives 1.2–2.4, `@tauri-apps/api` **2.12.4**.
-- Dev: `vite` **8.3.5** (lockfile NEW/pnpm-lock.yaml:371 `specifier: 8.3.5`), `typescript` **5.9.3**, `vitest` **4.1.12** + `@vitest/coverage-v8` 4.1.12, `@playwright/test` **1.64.1** (lockfile NEW/pnpm-lock.yaml:293-294), `@tauri-apps/cli` **2.12.4**, `eslint` **10.13.0** + `typescript-eslint` 8.72.0 + `eslint-plugin-react-hooks` 7.1.1 + `eslint-plugin-import-x` 4.17.1, `prettier` **3.9.10**, `tailwindcss` **4.3.3** + `@tailwindcss/vite` 4.3.3 + `tw-animate-css` 1.4.0, `knip` **6.42.1**, `jscpd` **5.4.2**, `@ast-grep/cli` **0.51.0**, `oxc-transform-react` **0.155.0**, `babel-plugin-react-compiler` 1.0.0, `@vitejs/plugin-react` 6.1.2, `jsdom` 30.1.3, `@testing-library/react` 16.3.3, `@testing-library/jest-dom` 7.0.1, `esbuild` 0.28.2, `@types/react` 19.3.0.
-
-`NEW/pnpm-workspace.yaml` is **not** a multi-package workspace — it has no `packages:` field; it only holds `allowBuilds` (esbuild, @tauri-apps/cli, @ast-grep/cli, unrs-resolver) and `minimumReleaseAgeExclude: [react-i18next@17.1.4]`. It is a single-package repo using pnpm 10/12 config syntax.
-
-Vite (`NEW/vite.config.ts`): plugins `@vitejs/plugin-react` with `compiler: true` (React Compiler via the oxc Rust port — vite.config.ts:12) + `@tailwindcss/vite`; dev server port **1420** (3000 if `DISABLE_HMR=true`, or `$PORT`), `strictPort: true`, watch ignores `**/src-tauri/**`; alias `@` → `./src`; build target `chrome110`, manual chunks `vendor-i18n` / `vendor-query` / `vendor-react` (vite.config.ts:45-52). Vitest config lives in the same file (vite.config.ts:53-84): jsdom, `setupFiles: ['./tests/setup.ts']`, `include: ['tests/**/*.test.{ts,tsx}']`, coverage thresholds lines/functions/statements **70**, branches **60**.
-
-TypeScript (`NEW/tsconfig.json`): `strict`, `ES2022`, `moduleResolution: bundler`, `verbatimModuleSyntax`, `noUnusedLocals/Parameters`, `isolatedModules`, `jsx: react-jsx`, `paths: {"@/*": ["./src/*"]}`, `include: ["src","tests","e2e","vite.config.ts","playwright.config.ts","scripts"]`, `types: ["vite/client"]`.
-
-Playwright e2e (`NEW/playwright.config.ts`): `testDir: './e2e'`, timeout 120 s, `workers: 1`, `fullyParallel: false`, Desktop Chrome, viewport 1280×832, `baseURL` default `http://localhost:4173`, and a `webServer` that runs `pnpm preview --port 4173 --strictPort` against the built `dist/` (playwright.config.ts:33-40) — i.e. e2e runs in **pure browser mode against the mock connector**, never the Tauri shell.
-
-Lint/knip (`NEW/eslint.config.js`, `NEW/knip.json`): eslint uses `typescript-eslint recommendedTypeChecked` + `react-hooks` + `import-x`; architecture boundaries enforced three ways (see §1.2). knip entry `tests/**/*.test.{ts,tsx}`, project `src/**`, `tests/**`, `e2e/**`, `scripts/**/*.mjs`, all issue classes enabled (knip.json:1-20).
-
-Quality scripts in `NEW/scripts/`: `arch-lint.mjs` (rules A1–A6, see §1.2), `i18n-sweep.mjs` (unused/missing i18n key report), `bundle-check.mjs` (gzip budgets `BUDGET_MAIN_KB` 200 / `BUDGET_TOTAL_KB` 500, enforced in CI), `visual-compare.mjs` (checks e2e PNG dimensions against `docs/visual-spec.md`).
-
-### 1.2 Architecture layers and boundary enforcement
-
-Layering (NEW/README.md:22-46, NEW/docs/CONNECTOR-CONTRACT.md): `components/ui` (primitives) ← `features/*` (screens) ← `queries/*` (React Query + external-store hooks) ← `connector` (mock | tauri). **Only `src/queries/**` and `src/connector/**` may import the connector factory; only `src/connector/**` may contain `invoke(`.** Enforced by:
-
-- eslint `import-x/no-restricted-paths` (NEW/eslint.config.js:65-100): feature folders may not import each other (with two documented exceptions); `components` may not import `features`.
-- ast-grep rules run in CI (NEW/rules/no-raw-invoke.yml: raw `invoke($$$)` outside `src/connector/**` is an error; NEW/rules/no-connector-import-outside-queries.yml: `import … from '@/connector'` outside queries/connector is an error; CI invocation at NEW/.github/workflows/ci.yml:40-51).
-- `scripts/arch-lint.mjs` rules A1–A6 (NEW/scripts/arch-lint.mjs:5-24): A1 connector import boundary, **A2 no `invoke(` outside `src/connector/**`**, A3 components↛features, A4 app↛features (except shell/router), A5 feature isolation (exceptions: scan-progress→results-explorer, results-explorer→preview), A6 no `any` in connector contract exports.
-
-Type-only imports of `@/connector/contract` are legal everywhere — the contract is the shared vocabulary (arch-lint.mjs:7-10).
-
-### 1.3 Routes / screens / feature modules
-
-Router: React Router v7 `createHashRouter` (hash history — identical in WebView2 and browser; NEW/src/app/router.tsx:15-18). Routes (NEW/src/app/router.tsx:30-42), all under an `ErrorBoundary`-wrapped `WizardShell` (router.tsx:26-29):
-
-| Route | Module | Purpose |
-| --- | --- | --- |
-| `/` | `features/device-selection/home-page.tsx` (669 lines) | Landing "choose where to look": device cards (internal/external/SD/lost partition), Recycle Bin / Desktop virtual quick targets, "Select Folder" path-scope picker, resume last session, starts scan directly. |
-| `/sd-card` | `features/device-selection/sd-card-page.tsx` | SD/MMC card recovery surface with SDR/SSR/DVR feature cards and "Search for Lost Data" CTA (sd-card-page.tsx:16-27). |
-| `/tools`, `/health` | `features/health/health-page.tsx` | SMART disk-health table per physical device (temperature, power-on hours, wear, TRIM, SMART attributes). |
-| `/backup` | `features/backup/backup-page.tsx` | "Scan Snapshot" page — saved `.rsf`-style session list, load/resume a session (backup-page.tsx:9-13). |
-| `/scan/:deviceId/live` | `features/scan-progress/scan-progress-page.tsx` | Live scan HUD: progress gauge, stage/status line, "Searching: …" ticker, pause/resume/stop-confirm, disconnect prompt. |
-| `/results/:scanId` | `features/results-explorer/results-route.tsx` → `results-explorer.tsx` (629 lines) | 3-pane explorer: tree (path/type/raw), virtualized file list (200/page), preview pane; filter bar; selection (ids or filter-all); save session; recover hand-off. Partial-results banner for stopped scans (results-route.tsx:45, 79). |
-| `/recover/:scanId` | `features/recovery-queue/recovery-page.tsx` (843 lines) | Destination dialog (mount points, picker, validation incl. hard overlap refusal), recovery options (collision policy etc.), job progress, item list, final report. |
-| `/repair` | `features/repair/repair-page.tsx` | Transactional volume repair: dry-run findings, apply with typed `REPAIR` consent, undo log, rollback. |
-| `/lost-partition` | `features/lost-partition/lost-partition-page.tsx` | Lost-partition rescue entry: pick disk + candidate partition, deep-search launch. |
-| `/settings` | `features/settings-about/settings-page.tsx` (+ `about-dialog.tsx`, `activation-dialog.tsx`) | Theme (light/dark/high-contrast/tide/ember/blossom), locale, density; About (connector/engine/driver facts — all connector-sourced); license activation dialog (visual only — no licensing command in the contract). |
-| `*` | `features/results-explorer/page-fallback.tsx` | Empty-state fallback when a results/scan route is hit without a live or loaded session. |
-
-Non-routed modules: `features/preview/preview-pane.tsx` (right-hand pane inside the explorer; renders the 6-kind `PreviewPayload` union), `features/dev-panel/dev-panel.tsx` (DEV-only scenario/seed/language/density controls, mounted only when `import.meta.env.DEV`, dev-panel.tsx:11-13).
-
-Support layers: `src/app/` (`shell.tsx` sidebar+title bar+router outlet, `theme.tsx`, `providers.tsx`, `error-boundary.tsx`), `src/hooks/use-physical-devices.ts` (device picker minus virtual targets), `src/lib/` (`format.ts`, `hex-format.ts`, `logger.ts` — the only sanctioned console surface, `runtime.ts` — `isTauriRuntime()` via `window.__TAURI_INTERNALS__`), `src/components/ui/` (24 primitives incl. `results-tree.tsx`, `virtual-file-list.tsx`, `window-controls.tsx`), `src/theme/adopted/` + `src/styles/` (design tokens), `src/assets/interim/chrome/` (light/dark window-chrome SVGs).
-
-### 1.4 THE CONNECTOR CONTRACT (the IPC surface a Rust backend must implement)
-
-Single source of truth: `NEW/src/connector/contract.ts` (663 lines). Human companion: `NEW/docs/CONNECTOR-CONTRACT.md`. The UI talks **only** to this interface via `src/queries`; "swapping the simulator for a real IPC bridge must require zero changes above this layer" (contract.ts:1-13).
-
-#### 1.4.1 Module shape and mock toggle
-
-The connector is a **swap-in interface object** with nine domain namespaces (`RecoveryConnector`, contract.ts:631-641). The factory `NEW/src/connector/index.ts` decides the backend:
-
-```ts
-export type ConnectorMode = 'mock' | 'tauri';
-
-export function connectorMode(): ConnectorMode {
-  const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
-  return v === 'tauri' ? 'tauri' : 'mock';
-}
-```
-(NEW/src/connector/index.ts:15-20)
-
-- Toggle mechanism: **build-time env var `VITE_CONNECTOR`**, read via `import.meta.env` and baked by Vite. `mock` is the default; `tauri` selects the real adapter (index.ts:22-31). CI builds set it explicitly (`VITE_CONNECTOR: mock` in NEW/.github/workflows/ui-smoke.yml and release.yml:46-48).
-- `VITE_CONNECTOR=tauri` today returns `createTauriConnector()` — a **Proxy stub that throws `not-implemented` on every method** with a pointer to the contract, so a misconfigured build fails loudly (NEW/src/connector/tauri/tauri-connector.ts:13-35; message in NEW/src/connector/tauri/not-implemented.ts:1-9). **This file is where the Rust engineer wires `invoke()`.**
-- Mock-only scenario control (`ScenarioControl`): `setScenario / getScenario / setSeed / reset` (contract.ts:643-649), returned by `scenarioControl()` as `null` when the real connector is active; the dev panel hides the controls accordingly (index.ts:41-50, queries/dev.ts:24-32).
-
-#### 1.4.2 The interface, verbatim
-
-The binding type (contract.ts:631-641):
-
-```ts
-export interface RecoveryConnector {
-  readonly devices: DevicesDomain;
-  readonly scan: ScanDomain;
-  readonly results: ResultsDomain;
-  readonly preview: PreviewDomain;
-  readonly sessions: SessionsDomain;
-  readonly recovery: RecoveryDomain;
-  readonly health: HealthDomain;
-  readonly repair: RepairDomain;
-  readonly system: SystemDomain;
-}
-```
-
-Shared primitives and error model (contract.ts:19-80):
-
-```ts
-/** ISO-8601 timestamp string. */
-export type Iso8601 = string;
-
-export type FileCategoryId =
-  'graphics' | 'video' | 'audio' | 'document' | 'email' | 'archive' | 'bookmarks' | 'other';
-
-/** Recovery-condition grades come from the connector; the UI never re-grades. */
-export type ConfidenceGrade = 'excellent' | 'good' | 'fair' | 'poor' | 'unknown';
-
-export type DeviceKind = 'internal' | 'usb' | 'sd' | 'optical' | 'virtual';
-export type VolumeFs =
-  | 'ntfs' | 'fat32' | 'exfat' | 'ext4' | 'btrfs' | 'refs' | 'hfsplus' | 'zfs' | 'raw' | 'unknown';
-
-export type DeviceStatus = 'ok' | 'permission-denied' | 'disconnected' | 'locked';
-
-export interface Capacity {
-  readonly totalBytes: number;
-  readonly usedBytes: number;
-  readonly freeBytes: number;
-}
-
-export interface ConnectorError extends Error {
-  readonly code: ConnectorErrorCode;
-  /** i18n key suffix under `errors.` or `preview.reason.` for preview failures. */
-  readonly reasonKey?: string;
-  readonly detail?: Record<string, unknown>;
-}
-
-export type ConnectorErrorCode =
-  | 'device-gone' | 'device-permission' | 'scan-not-found' | 'scan-not-paused'
-  | 'scan-not-running' | 'scan-scope-invalid' | 'session-corrupt' | 'session-not-found'
-  | 'destination-overlap' | 'destination-invalid' | 'destination-unwritable' | 'out-of-space'
-  | 'preview-unsupported' | 'preview-too-large' | 'preview-damaged' | 'preview-encrypted'
-  | 'preview-timeout' | 'preview-missing-data' | 'recovery-item-failed'
-  | 'repair-consent-required' | 'repair-failed' | 'health-unavailable'
-  | 'not-implemented' | 'unknown';
-```
-
-Devices (contract.ts:86-137):
-
-```ts
-export interface Device {
-  readonly id: string;
-  readonly kind: DeviceKind;
-  /** e.g. "NVMe SSD" or "USB Mass Storage". */
-  readonly model: string;
-  /** Friendly label, e.g. "Local Disk (C:)". */
-  readonly label: string;
-  readonly serial: string;
-  readonly capacity: Capacity;
-  readonly status: DeviceStatus;
-  readonly isSourceOfActiveScan?: boolean;
-  readonly volumes: Volume[];
-  /** Whole-disk entry point exists (deep search on raw device). */
-  readonly canScanWholeDisk: boolean;
-}
-
-export interface Volume {
-  readonly id: string;
-  readonly deviceId: string;
-  readonly label: string;
-  readonly letter: string | null;
-  readonly fs: VolumeFs;
-  readonly capacity: Capacity;
-  readonly status: DeviceStatus;
-  /** Candidate lost partition found on this device (deep-search entry point). */
-  readonly lostPartition?: LostPartitionHint;
-  /** Quick search availability — when false the UI must offer deep only. */
-  readonly quickScanAvailable: boolean;
-  /** Optional connector-exposed sector size override for advanced settings. */
-  readonly sectorSize?: number;
-  /** Whether BitLocker encryption is enabled on this volume ('unlocked' | 'locked' | boolean). */
-  readonly bitlocker?: boolean | 'unlocked' | 'locked';
-}
-
-export interface LostPartitionHint {
-  readonly id: string;
-  readonly startByte: number;
-  readonly sizeBytes: number;
-  readonly probableFs: VolumeFs;
-  readonly note?: string;
-}
-
-export interface DevicesDomain {
-  listDevices(): Promise<Device[]>;
-  /**
-   * Device info for a scan target. `deviceId` may be a device id or a volume
-   * id — the connector resolves a volume to its owning device (matching
-   * startScan's target semantics).
-   */
-  getDeviceInfo(deviceId: string): Promise<Device>;
-  refreshDevices(): Promise<Device[]>;
-}
-```
-
-Scan (contract.ts:143-223) — note the single automatic stage chain and the subscription shape:
-
-```ts
-export type ScanStatus =
-  | 'idle' | 'starting' | 'running' | 'paused' | 'pausing' | 'resuming' | 'stopping'
-  | 'completed' | 'cancelled' | 'failed';
-
-export type ScanStage =
-  'volume-analysis' | 'quick-index' | 'deep-walk' | 'carve' | 'tree-build' | 'done';
-
-/** Which reference-visible phase a stage belongs to (status-line labels). */
-export type ScanPhase = 'quick' | 'advanced' | 'organizing';
-
-export function scanPhaseOf(stage: ScanStage): ScanPhase {
-  if (stage === 'quick-index' || stage === 'volume-analysis') return 'quick';
-  if (stage === 'deep-walk' || stage === 'carve') return 'advanced';
-  return 'organizing';
-}
-
-export interface ScanParams {
-  readonly targetId: string;
-  /** Optional folder restriction ("Specify a location" -> Select Folder).
-   * Null/omitted = whole volume. The scan ALWAYS runs quick -> advanced
-   * automatically (ADR-008): the reference exposes no mode selection. */
-  readonly pathScope?: string | null;
-}
-
-export interface ScanProgressEvent {
-  readonly scanId: string;
-  readonly status: ScanStatus;
-  readonly stage: ScanStage;
-  /** 0..1 within the current stage. */
-  readonly stageProgress: number;
-  /** 0..1 weighted across stages; monotonic — never regresses. */
-  readonly overallProgress: number;
-  readonly bytesScanned: number;
-  readonly bytesTotal: number;
-  readonly filesFound: number;
-  readonly dataFoundBytes: number;
-  readonly errors: number;
-  readonly badSectorMap: readonly BadSectorRange[];
-  readonly etaSeconds: number | null;
-  readonly throughputBytesPerSecond: number;
-  /** True when results so far are safe to recover while the scan runs. */
-  readonly recoverableDuringScan: boolean;
-  readonly deviceConnected: boolean;
-  /** The item currently being examined — the live "Searching: ..." ticker. */
-  readonly currentPath: string | null;
-}
-
-export interface BadSectorRange {
-  readonly startByte: number;
-  readonly sizeBytes: number;
-}
-
-export interface ScanState {
-  readonly scanId: string;
-  readonly params: ScanParams;
-  readonly target: Device | Volume;
-  readonly status: ScanStatus;
-  readonly startedAt: Iso8601;
-  readonly completedAt: Iso8601 | null;
-  readonly progress: ScanProgressEvent;
-  /** Present on failed scans. */
-  readonly failure?: { code: ConnectorErrorCode; reasonKey?: string };
-}
-
-export interface ScanDomain {
-  startScan(params: ScanParams): Promise<{ scanId: string }>;
-  pauseScan(scanId: string): Promise<void>;
-  resumeScan(scanId: string): Promise<void>;
-  cancelScan(scanId: string): Promise<void>;
-  getScanState(scanId: string): Promise<ScanState>;
-  /** Subscribe to progress events; returns an unsubscribe function. */
-  onScanProgress(scanId: string, cb: (event: ScanProgressEvent) => void): () => void;
-}
-```
-
-Results (contract.ts:229-322) — filters/sort/pagination are pushed server-side:
-
-```ts
-export type ResultNodeKind = 'file' | 'directory' | 'group';
-export type ResultOrigin = 'existing' | 'deleted' | 'raw' | 'lost-path' | 'unsaved';
-
-export interface ResultNode {
-  readonly id: string;
-  readonly scanId: string;
-  readonly kind: ResultNodeKind;
-  readonly name: string;
-  readonly path: string | null;
-  readonly sizeBytes: number;
-  readonly modifiedAt: Iso8601 | null;
-  readonly extension: string | null;
-  readonly category: FileCategoryId | null;
-  readonly confidence: ConfidenceGrade;
-  readonly origin: ResultOrigin;
-  readonly childCount: number | null;
-  readonly thumbnailAvailable: boolean;
-  readonly parentId: string | null;
-  readonly attributes?: Readonly<Record<string, string>>;
-}
-
-export type ResultTreeMode = 'path' | 'type' | 'raw';
-
-export interface TreeNode {
-  readonly id: string;
-  readonly parentId: string | null;
-  readonly label: string;
-  readonly icon: 'directory' | 'category' | 'group' | 'device';
-  readonly childCount: number;
-  readonly fileCount: number;
-  readonly sizeBytes: number;
-  readonly origin: ResultOrigin;
-  readonly special?: 'deleted' | 'lost-path' | 'raw-found' | 'unsaved' | 'existing';
-}
-
-export interface TreePage {
-  readonly nodes: readonly TreeNode[];
-  readonly parentHasMore: boolean;
-}
-
-export type SortField = 'name' | 'modified' | 'type' | 'size' | 'confidence';
-export type SortDirection = 'asc' | 'desc';
-
-export interface ResultsFilter {
-  readonly nodeId: string | null;
-  readonly treeMode: ResultTreeMode;
-  readonly search: string | null;
-  readonly categories: readonly FileCategoryId[] | null;
-  readonly dateFrom: Iso8601 | null;
-  readonly dateTo: Iso8601 | null;
-  readonly sizeMinBytes: number | null;
-  readonly sizeMaxBytes: number | null;
-  readonly extensions: readonly string[] | null;
-  readonly origins: readonly ResultOrigin[] | null;
-  /** True = drop zero-byte files ("Hide 0 KB files" toggle). */
-  readonly hideEmptyFiles: boolean;
-}
-
-export interface ResultsPage {
-  readonly nodes: readonly ResultNode[];
-  readonly total: number;
-  readonly totalBytes: number;
-  readonly offset: number;
-  readonly pageSize: number;
-  /** Wall-time the connector took to resolve this page (perf grid #36). */
-  readonly elapsedMs: number;
-}
-
-export interface NodeDetail {
-  readonly node: ResultNode;
-  readonly fullPhysicalPath: string | null;
-  readonly createdAt: Iso8601 | null;
-  readonly accessedAt: Iso8601 | null;
-  readonly confidenceReason: string | null;
-  readonly badSectorsOverlap: boolean;
-  readonly clusterCount: number | null;
-}
-
-export interface ResultsDomain {
-  getResultTree(
-    scanId: string,
-    parentId: string | null,
-    mode: ResultTreeMode,
-  ): Promise<TreePage>;
-  queryResults(
-    scanId: string,
-    filter: ResultsFilter,
-    sort: { field: SortField; direction: SortDirection },
-    page: { offset: number; limit: number },
-  ): Promise<ResultsPage>;
-  getNodeDetail(scanId: string, nodeId: string): Promise<NodeDetail>;
-  countResults(scanId: string, filter: ResultsFilter): Promise<number>;
-}
-```
-
-Preview (contract.ts:328-377) — the connector infers the kind; payloads are bounded:
-
-```ts
-export type PreviewPayload =
-  | { readonly kind: 'image'; readonly dataUrl: string; readonly width: number; readonly height: number; readonly bounded: boolean; }
-  | { readonly kind: 'hex'; readonly bytes: Uint8Array; readonly totalSize: number; readonly baseOffset: number; }
-  | { readonly kind: 'text'; readonly text: string; readonly encoding: string; readonly totalSize: number; readonly truncated: boolean; }
-  | { readonly kind: 'pdf'; readonly pages: readonly { readonly dataUrl: string; readonly width: number; readonly height: number; }[]; readonly pageCount: number; }
-  | { readonly kind: 'av'; readonly metadata: Readonly<Record<string, string>>; readonly thumbnailDataUrl: string | null; readonly durationSeconds: number | null; }
-  | { readonly kind: 'office'; readonly metadata: Readonly<Record<string, string>>; readonly extractedText: string | null; readonly truncated: boolean; };
-
-export interface PreviewDomain {
-  /** The connector decides the preview kind from its own file knowledge;
-   * the UI never classifies extensions (engine knowledge stays behind the
-   * connector boundary). */
-  requestPreview(scanId: string, nodeId: string): Promise<PreviewPayload>;
-  getThumbnail(scanId: string, nodeId: string): Promise<{ dataUrl: string } | null>;
-}
-```
-
-Sessions (contract.ts:383-398):
-
-```ts
-export interface SessionMeta {
-  readonly id: string;
-  readonly fileName: string;
-  readonly savedAt: Iso8601;
-  readonly targetLabel: string;
-  readonly filesFound: number;
-  readonly dataFoundBytes: number;
-  readonly completed: boolean;
-}
-
-export interface SessionsDomain {
-  saveSession(scanId: string, path: string | null): Promise<SessionMeta>;
-  listSessions(): Promise<SessionMeta[]>;
-  loadSession(path: string): Promise<{ scanId: string }>;
-  getSessionMeta(path: string): Promise<SessionMeta>;
-}
-```
-
-Recovery (contract.ts:404-489) — selection can be an explicit node list or "everything matching a filter" (Recover All):
-
-```ts
-export type CollisionPolicy = 'rename' | 'overwrite' | 'skip';
-
-export interface RecoveryOptions {
-  readonly collision: CollisionPolicy;
-  readonly rebuildFolders: boolean;
-  readonly keepEmptyFolders: boolean;
-  readonly fileRepair: boolean;
-  readonly verifyOnWrite: boolean;
-}
-
-export interface RecoveryJob {
-  readonly jobId: string;
-  readonly scanId: string;
-  readonly nodeIds: readonly string[];
-  readonly destination: string;
-  readonly options: RecoveryOptions;
-  readonly status: RecoveryJobStatus;
-}
-
-export type RecoveryJobStatus =
-  'validating' | 'running' | 'completed' | 'completed-partial' | 'cancelled' | 'failed';
-
-export interface RecoveryItem {
-  readonly nodeId: string;
-  readonly name: string;
-  readonly sizeBytes: number;
-  readonly state: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'verifying';
-  readonly error?: { code: ConnectorErrorCode; reasonKey?: string };
-  readonly savedAs?: string;
-}
-
-export interface RecoveryProgressEvent {
-  readonly jobId: string;
-  readonly status: RecoveryJobStatus;
-  readonly overallProgress: number;
-  readonly currentFile: string | null;
-  readonly currentFileProgress: number;
-  readonly completedCount: number;
-  readonly failedCount: number;
-  readonly skippedCount: number;
-  readonly totalCount: number;
-  readonly throughputBytesPerSecond: number;
-  readonly verifying: boolean;
-  readonly etaSeconds: number | null;
-}
-
-export interface RecoveryReport {
-  readonly jobId: string;
-  readonly status: RecoveryJobStatus;
-  readonly startedAt: Iso8601;
-  readonly finishedAt: Iso8601 | null;
-  readonly succeeded: readonly RecoveryItem[];
-  readonly failed: readonly RecoveryItem[];
-  readonly skipped: readonly RecoveryItem[];
-  readonly totalBytesWritten: number;
-  readonly verified: boolean;
-  /** Exact number of items the job processed (succeeded+failed+skipped),
-   *  independent of the bounded per-item lists. */
-  readonly processedTotal: number;
-  /** True when the item lists were capped (recover-all at scale); counts
-   *  remain exact — only the per-item arrays are bounded. */
-  readonly truncatedItemLists: boolean;
-}
-
-/** What to recover: an explicit node list, or everything matching a filter
- *  (the reference's Recover All — the export loop iterates the whole set). */
-export type RecoverySelection =
-  | { readonly kind: 'nodes'; readonly nodeIds: readonly string[] }
-  | { readonly kind: 'all'; readonly filter: ResultsFilter };
-
-export interface RecoveryDomain {
-  startRecovery(
-    scanId: string,
-    selection: RecoverySelection,
-    destination: string,
-    options: RecoveryOptions,
-  ): Promise<{ jobId: string }>;
-  cancelRecovery(jobId: string): Promise<void>;
-  getRecoveryState(jobId: string): Promise<RecoveryJob>;
-  getRecoveryItems(
-    jobId: string,
-    page: { offset: number; limit: number },
-  ): Promise<readonly RecoveryItem[]>;
-  onRecoveryProgress(jobId: string, cb: (event: RecoveryProgressEvent) => void): () => void;
-  getRecoveryReport(jobId: string): Promise<RecoveryReport>;
-}
-```
-
-Health (contract.ts:495-522):
-
-```ts
-export type HealthStatus = 'good' | 'caution' | 'bad';
-
-export interface SmartAttribute {
-  readonly id: number;
-  readonly name: string;
-  readonly current: number | null;
-  readonly worst: number | null;
-  readonly threshold: number | null;
-  readonly raw: number;
-  readonly status: 'ok' | 'failing' | 'unknown';
-}
-
-export interface DiskHealth {
-  readonly deviceId: string;
-  readonly status: HealthStatus;
-  readonly temperatureC: number | null;
-  readonly powerOnHours: number | null;
-  readonly diskClass: 'ssd' | 'hdd' | 'unknown';
-  readonly wearPercent: number | null;
-  readonly trimEnabled: boolean | null;
-  readonly reallocatedSectors: number | null;
-  readonly pendingSectors: number | null;
-  readonly attributes: readonly SmartAttribute[];
-}
-
-export interface HealthDomain {
-  getHealth(deviceId: string): Promise<DiskHealth>;
-}
-```
-
-Repair (contract.ts:528-567) — transactional, undoable, consent-gated:
-
-```ts
-export type RepairFindingKind =
-  | 'boot-sector-mismatch' | 'backup-dbr-stale' | 'fat-table-damaged' | 'mft-record-error'
-  | 'sectors-per-cluster-corrupt' | 'checksum-mismatch';
-
-export interface RepairFinding {
-  readonly id: string;
-  readonly kind: RepairFindingKind;
-  readonly where: string;
-  readonly descriptionKey: string;
-  readonly fixable: boolean;
-  readonly severity: 'info' | 'warning' | 'critical';
-}
-
-export interface RepairDryRun {
-  readonly deviceId: string;
-  readonly findings: readonly RepairFinding[];
-  readonly canApply: boolean;
-}
-
-export interface RepairUndoEntry {
-  readonly index: number;
-  readonly action: string;
-  readonly where: string;
-  readonly at: Iso8601;
-  readonly snapshotBytes: number;
-}
-
-export interface RepairDomain {
-  dryRunRepair(deviceId: string): Promise<RepairDryRun>;
-  applyRepair(deviceId: string, options: { consentToken: string }): Promise<{ applied: number }>;
-  getUndoLog(deviceId: string): Promise<readonly RepairUndoEntry[]>;
-  undoRepairs(deviceId: string): Promise<{ rolledBack: number }>;
-}
-```
-
-System (contract.ts:573-625):
-
-```ts
-export interface DriverStatus {
-  readonly installed: boolean;
-  readonly version: string | null;
-  readonly running: boolean;
-  readonly note?: string;
-}
-
-export interface AppInfo {
-  readonly name: string;
-  readonly version: string;
-  readonly connectorMode: 'mock' | 'tauri';
-  readonly engineVersion: string | null;
-  readonly platform: string;
-}
-
-export interface MountPoint {
-  readonly id: string;
-  readonly label: string;
-  readonly path: string;
-  readonly freeBytes: number;
-  readonly totalBytes: number;
-}
-
-export interface DestinationValidation {
-  readonly allowed: boolean;
-  readonly reason?: 'overlap' | 'unwritable' | 'invalid' | 'out-of-space';
-  readonly reasonKey?: string;
-  readonly freeBytes: number | null;
-  readonly neededBytes: number | null;
-}
-
-export interface SystemDomain {
-  getDriverStatus(): Promise<DriverStatus>;
-  getAppInfo(): Promise<AppInfo>;
-  validateDestination(
-    path: string,
-    sourceDeviceId: string,
-    neededBytes: number,
-  ): Promise<DestinationValidation>;
-  /**
-   * Native folder picker; mock returns from a canned set in dev/browser mode.
-   * The optional hint roots the dialog at a volume (scan-scope picking on the
-   * scanned device) or asks it to avoid a device (destination picking must
-   * not suggest the recovery source); the connector still owns validation of
-   * the result.
-   */
-  pickDirectory(hint?: {
-    readonly volumeId?: string | null;
-    readonly excludeDeviceId?: string | null;
-  }): Promise<string | null>;
-  listMountPoints(): Promise<readonly MountPoint[]>;
-  openPath(path: string): Promise<void>;
-}
-```
-
-Mock scenario ids (also part of the contract file, contract.ts:651-662): `standard`, `large-ntfs`, `sd-card`, `btrfs-disk`, `lost-partition`, `permission-denied`, `disconnect-mid-scan`, `bad-sectors`, `failing-disk`, `out-of-space`, `corrupt-session`.
-
-Complete operation count: **35 methods** — devices 3 (`listDevices`, `getDeviceInfo`, `refreshDevices`), scan 6 (`startScan`, `pauseScan`, `resumeScan`, `cancelScan`, `getScanState`, `onScanProgress`), results 4 (`getResultTree`, `queryResults`, `getNodeDetail`, `countResults`), preview 2 (`requestPreview`, `getThumbnail`), sessions 4 (`saveSession`, `listSessions`, `loadSession`, `getSessionMeta`), recovery 6 (`startRecovery`, `cancelRecovery`, `getRecoveryState`, `getRecoveryItems`, `onRecoveryProgress`, `getRecoveryReport`), health 1 (`getHealth`), repair 4 (`dryRunRepair`, `applyRepair`, `getUndoLog`, `undoRepairs`), system 6 (`getDriverStatus`, `getAppInfo`, `validateDestination`, `pickDirectory`, `listMountPoints`, `openPath`) — plus mock-only `ScenarioControl` (4 methods).
-
-#### 1.4.3 Streaming / progress / subscribe API shape
-
-Both event surfaces are **callback + unsubscribe-function** subscriptions (NOT observables, NOT Tauri events):
-
-```ts
-onScanProgress(scanId: string, cb: (event: ScanProgressEvent) => void): () => void;      // contract.ts:222
-onRecoveryProgress(jobId: string, cb: (event: RecoveryProgressEvent) => void): () => void; // contract.ts:487
-```
-
-Consumption pattern (NEW/src/queries/scan.ts:21-83 and NEW/src/queries/recovery.ts:19-59): one external store per id; the callback sets a snapshot, drives React Query invalidations on status change (and on 10%-progress buckets for scan tree/results/count — scan.ts:36-55), and `useSyncExternalStore` re-renders. The store is primed by a one-shot `getScanState` fetch (scan.ts:59-67) and the subscription is torn down when the last listener unsubscribes (scan.ts:70-79). As a fallback, `useScanState` also polls `getScanState` at **500 ms** while status is `running`/`starting` (scan.ts:104-107).
-
-The real bridge is expected to back these subscriptions with Tauri `emit`/`listen` ("Map engine progress callbacks to the two event subscriptions (Tauri emit/listen)", NEW/docs/CONNECTOR-CONTRACT.md:94-96). The mock implements them as 150 ms polling intervals over in-memory state (mock-connector.ts:453-460, 1052-1062).
-
-#### 1.4.4 Contract semantics the backend must honor (from docs/CONNECTOR-CONTRACT.md)
-
-- UI renders/requests; connector provides and grades — confidence, health status, error reasons, and destination validation are backend decisions (docs/CONNECTOR-CONTRACT.md:8-12).
-- Errors carry machine codes + i18n `reasonKey`; the UI never string-matches message text (contract.ts:49-54).
-- `overallProgress` is weighted-monotonic and must never regress; `stageProgress` may reset between stages; live counters must reach 100% of the volume/scope total at completion (docs/CONNECTOR-CONTRACT.md:40-45; enforced in the mock at mock-connector.ts:523-547).
-- Scan stages: quick-index pass is skipped when `quickScanAvailable: false` — the active-stage weights renormalize (mock-connector.ts:363-366, 523-530).
-- `ScanParams.pathScope`: volume-root-relative (or absolute with drive-letter prefix, which the connector strips — node-space.ts:97-110); unresolvable folder = hard `scan-scope-invalid` error (mock-connector.ts:368-381).
-- Path-mode tree partitions files into three disjoint top-level branches: `root` (existing + normal deleted with intact paths), `lost-paths` (`origin === 'lost-path'`), `raw-all` (`origin === 'raw'`, `path: null`) (node-space.ts:296-300; docs/CONNECTOR-CONTRACT.md:79-83).
-- Zero-byte files are always graded `confidence: 'poor'` (node-space.ts:255-258, 277-279).
-- Destination overlap refusal is hard: the UI cannot proceed when `allowed === false` with reason `overlap` (docs/CONNECTOR-CONTRACT.md:68-70; mock at mock-connector.ts:1489-1504).
-- `.rsf`-style sessions: save serializes found-file tree + metadata; load returns a resumable `scanId`; corrupt session must fail with `session-corrupt`, never a partial load (docs/CONNECTOR-CONTRACT.md:75-78).
-- Repair is transactional: every `applyRepair` undoable; `consentToken` must be the user's typed `REPAIR` acknowledgment (mock-connector.ts:1401-1411).
-
-### 1.5 Mock backend shape (what fabricates the data today)
-
-`NEW/src/connector/mock/` — four files, ~3,100 lines:
-
-- **`mock-connector.ts`** (1,602 lines) — `class MockConnector implements` the nine domains as `readonly` field objects. Key fabrication:
-  - Deterministic **mulberry32 PRNG** (`rng.ts:3-12`), fixed seed 42 per scenario, overridable via dev panel (`setSeed`, mock-connector.ts:251-254).
-  - Fake latencies on every command via `latency(meanMs, jitterMs)` — e.g. `listDevices` 180±60 ms, `refreshDevices` 700±200 ms, `startScan` 420±120 ms, resume after pause < 600 ms, cancel ≤ 300 ms (mock-connector.ts:329-347, 416-445, 1599-1602; timing asserted in tests/connector-mock.test.ts:201).
-  - Scan simulation: `setInterval` tick (55–130 ms), stage chain `volume-analysis → quick-index → deep-walk → carve → tree-build → done` with weights 0.04/0.14/0.42/0.24/0.16 (mock-connector.ts:135-149); test mode speeds ticks up via `import.meta.env.MODE === 'test'` (mock-connector.ts:494-495).
-  - Error injections: `permission-denied` marks `C:` volume and refuses `startScan` with `device-permission` (mock-connector.ts:283-287, 356-358); `disconnect-mid-scan` pauses the scan one-shot at overall > 0.38 and sets `deviceConnected: false` until resume (mock-connector.ts:499-510, 425-435); `bad-sectors` fabricates 14 ranges (mock-connector.ts:469-479) + accumulating read errors + forces `quickScanAvailable: false`; `out-of-space` fails `validateDestination` when needed > free (mock-connector.ts:1517-1525); `corrupt-session` fails `loadSession` for `auto_` files with `session-corrupt` (mock-connector.ts:914-923); preview failures: `.crypt` → `preview-encrypted`, every 97th image node → `preview-damaged` (mock-connector.ts:720-724).
-  - Preview payloads are synthetic: SVG data-URL "images" and PDF pages generated from the node name + seeded RNG (mock-connector.ts:829-884), hex = seeded random bytes capped at 64 KiB (mock-connector.ts:728-735), text = seeded word lists (737-764), office = canned sentences (791-812). Preview-kind dispatch mirrors the engine's previewer routing (`previewKindOf`, mock-connector.ts:117-128).
-  - Recovery job simulation: 120 ms tick, scale-aware batch (a recover-all completes in bounded wall time; mock-connector.ts:980-985), deterministic per-item outcome rolls — ~4% fail, skip on collision policy `skip`, rename suffix ` (1)` on `rename` (mock-connector.ts:1182-1201); recover-all lazily materializes matching node ids in ~2048-item windows (mock-connector.ts:1092-1115); report per-item lists capped at **500** with exact `processedTotal` and `truncatedItemLists` (mock-connector.ts:1064-1082).
-  - Completed scans auto-save a session named `auto_<volumeId>_<iso>.rsf` (mock-connector.ts:570-583).
-  - `openPath` **honestly throws `not-implemented`** in mock mode — the OS opener is a real-adapter capability (mock-connector.ts:1569-1580).
-- **`node-space.ts`** (945 lines) — the procedural result index (ADR-004): a materialized directory skeleton (hundreds–thousands of `DirectoryRecord`s) + typed-array columns for files (`fDir/fCat/fSize/fDay/fConf/fOrigin/fExt`, node-space.ts:128-134). 1.2 M files take ~10–40 ms to filter (node-space.ts:4-12). Origin mix: raw starts at index 86% of files; the rest weighted 62% existing / 26% deleted / 12% lost-path (node-space.ts:222, 264-276); ~1% zero-byte stubs (node-space.ts:258). Aggregate generated size is scaled to `capacity.totalBytes × 0.985` so found data approaches but never exceeds the volume (mock-connector.ts:293-299, node-space.ts:282-293). Provides `resolveScope` (BFS dir mask from a user path, node-space.ts:425-455), `suggestedScopePath` (node-space.ts:458-473), `queryNodes` (streaming filter for recover-all, node-space.ts:637-655), `searchingPathAt` (deterministic "Searching: …" ticker, node-space.ts:657-668), `pathTreeChildren` / `typeTree` / `rawTree` (the three tree modes), `stats`.
-- **`fixtures.ts`** (568 lines) — device fixtures per scenario (fixtures.ts:382-385): standard = 149.45 GB NTFS system volume + 150 GB NTFS data disk (BitLocker `locked`) + 60 GB exFAT USB; `large-ntfs` = 2 TB NTFS, 1.2 M files / 5,400 dirs; `sd-card` = 64 GB exFAT, 24k photos; `btrfs-disk` = 4 TB Btrfs, 480k files; `lost-partition` = 1 TB disk with a `LostPartitionHint` at 660 GB/330 GB (fixtures.ts:443-475). **Every scenario additionally appends two virtual location fixtures — Recycle Bin and Desktop** (fixtures.ts:329-380) that appear as `kind: 'virtual'` devices. Also exports `CATEGORY_BY_EXT` (extension→category map), weighted `EXT_WEIGHTS`, `NAME_STEMS`, `DIR_NAMES` pools used by the generator.
-- **`rng.ts`** (27 lines) — `mulberry32`, `randInt`, `pick`, `randBell` (Gaussian-ish).
-
-### 1.6 workers/
-
-One web worker: `NEW/src/workers/hex.worker.ts` — formats bounded hex-preview byte slices into offset/hex/ascii rows off the main thread (hex.worker.ts:1-26), sharing the row formatter with `src/lib/hex-format.ts`. Client `hex-worker-client.ts` spins the module worker with a transferable buffer copy and falls back to the inline formatter when `Worker` is unavailable (jsdom tests) (hex-worker-client.ts:1-31). It simulates nothing else; all data comes through the connector's bounded `hex` preview payload.
-
-### 1.7 i18n
-
-Two locales: `en` and `zh-CN` (`SUPPORTED_LOCALES`, NEW/src/i18n/index.ts:5), detected from `localStorage['rw.ui.locale']` then `navigator.language`, fallback `en` (index.ts:9-21). **406 leaf keys** in `src/i18n/en.ts` (verified by parsing the file; the commit message's "406 keys" matches) across 24 top-level namespaces: app, about, activation, menu, categories, common, chrome, nav, sidebar, home, sdCard, tools, backup, lostPartition, scan, results, preview, recovery, health, repair, settings, errors, a11y, devPanel. Governance: `scripts/i18n-sweep.mjs` + `tests/i18n-sweep.test.ts` enforce **0 unused and 0 missing keys**; `tests/i18n-parity.test.ts` enforces en↔zh-CN parity.
-
-### 1.8 Existing `invoke()` / `@tauri-apps/api` usage (exact call sites)
-
-**There is no `invoke()` call anywhere in NEW/src, e2e, or tests** (grep across all three trees returns nothing; the rule `rules/no-raw-invoke.yml` exists precisely to keep it that way). The only `@tauri-apps/api` usage is window chrome:
-
-- `NEW/src/components/ui/window-controls.tsx:2` — `import { getCurrentWindow } from '@tauri-apps/api/window'`; used at line 125 (`const win = getCurrentWindow()`), 159 (`minimize()`), 164 (`toggleMaximize()`), 169 (`close()`).
-- `NEW/src/app/shell.tsx:4` — same import; used at line 124 (double-click title bar → `toggleMaximize()`).
-- `NEW/tests/window-controls.test.tsx:26` — `vi.mock('@tauri-apps/api/window', …)`.
-
-Runtime shell detection without the API: `window.__TAURI_INTERNALS__ in window` (`isTauriRuntime()`, NEW/src/lib/runtime.ts:18-20) gates window controls to the desktop shell.
-
-### 1.9 NEW UI's own src-tauri (dev shell)
-
-A deliberately thin Tauri 2 shell (NEW/src-tauri/src/lib.rs:1-9: "No UI feature logic belongs here"):
-
-- Crate `recovery-wizard-ui` 0.3.4, deps `tauri` 2, `tauri-plugin-dialog` 2, `tauri-plugin-opener` 2, `serde` (Cargo.toml:1-20). Release profile `opt-level = "s"`, lto, panic=abort, strip.
-- **Three commands only** (lib.rs:19-23): `reveal_in_explorer(path)` — Windows `explorer` / `/select,` spawn, errors on non-Windows (system.rs:11-32); `path_exists(path) -> bool` (system.rs:37-38); `app_environment() -> AppEnvironment {os, arch, family, webview_version}` (system.rs:42-52). These mirror the System domain and are the "reveal/path helpers [that] already exist" referenced by the swap-in instructions (docs/CONNECTOR-CONTRACT.md:91-93).
-- `tauri.conf.json`: productName "Recovery Wizard", identifier `com.heicfast.recoverywizard`, window 1240×840 (min 800×600), frameless (`decorations: false`), maximized, NSIS bundle targets, webview downloadBootstrapper.
-- `capabilities/default.json`: minimal permissions — core:default, dialog:default, opener:default, and five window perms (minimize / toggle-maximize / is-maximized / close / start-dragging).
-
-### 1.10 e2e and test inventory
-
-- `NEW/e2e/smoke.spec.ts` — golden path: home → select device → scan starts directly → progress formats → completion modal → results grid → filter → preview → select → recover → report, with console-error collection (smoke.spec.ts:1-60). `NEW/e2e/responsive.spec.ts` — layout invariants at 800×600 / 1024×768 / 1920×1080, no horizontal overflow, sidebar collapse widths 52px/208px (responsive.spec.ts:26-40).
-- `NEW/tests/` — 22 test files (setup.ts + 21 specs): connector contract (`connector-mock.test.ts`, `node-space.test.ts`), stores (`stores.test.ts`, `ui-store.test.ts`, `scan-session-store.test.ts`), components (`components.test.tsx`, `press-states.test.tsx`, `reference-surfaces.test.tsx`, `route-fade.test.tsx`, `sidebar.test.tsx`, `toaster.test.tsx`, `dialog-choreography.test.tsx`, `confidence-pill.test.tsx`, `home-states.test.tsx`, `window-controls.test.tsx`), governance (`i18n-sweep.test.ts`, `i18n-sweep-extraction.test.ts`, `i18n-parity.test.ts`, `theme-snapshot.test.ts`, `theme-persist.test.ts`), lib (`format.test.ts`, `logger.test.ts`), plus `fixtures/adopted-tokens.snapshot.json`. README claims 145 unit tests across 22 files and 12 e2e tests (NEW/README.md:31-38).
-- CI (`NEW/.github/workflows/`): `ci.yml` (windows-latest, branches **v3**; pnpm 12.15.0 + Node 24; typecheck → lint → format:check → arch-lint → ast-grep rules → knip → jscpd → vitest coverage → build → bundle:check (200/500 KB gzip) → cargo check + clippy → dist artifact), `release.yml` (tag-gated; verifies tag == tauri.conf version; `pnpm tauri build --ci --bundles nsis` with `VITE_CONNECTOR: mock`; unsigned NSIS + sha256 + GitHub Release), `ui-smoke.yml` (build with `VITE_CONNECTOR=mock`, playwright chromium, `pnpm e2e`, screenshot artifacts), `visual-compare.yml` (workflow_dispatch with threshold input; `pnpm visual:compare` against docs/visual-spec.md).
-
-### 1.11 Loading / empty / error / partial / cancellation expectations
-
-State machinery lives in React Query options + the two external stores, not in a bespoke machine:
-
-- **Loading**: skeleton components (`Skeleton`) while queries pend; scan state additionally poll-primed (scan.ts:104-107).
-- **Empty**: `EmptyState` component used across home/results/health/repair; results route without a session shows the fallback page (page-fallback.tsx:10-22).
-- **Error**: `ErrorBoundary` wraps the whole shell (router.tsx:26-29); connector errors surface as localized toasts via `ConnectorError.code` + `reasonKey` (e.g. home-page, recovery-page onError handlers); preview and health queries set `retry: false` because their failures are terminal diagnostics (queries/preview.ts:12-19, queries/health.ts:8-14); mutation retries 0, query retry 1 with staleTime 5 s (queries/client.ts:4-12).
-- **Partial / live**: while a scan runs, `getResultTree`/`queryResults`/`countResults` return a `visibleFraction`-scaled subset (mock-connector.ts:481-485, 635-671); the UI renders these live and re-fetches on 10%-progress buckets (scan.ts:50-55); `recoverableDuringScan` gates "recover now" affordances; a **stopped/cancelled scan is honestly marked partial** — `const partial = state.data.status === 'cancelled'` drives a "results may be incomplete" banner offering a rescan (results-route.tsx:45, banner text at :79; rationale at :17-19).
-- **Cancellation**: scan stop goes through a stop-confirm dialog; `cancelScan` marks the session stopped via `useScanSessionStore.markScanStopped` (scan.ts:150-161); recovery cancel invalidates job + report queries (recovery.ts:106-113); job statuses include `cancelled` and `completed-partial`.
-- **Disconnect**: when `deviceConnected === false`, the scan page shows a reconnect prompt; resume after reconnect works (mock models it one-shot, mock-connector.ts:425-435).
-- **Selection model**: explicit ids or filter-all with per-row exclusions (selection-store.ts:19-32), used to build `RecoverySelection`.
-
----
-
-## 2. EXISTING root UI inventory (OLD = DiskWizard repo)
-
-### 2.1 The single IPC seam and browser mock core
-
-`OLD/src/lib/ipc.ts` is the seam (comment: "DiskGenie's single-IPC-seam pattern"): `isTauri()` checks `__TAURI_INTERNALS__`/`__TAURI__` (ipc.ts:17), `setMockBackend(handler)` installs a mock command function (ipc.ts:26), `invoke(cmd, args)` routes to the mock when installed and otherwise `@tauri-apps/api/core` `tauriInvoke` — and **every invoke error flows through a license-gate interceptor** (`interceptLicenseGate`, ipc.ts:30-45) that parses `ACTIVATION_REQUIRED` / `LICENSE_STALE` markers to open the activation flow. `listen(event, handler)` routes to a local mock event bus or Tauri events (ipc.ts:49-61); `emitMockEvent` is mock-internal (ipc.ts:66).
-
-**OLD mock toggle differs fundamentally from NEW**: runtime, DEV-gated — `installMock()` (commands.ts:616) is installed in `boot()` only when `!isTauri() && import.meta.env.DEV` (OLD/src/main.tsx:20-23; DEV-gate comment at mock/commands.ts:7; AGENTS.md non-negotiable "No mock in release", audited by CI grep of `dist/`). NEW is a build-time Vite env var with no runtime switch.
-
-`OLD/src/mock/commands.ts` (636 lines) implements the entire command surface with `COMMANDS: Record<string, handler>` (dispatch + `UNKNOWN_COMMAND.` error) plus:
-- A **license posture machine** (unlicensed/trial with a **2 GB cumulative recovery quota**, `TRIAL_QUOTA = 2 * GB` at commands.ts:78; pro/lifetime), hard-gating `recover_files` with `ACTIVATION_REQUIRED.` markers (commands.ts:487-509), degraded posture with `LICENSE_STALE.`, test keys `BADKEY`/`EXPRED`/`DVCMIS` (activate_license at commands.ts:557), `license_sim_set` for CI (commands.ts:587), and a `license-changed` event.
-- Two-phase scan simulation with events `scan-progress` (+ `scan-quick-complete`, `scan-recon-batch` consumed at OLD/src/state/scan.ts:126-150) and `recovery-progress` (consumed at OLD/src/state/recovery.ts:159); SD-card RAW devices start in an `sdr` "SD Card Rescue" pre-phase (commands.ts:368).
-- BitLocker unlock validation (password ≥ 4 chars, or 48-digit recovery key, commands.ts:327-338) with typed errors `BITLOCKER_VOLUME_NOT_LOCKED.` / `BITLOCKER_UNLOCK_FAILED.`.
-- `window.__dwMock` test hooks: `devices()`, `setLicense()`, `reset()`, `state()` (commands.ts:624-636); `simulate_admin_decline` emits `admin-restart-failed` for UAC-decline UX (commands.ts:597-601).
-- Mock data: `src/mock/inventory.ts` (DEVICES, QUICK_LOCATIONS, LAST_SESSION, `healthFor`), `src/mock/filetree.ts` (ROOTS, MEDIA_ROOTS, RECON_FILES, `childrenOf`, `typeBranches`, SEARCH_PATHS), `src/mock/rng.ts`.
-
-### 2.2 The Rust command shell (OLD/src-tauri/src/commands/*.rs) — every command
-
-31 commands registered in `OLD/src-tauri/src/lib.rs:25-64`. All bodies are `// SIMULATED — core TODO:` except where noted. Wire shapes are serde_json `Value`s matching the browser mock:
-
-| Command | File:line (fn start) | Mocked return / notes |
-| --- | --- | --- |
-| `get_app_version` | app.rs:13 | `env!("CARGO_PKG_VERSION")` — real. |
-| `get_dev_hooks` | app.rs:20 | Real: reads env `DISKWIZARD_TOUR/LICENSE_SIM/SCAN/WINDOW` for the CI screenshot harness. |
-| `check_updates` | app.rs:30 | SIMULATED `UpdateCheck { current, latest, up_to_date: true }`. |
-| `is_elevated` | app.rs:45 | Real seam → `platform::win::is_elevated()` — but the body is a compile-time stub returning `true` on Windows (platform/win/mod.rs:9-21); the real `CheckTokenMembership` check is a core TODO. |
-| `restart_as_admin` | app.rs:53 | SIMULATED — core TODO: `ShellExecuteW "runas"`. UAC/requireAdministrator manifest posture. |
-| `unlock_bitlocker` | devices.rs:18 | SIMULATED `{"unlocked": true}` — core TODO: FVE pipe + XTS-AES stream. |
-| `enumerate_devices` | devices.rs:9 | SIMULATED `[]` — core TODO: mountmgr + WMI + partition-table analysis. |
-| `get_disk_health(disk_id)` | devices.rs:26 | SIMULATED `Value::Null`. |
-| `get_health_reports` | devices.rs:34 | SIMULATED `[]`. |
-| `start_scan(device_id)` | scan.rs:11 | SIMULATED `{"scanId": "scan-{device_id}"}`. |
-| `pause_scan` / `resume_scan` / `stop_scan` | scan.rs:17 / 22 / 27 | SIMULATED `{"ok": true}` (no scanId arg). |
-| `get_scan_progress` | scan.rs:32 | SIMULATED `Value::Null`. |
-| `get_tree_roots` | results.rs:7 | SIMULATED `[]`. |
-| `get_tree_reveal` | results.rs:13 | SIMULATED `{"roots": [], "nodes": []}`. |
-| `list_children(parent_id?)` | results.rs:18 | SIMULATED `[]`. |
-| `list_type_files(category)` | results.rs:25 | SIMULATED `[]`. |
-| `get_node(node_id)` | results.rs:32 | Always errors `NODE_NOT_FOUND. {node_id}`. |
-| `preview_file(file_id)` | results.rs:37 | SIMULATED `{"previewable": false, "placeholder": "generic"}`. |
-| `recover_files(file_ids, destination)` | recovery.rs:6 | SIMULATED `{"jobId": "job-0", filesTotal, destPath}` — core TODO: export loop, destination validation, license ladder. |
-| `cancel_recovery` | recovery.rs:15 | SIMULATED `{"ok": true}`. |
-| `select_folder` | recovery.rs:20 | SIMULATED `"D:\\Recovered Files"`. |
-| `list_destinations` | recovery.rs:26 | SIMULATED `[]`. |
-| `list_scan_sessions` | recovery.rs:31 | SIMULATED `[]` — core TODO: `.rsf` session index. |
-| `import_scan_session(session_id)` | recovery.rs:37 | SIMULATED `{"imported": true, sessionId}`. |
-| `license_state` | license.rs:13 | SIMULATED posture JSON `{posture, tier, simulated, trialRecoveredBytes}`. |
-| `activate_license(key)` | license.rs:19 | Always errors `ACTIVATION_FAILED. License code not found…`. |
-| `validate_license` / `deactivate_license` | license.rs:26 / 31 | SIMULATED unlicensed posture. |
-| `license_sim_set(posture)` | license.rs:39 | Real feature-gated: only with cargo feature `ci-license-sim` (never in release builds — hard `LICENSE_SIM_REFUSED.` otherwise). |
-
-Crate: `diskwizard` 0.1.0, deps tauri 2 (+`protocol-asset`), tauri-plugin-dialog, serde, serde_json, thiserror, parking_lot; feature `ci-license-sim` (OLD/src-tauri/Cargo.toml:1-37). `tauri.conf.json`: identifier `app.diskwizard`, frameless 1440×860 window (min 1100×680) hidden-until-sized, strict CSP + asset protocol scope `**`, NSIS bundle (perMachine) — a more production-hardened config than NEW's.
-
-### 2.3 What is REAL / worth salvaging from OLD
-
-- **Licensing architecture** (OLD/docs/LICENSING-ARCHITECTURE.md): trial table (free: Disk Health always; preview cap 100 MB / 15 s video; recover 2 GB cumulative), `DW-XXXXX-…` key format (22-char Crockford base32 normalization in `src/lib/licenseKey.ts`), typed server error codes, gate markers. NEW has **no licensing connector surface at all** — only a visual activation dialog (features/settings-about/activation-dialog.tsx) — so this is a genuine contract gap (see §4).
-- **UAC / elevation posture**: `requireAdministrator`-style manifest intent, `is_elevated` seam + `restart_as_admin` stub (app.rs:40-56), MSIX `allowElevation` capability, and the `admin-restart-failed` decline path. NEW's contract has no elevation concept.
-- **BitLocker unlock flow**: UI dialog (OLD/src/home/BitlockerDialog.tsx:37 invokes `unlock_bitlocker` with password / 48-digit key; unlock-then-scan hand-off) and the mock's validation rules. NEW's contract carries `Volume.bitlocker: 'unlocked' | 'locked' | boolean` (contract.ts:116-117) but **no unlock operation** — the flow needs a contract extension.
-- **MSIX packaging pipeline**: `OLD/packaging/msix/AppxManifest.xml` (runFullTrust + allowElevation + internetClient; templated `__IDENTITY_NAME__/__PUBLISHER__/__VERSION__`), `scripts/msix-stage.mjs`, and the `msix-build.yml` workflow (tauri build --no-bundle → stage → MakeAppx → hash → artifact). NEW only ships NSIS.
-- **CI assets unique to OLD**: mock-exclusion audit (grep `src/mock` in dist), version-sync script (`scripts/check-version-sync.mjs`), `cargo fmt --check` + `cargo test` job (NEW CI runs only `cargo check`/`clippy`), and the tour/screenshot harness (`scripts/tour-capture.mjs`, `ui-screenshots.yml`, `?tour=1` markers, `__dwMock` hooks).
-- **Old UI conventions** in AGENTS.md worth carrying into the merged repo: theme-token-only colors, single-icon-source rule, worklog append protocol.
-
-### 2.4 Old-root files that get superseded (delete) vs salvaged
-
-Delete when the new UI lands in `ui/` (everything the old demo UI owns): `OLD/src/` entire tree (mock core, state stores, components, views, styles, theme, domain.ts), `OLD/index.html`, `OLD/vite.config.ts`, `OLD/vitest.config.ts`, `OLD/tsconfig.json`, `OLD/tsconfig.node.json`, `OLD/package.json`, `OLD/package-lock.json`, `OLD/public/` (favicons — check whether the new brand keeps them). Salvage into the merged repo before deleting: licensing model + licenseKey normalization, BitLocker dialog flow knowledge, UAC posture, MSIX pipeline, tour-harness concept (NEW has its own e2e screenshots instead).
-
----
-
-## 3. Merge map (old root path → new location)
-
-Target layout per the Phase-0 brief: **root UI deleted; new UI at `ui/`; new real `src-tauri` at root implementing the connector contract.**
-
-| Old root path | Disposition | New location / owner |
-| --- | --- | --- |
-| `src/` (old demo UI, mock, state) | DELETE (salvage items in §2.3/§2.4 first) | replaced by `ui/src/**` (NEW's app/, components/, connector/, features/, hooks/, i18n/, queries/, stores/, lib/, styles/, theme/, workers/, assets/, main.tsx) |
-| `src/lib/ipc.ts` | DELETE | superseded by `ui/src/connector/index.ts` (+ future `ui/src/connector/tauri/tauri-connector.ts`) |
-| `src-tauri/` | **TRANSFORM in place at root** | root `src-tauri/` becomes the real backend implementing `RecoveryConnector` behind thin `#[tauri::command]`s; absorb NEW's shell commands (`reveal_in_explorer`, `path_exists`, `app_environment`, NEW/src-tauri/src/commands/system.rs) and its dialog/opener plugins; keep OLD's hardened `tauri.conf.json` (CSP, asset protocol, window sizing) as the base and merge NEW's NSIS settings |
-| NEW's own `src-tauri/` | MOVE to `ui/src-tauri/` (thin dev shell) **or fold into root** | collision with root `src-tauri` — decide one home; if kept at `ui/src-tauri`, its `tauri.conf.json` `frontendDist: "../dist"` and `beforeDevCommand` still resolve correctly relative to `ui/` |
-| `index.html`, `vite.config.ts`, `tsconfig.json`, `vitest.config.ts`, `tsconfig.node.json`, `package.json`, `package-lock.json`, `public/` | DELETE at root | new equivalents live at `ui/` (NEW's vite.config embeds the vitest config; no separate vitest.config; pnpm replaces npm) |
-| `.github/workflows/ci.yml` | **COLLISION — merge** | NEW ci.yml (v3 branch, pnpm, typecheck/lint/format/arch-lint/ast-grep/knip/jscpd/coverage/build/bundle-check + cargo check/clippy) + OLD extras (cargo fmt --check, cargo test, mock-exclusion audit, version sync). Workflow must cd into `ui/` for JS jobs and run cargo at root once `src-tauri` moves out of `ui/` |
-| `.github/workflows/msix-build.yml`, `ui-screenshots.yml` | KEEP (old-only) | update paths (`ui/src/**`, root `src-tauri/**`); decide whether `ui-screenshots.yml` survives alongside NEW's `ui-smoke.yml` + `visual-compare.yml` |
-| NEW `.github/workflows/{release,ui-smoke,visual-compare}.yml` | ADD | path-adjust for the `ui/` layout |
-| `README.md` | **COLLISION — rewrite** | merged README (product = DiskWizard; the connector-contract README content belongs in `ui/README.md` or docs) |
-| `.gitignore` | **COLLISION — merge** | union: OLD adds `ci-artifacts/`, `release/`, `.env*`; NEW adds `playwright-report/`, `test-results/`, `.vite/`, `.aistudio/`, `bun.lock`, `src-tauri/target/` (already covered by `target/`) |
-| `docs/` | MERGE | OLD keeps `LICENSING-ARCHITECTURE.md`; NEW's 14 docs + adr/ land under `ui/docs/` (or merge into root docs with the ADRs) |
-| `scripts/` | **COLLISION — merge, disjoint filenames** | OLD: check-version-sync, msix-stage, tour-capture, with_dev.sh; NEW: arch-lint, bundle-check, i18n-sweep(.d.mts), visual-compare. No filename overlaps — keep both sets (NEW's under `ui/scripts/`) |
-| `worklog.md` + `worklog/` | **COLLISION — keep both, append** | both trees have a worklog.md and worklog/ dir; the merge appends (AGENTS.md worklog protocol: never rewrite) |
-| `AGENTS.md`, `LICENSE`, `roadmap.md` | KEEP at root (old-only) | AGENTS.md needs rewriting for the new layering (connector boundary rules supersede the old ipc/mock rules; old "3-step contract" and theme rules partially still apply) |
-| `packaging/msix/` | KEEP at root | unchanged |
-| NEW-only files: `e2e/`, `tests/`, `rules/`, `knip.json`, `eslint.config.js`, `playwright.config.ts`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `sgconfig.yml`, `.prettierrc`, `.prettierignore`, `.gitattributes` | ADD under `ui/` | keep together with the UI so all JS tooling is scoped to `ui/` |
-
-Top collision risks: (1) both repos have `src-tauri/` with different crate names (`diskwizard` vs `recovery-wizard-ui`) and different `tauri.conf.json` identifiers (`app.diskwizard` vs `com.heicfast.recoverywizard`); (2) both have `.github/workflows/ci.yml` on different default branches (`main` vs `v3`); (3) npm+Node 20 vs pnpm 12+Node 24 toolchains cannot coexist at one root — the lockfile and CI must switch wholesale; (4) `README.md`, `.gitignore`, `docs/`, `scripts/`, `worklog.md` all exist in both trees.
-
----
-
-## 4. Unverified / gaps
-
-- **Licensing has no connector surface in NEW.** `ActivationDialog` exists (ui feature) but `RecoveryConnector` has no license commands; OLD's posture machine (2 GB trial, gates, key format) has no defined home in the new contract. Either the contract grows a `licensing` domain or activation stays visual-only. Not decided anywhere in NEW's docs.
-- **BitLocker unlock operation missing from the contract.** `Volume.bitlocker` state exists (contract.ts:116-117) but there is no `unlockBitLocker` command; OLD's flow (password / 48-digit key) has no NEW-side equivalent. The NEW UI has no unlock dialog (no grep hits for "bitlocker" in NEW/src beyond the type).
-- **NEW's i18n zh-CN parity and the "406 keys" commit message**: 406 was verified by parsing `en.ts` (leaf count); zh-CN leaf count was not separately verified (only that both have the same 24 top-level namespaces). `tests/i18n-parity.test.ts` presumably enforces it, but I did not run the tests.
-- **`pnpm-lock.yaml` full dependency tree** was only spot-checked (vite, playwright, react versions confirmed); transitive versions were not exhaustively inventoried.
-- **NEW worklog.md (55 KB) and docs/ (IMPLEMENTATION-STATUS, AUDIT-REPORT, etc.) were not read in full** — only CONNECTOR-CONTRACT.md and file listings; there may be additional contract decisions recorded there (e.g. session file format details, `.rsf` serialization spec) that the Rust engineer should read during implementation.
-- **Whether NEW's e2e "12 tests" count matches the current spec files** was taken from README.md:37, not counted from the specs.
-- **Session persistence format**: the contract says `.rsf`-style save/load with `session-corrupt` semantics, but no byte-level format is specified anywhere I read; NEW's mock keeps sessions in memory only (mock-connector.ts:226-227) — the real file format is undecided/unverified.
-- **`getDriverStatus` semantics** (what "driver" means for the real engine — a kernel driver? a service?) is only mocked (`mock-1.0.0`, installed/running true); NEW's About dialog renders it but no doc defines the real backing.
-- **Exact merge target for NEW's `src-tauri`** (root vs `ui/src-tauri`) is a decision, not a documented fact; both options work with path adjustments, per §3.
+## 1. App chrome, routes, and layering
+
+- Router: React Router v7 `createHashRouter`, all pages under an `ErrorBoundary`-wrapped
+  `WizardShell` (ui/src/app/router.tsx:22-45). Routes: `/` home, `/sd-card`, `/tools` and
+  `/health` (both → HealthPage), `/backup`, `/scan/:deviceId/live`, `/results/:scanId`,
+  `/recover/:scanId`, `/repair`, `/settings`, `/lost-partition`, `*` → fallback.
+- Sidebar nav (ui/src/app/shell.tsx:55-96): Data Recovery = Hardware Disk `/`,
+  SD Card `/sd-card`, Disk Health `/health`; Advanced = File Repair `/repair`,
+  Lost Partition `/lost-partition`; File Backup = Scan Snapshot `/backup`; footer
+  Settings + About. Window chrome (minimize/maximize/close) via
+  `@tauri-apps/api/window` gated on `isTauriRuntime()` (ui/src/lib/runtime.ts:19-21).
+- Layering: `components/ui` ← `features/*` ← `queries/*` ← `connector` (mock | tauri).
+  Only `src/queries/**` and `src/connector/**` may import the connector; only
+  `src/connector/**` may call `invoke`. The contract is the shared type vocabulary.
+- Connector selection is **build-time**: `VITE_CONNECTOR` env var, default `mock`
+  (ui/src/connector/index.ts:17-20). `tauri` → `createTauriConnector()` (index.ts:27-31).
+  Mock-only `scenarioControl()` returns `null` on the real connector (index.ts:41-50).
+
+## 2. The connector seam
+
+- **Contract**: `ui/src/connector/contract.ts` (663 lines) — the single source of truth.
+  The binding interface `RecoveryConnector` has 9 domain namespaces
+  (contract.ts:631-641). Method count by domain: devices 3, scan 6, results 4, preview 2,
+  sessions 4, recovery 6, health 1, repair 4, system 6 = **36 methods** (the repo's own
+  docs say "35-op" — src-tauri/src/commands.rs:1, tauri-connector.ts:4; the arithmetic in
+  the interface is 36; treat "35-op" as the branding, 36 as the real surface).
+- **Tauri adapter** `ui/src/connector/tauri/tauri-connector.ts` (313 lines) — now a REAL
+  bridge, not the session-5 throwing stub. Every method invokes a snake_case
+  `#[tauri::command]`; progress streams use Tauri 2 `Channel` (`subscribe_scan_progress`,
+  `subscribe_recovery_progress`), not events, not polling (tauri-connector.ts:186-193,
+  278-283). `call()` refuses to run outside the Tauri runtime with a typed
+  `not-implemented` error (tauri-connector.ts:96-111). Rust `AppError {kind, code,
+  message}` is mapped into `ConnectorError` by code allowlist (tauri-connector.ts:46-94).
+- **Rust shell**: `src-tauri/src/commands.rs` registers **37 commands**
+  (src-tauri/src/lib.rs:58-96) = the 34 request/response contract ops +
+  `subscribe_scan_progress` + `unsubscribe_scan_progress` + `subscribe_recovery_progress`
+  (the 2 contract subscription ops map to 3 commands; the recovery unsubscribe is a
+  no-op client-side, tauri-connector.ts:282). All logic lives in `crates/diskwizard-ipc`
+  (Tauri-free): DTOs `dto.rs`, device registry + scan jobs + sessions `state.rs`,
+  results/preview/recovery `results.rs`.
+
+### 2.1 The 36-method contract table (op → shapes → Rust backing)
+
+Rust DTO column cites `crates/diskwizard-ipc/src/dto.rs` (D:) or `state.rs`/`results.rs`
+where the wire type lives. "Command" cites `src-tauri/src/commands.rs` (C:).
+
+| # | Op (contract.ts) | TS request → response | Rust DTO | Cmd | Rust backing | Mock fabricates |
+|---|---|---|---|---|---|---|
+| 1 | `devices.listDevices` :129 | `—` → `Device[]` (:86-100) | D:35-47 | C:44 | REAL on Windows (partition probe + $Bitmap used bytes, state.rs:51-97,245-297); empty list elsewhere | 12 scenarios of fixtures incl. virtual Recycle Bin/Desktop (fixtures.ts:329-385) |
+| 2 | `devices.getDeviceInfo` :135 | `deviceId` → `Device` | D:35-47 | C:49 | REAL (state.rs:299-304); also used internally by the tauri adapter to resolve scan targets | same |
+| 3 | `devices.refreshDevices` :136 | `—` → `Device[]` | D:35-47 | C:57 | REAL (state.rs:197-204; re-enumerates, keeps registered images) | rebuilds fixtures |
+| 4 | `scan.startScan` :216 | `ScanParams {targetId, pathScope?}` (:167-173) → `{scanId}` | D:51-56 → `ScanStarted` C:73-77 | C:64 | REAL (MFT quick_scan on a thread, state.rs:314-340,763-884). `pathScope` currently **ignored** by the engine (only `target_id` used, state.rs:319) | full stage chain incl. pathScope resolution (node-space.ts scope mask) |
+| 5 | `scan.pauseScan` :217 | `scanId` → void | — | C:79 | REAL (state.rs:350-360; only from running/resuming else `scan-not-running`) | pause/resume simulation |
+| 6 | `scan.resumeScan` :218 | `scanId` → void | — | C:84 | REAL (state.rs:362-371; only from paused else `scan-not-paused`) | disconnect reconnect behavior |
+| 7 | `scan.cancelScan` :219 | `scanId` → void | — | C:89 | REAL (state.rs:373-386; cancels + unpauses) | partial-result honesty |
+| 8 | `scan.getScanState` :220 | `scanId` → `ScanState` (:203-213; `target: Device\|Volume`) | D:85-96 has `targetLabel: String`, **not** a target object — adapter resolves it via op 2 (tauri-connector.ts:114-123,172-185) | C:94 | REAL (state.rs:388-391,739-750) | full state object |
+| 9 | `scan.onScanProgress` :222 | `scanId, cb` → unsubscribe; event `ScanProgressEvent` (:175-196) | D:64-83; sink trait lib.rs:71-73; Channel adapter commands.rs:26-40 | C:102 (+C:111 unsubscribe) | REAL, per-progress-callback broadcast (state.rs:825-837) + prime-on-subscribe (state.rs:393-399) | 150 ms polling over tick state (mock-connector.ts:453-460) |
+| 10 | `results.getResultTree` :309-313 | `scanId, parentId, mode('path'\|'type'\|'raw')` → `TreePage {nodes: TreeNode[], parentHasMore}` (:253-268) | D:127-146 | C:121 | PARTIAL: path + type modes real (results.rs:341-463); **raw mode returns an empty page** (results.rs:354-360); no `lost-paths`/`raw-all` groups; children capped at 500 with `parentHasMore` | 3-mode trees with root/lost-paths/raw-all groups (node-space.ts:683-921) |
+| 11 | `results.queryResults` :314-319 | `scanId, filter: ResultsFilter (:273-286), sort {field,direction}, page {offset,limit}` → `ResultsPage {nodes,total,totalBytes,offset,pageSize,elapsedMs}` (:288-296) | D:148-187 | C:132 | REAL full filter/sort/paginate (results.rs:126-280); limit clamped 1..10,000 | same semantics over generated corpus |
+| 12 | `results.getNodeDetail` :320 | `scanId, nodeId` → `NodeDetail` (:298-306) | D:189-199 | C:144 | REAL (results.rs:294-337); `badSectorsOverlap` hardcoded false | `badSectorsOverlap` = confidence==='poor' (mock-connector.ts:694) |
+| 13 | `results.countResults` :321 | `scanId, filter` → `number` | — | C:154 | REAL (results.rs:282-292) | live-scan × visibleFraction (mock-connector.ts:700-702) |
+| 14 | `preview.requestPreview` :375 | `scanId, nodeId` → `PreviewPayload` 6-kind union (:328-369) | D:203-221 **hex/text only**; adapter maps hex bytes `number[]`→`Uint8Array` and passes text through (tauri-connector.ts:126-128,208-225) | C:166 | PARTIAL: real read via `recover::read_data`; **only Hex and Text kinds**; overall cap 256 KiB → `preview-too-large`; 64 KiB hex/text bound; directories → `preview-unsupported` (results.rs:16,472-532). image/pdf/av/office kinds: no engine source | all 6 kinds, synthetic SVG/data payloads (mock-connector.ts:709-815) |
+| 15 | `preview.getThumbnail` :376 | `scanId, nodeId` → `{dataUrl}\|null` | — | C:176 | HONEST-EMPTY: always `null` (commands.rs:176-185); adapter also returns null (tauri-connector.ts:226) | SVG data URLs for image-category nodes |
+| 16 | `sessions.saveSession` :394 | `scanId, path\|null` → `SessionMeta` (:383-391) | D:225-235 | C:189 | REAL: JSON `.rsf` (SessionFile v1 `{version, meta, params, nodes: FileNode[], paths}`, state.rs:567-574,409-443); default name `auto_<target>_<iso>.rsf` under app-data `sessions/` | in-memory store only |
+| 17 | `sessions.listSessions` :395 | `—` → `SessionMeta[]` | D:225-235 | C:198 | REAL (state.rs:512-533; scans sessions dir for `.rsf`, sorts by savedAt desc) | in-memory list |
+| 18 | `sessions.loadSession` :396 | `path` → `{scanId}` | `SessionLoaded` C:212-216 | C:203 | REAL (state.rs:445-510): rehydrates a completed scan; bare names resolve against sessions dir; `session-corrupt` on bad JSON/version | auto-saved sessions resumable |
+| 19 | `sessions.getSessionMeta` :397 | `path` → `SessionMeta` | D:225-235 | C:218 | REAL but **takes the path as-is** (state.rs:535-545) while UI resume passes bare file names (works only because… it doesn't: `getSessionMeta` does NOT resolve bare names — see gap G-7) | — |
+| 20 | `recovery.startRecovery` :475-480 | `scanId, selection: RecoverySelection (:470-472: {kind:'nodes',nodeIds}\|{kind:'all',filter}), destination, options: RecoveryOptions (:406-412)` → `{jobId}` | D:239-259 | C:228 | REAL (results.rs:554-628): resolves selection, validates destination (create+probe), spawns thread; **`fileRepair:true` → `not-implemented` error** (results.rs:563-566); destination overlap NOT checked here (per-item via core) | full job simulation, 120 ms ticks |
+| 21 | `recovery.cancelRecovery` :481 | `jobId` → void | — | C:253 | REAL (commands.rs:253-258 sets cancel flag; loop breaks, results.rs:659-661) | immediate cancel |
+| 22 | `recovery.getRecoveryState` :482 | `jobId` → `RecoveryJob` (:414-421) | `RecoveryJobInfo` D:402-410 has **no options field** — adapter reconstructs from a local map set at startRecovery, defaulting `DEFAULT_RECOVERY_OPTIONS` (tauri-connector.ts:130-136,254-270) | C:260 | REAL (results.rs:828-836) | full object |
+| 23 | `recovery.getRecoveryItems` :483-486 | `jobId, {offset,limit}` → `RecoveryItem[]` (:426-433) | D:261-270 | C:269 | PARTIAL: items list capped at 500 (`REPORT_ITEM_CAP`, results.rs:17,813-818) | unbounded slice |
+| 24 | `recovery.onRecoveryProgress` :487 | `jobId, cb` → unsubscribe; event `RecoveryProgressEvent` (:435-448) | D:272-287 | C:280 | PARTIAL: broadcast fires **per completed item** (results.rs:768,894-919); `currentFile` always null, `currentFileProgress` 0, `failedCount`/`skippedCount` always 0 (counts only in report), `verifying` false, `etaSeconds` null | rich per-tick simulation incl. currentFile (mock-connector.ts:1155-1225) |
+| 25 | `recovery.getRecoveryReport` :488 | `jobId` → `RecoveryReport` (:450-466) | D:289-303 | C:294 | REAL (results.rs:784-800); `verified` hardcoded true; per-item lists capped 500 with `truncatedItemLists`; `processedTotal` exact | same caps |
+| 26 | `health.getHealth` :521 | `deviceId` → `DiskHealth` (:507-518) | D:307-332 | C:305 | HONEST-ERROR: always `health-unavailable` (commands.rs:305-316) — HealthPage renders its error empty state | per-device SMART fixtures |
+| 27 | `repair.dryRunRepair` :560 | `deviceId` → `RepairDryRun` (:545-549) | D:334-351 | C:318 | PARTIAL: real boot-sector + backup-DBR checks; only 2 of 6 finding kinds ever emitted; `canApply` always false (state.rs:1032-1072) | findings list |
+| 28 | `repair.applyRepair` :561-564 | `deviceId, {consentToken}` → `{applied}` | — | C:326 | HONEST-ERROR: `not-implemented` (write path deferred, commands.rs:326-338) | applies with consent |
+| 29 | `repair.getUndoLog` :565 | `deviceId` → `RepairUndoEntry[]` (:551-557) | D:353-361 | C:346 | HONEST-EMPTY: `[]` (commands.rs:346-349) | undo entries after apply |
+| 30 | `repair.undoRepairs` :566 | `deviceId` → `{rolledBack}` | — | C:351 | HONEST-ERROR: `not-implemented` (commands.rs:351-360) | rollback |
+| 31 | `system.getDriverStatus` :605 | `—` → `DriverStatus` (:573-578) | D:363-370 | C:370 | REAL honest: `installed:false, running:false, note:"no kernel driver — userspace raw-volume access"` (commands.rs:370-380) | `mock-1.0.0` installed/running |
+| 32 | `system.getAppInfo` :606 | `—` → `AppInfo` (:580-586) | D:372-380 | C:382 | REAL: name "DiskWizard", CARGO_PKG_VERSION, connectorMode "tauri", engineVersion "diskwizard-core", OS (commands.rs:382-391) | mock mode badge |
+| 33 | `system.validateDestination` :607-611 | `path, sourceDeviceId, neededBytes` → `DestinationValidation` (:596-602) | D:392-400 | C:393 | PARTIAL: real create-dir + write-probe + free-space check; **`sourceDeviceId` unused → reason `'overlap'` never returned** (commands.rs:393-440); overlap instead surfaces per-item as `destination-overlap` from core `DestinationOverlapsSource` (lib.rs:54-65, results.rs:719-724) | overlap + out-of-space reasons incl. scenario injection |
+| 34 | `system.pickDirectory` :619-622 | `hint {volumeId?, excludeDeviceId?}` → `path\|null` | — | C:447 | HONEST-EMPTY: always `null` (dialog plugin conflicts with tauri 2.13 webkit2gtk on Linux; typed-path input remains the path, commands.rs:442-450). Adapter drops the hint arg (tauri-connector.ts:308) | canned suggestion respecting exclude-deviceId (mock-connector.ts:1529-1567) |
+| 35 | `system.listMountPoints` :623 | `—` → `MountPoint[]` (:588-594) | D:382-390 | C:452 | REAL on Windows (GetLogicalDrives + GetDiskFreeSpaceExW, state.rs:961-1007); empty elsewhere | from volume letters |
+| 36 | `system.openPath` :624 | `path` → void | — | C:457 | REAL on Windows (explorer spawn); `not-implemented` elsewhere (state.rs:1011-1027) | throws `not-implemented` honestly (mock-connector.ts:1569-1580) |
+
+Contract-adjacent mock-only surface: `ScenarioControl` (setScenario/getScenario/setSeed/reset,
+contract.ts:643-649) + 11 `MockScenarioId`s (contract.ts:651-662): standard, large-ntfs,
+sd-card, btrfs-disk, lost-partition, permission-denied, disconnect-mid-scan, bad-sectors,
+failing-disk, out-of-space, corrupt-session.
+
+**Ops with zero UI consumers today**: `sessions.getSessionMeta` (no hook calls it —
+queries/sessions.ts has only useSessions/useSaveSession/useLoadSession) and
+`system.openPath` (the results context-menu "Open location" item has no onClick at all —
+results-explorer.tsx:475-483 — and is disabled in mock mode).
+
+### 2.2 DTO deltas the Rust engineer must know (TS contract vs dto.rs)
+
+- `Volume` (contract.ts:102-118) vs D:21-33: Rust omits `lostPartition`, `bitlocker`,
+  `letter` (always `None`, state.rs:279). Consequences downstream: no lost-partition
+  badge, no BitLocker chip, and `letter === 'C'` system-drive styling never fires
+  (home-page.tsx:519, health-page.tsx:145).
+- `Device` (contract.ts:86-100) vs D:35-47: Rust omits `isSourceOfActiveScan`; `kind` is
+  only `"virtual"` (registered images) or `"internal"` (state.rs:253-257) — the UI's
+  removable/USB/SD filters (`d.kind !== 'internal'`, home-page.tsx:79-80; sd-card
+  external list, sd-card-page.tsx:30) get nothing on a real Windows box until kinds are
+  widened.
+- `PreviewPayload` (contract.ts:328-369) vs D:203-221: only `Hex`/`Text` variants exist;
+  `image`/`pdf`/`av`/`office` have no Rust source and the adapter has no wire type for
+  them (tauri-connector.ts:126-128 — a future engine image payload would be mis-mapped
+  through the text branch).
+- `RecoveryJob` (contract.ts:414-421) vs `RecoveryJobInfo` D:402-410: no `options` on
+  the wire; adapter-side reconstruction (see table #22).
+- `ScanState` (contract.ts:203-213) vs D:85-96: `target` object vs `targetLabel` string;
+  adapter compensates with a second `get_device_info` round-trip per `getScanState`
+  call (tauri-connector.ts:172-185).
+- `ResultNode.kind` (contract.ts:229) is `'file' | 'directory' | 'group'` in TS; Rust
+  emits only `'file' | 'directory'` (results.rs:72). `origin` TS is 5-way
+  (existing/deleted/raw/lost-path/unsaved, contract.ts:231); Rust emits only
+  `existing`/`deleted` today (results.rs:88).
+- `RepairFinding.where` (contract.ts:539) is produced from the Rust field `where_`
+  (dto.rs:339) — serde `camelCase` renaming; `descriptionKey` values in use:
+  `repair.bootSectorMismatch`, `repair.backupDbrStale` (state.rs:1044,1062).
+- Wire node ids: Rust `mft-{record}` (results.rs:70); mock `f{index}`
+  (mock-connector.ts:677 `nodeId.replace(/^f/, '')`). One UI component keys behavior on
+  the mock's prefix: the confidence tooltip only loads `getNodeDetail` when
+  `nodeId?.startsWith('f')` (confidence-badge.tsx:50) → **with the real backend the
+  `confidenceReason` tooltip never fires** (ids start `mft-`).
+
+## 3. Progress / streaming consumption (the two event ops)
+
+### 3.1 onScanProgress
+
+- Payload: `ScanProgressEvent` (contract.ts:175-196) — status, stage, stageProgress,
+  overallProgress, bytesScanned/Total, filesFound, dataFoundBytes, errors,
+  badSectorMap, etaSeconds, throughputBytesPerSecond, recoverableDuringScan,
+  deviceConnected, currentPath.
+- Transport: mock = 150 ms interval polling (mock-connector.ts:453-460); tauri = Channel
+  `subscribe_scan_progress` with immediate snapshot prime (commands.rs:102-109,
+  state.rs:393-399); engine broadcast cadence = every core `on_progress` callback
+  (state.rs:825-837) plus per stage/status change. `useScanState` additionally polls
+  `getScanState` at **500 ms** while status is running/starting as a fallback
+  (queries/scan.ts:104-108).
+- Consumption (queries/scan.ts): one external store per scanId (`useSyncExternalStore`);
+  the tick sets the snapshot and:
+  - on **status change** → invalidate `scanState` (scan.ts:37-40);
+  - on **completed/cancelled/failed** → invalidate tree/results/count + sessions
+    (scan.ts:41-49);
+  - while running → invalidate tree/results/count on every **10 % progress bucket**
+    (`Math.floor(overallProgress * 10)`, scan.ts:36,51-58) — this is the assumed live
+    refresh cadence for browse-while-scanning.
+  - store primed by a one-shot `getScanState` (scan.ts:59-67); store torn down when the
+    last listener unsubscribes (scan.ts:68-82).
+- Status values the UI renders: `starting/running/paused/completed/cancelled/failed`
+  (scan-progress-page.tsx:75-97). `idle/pausing/resuming/stopping` exist in the TS union
+  (contract.ts:143-153) but Rust never emits them (state.rs status machine) and the UI
+  has no visual for them.
+- Rust payload honesty (state.rs): `bytesTotal` initially volume size then
+  `boot.total_sectors * bytes_per_sector` (state.rs:771-775,798);
+  `bytesScanned = records_done * 1024` — a **record-count-as-KiB pseudo-metric**, not
+  real bytes read (state.rs:770,829); `throughput = bytes_scanned/elapsed` (state.rs:821);
+  `eta = (elapsed/fraction)*remaining` (state.rs:830-834); `errors = corrupt+torn`
+  (state.rs:853); `currentPath` = the current MFT entry **name only**, not a path
+  (state.rs:820); `recoverableDuringScan` and `deviceConnected` hardcoded `true`
+  (state.rs:619-620); `badSectorMap` always empty; `failure.code` always `"unknown"`
+  (state.rs:886-900).
+- Mock payload semantics for comparison: stage weights 0.04/0.14/0.42/0.24/0.16
+  (mock-connector.ts:135-141), tick 55-130 ms, `currentPath` a full synthetic path only
+  during deep-walk/carve (mock-connector.ts:531-535), eta = remaining ticks × 150 ms,
+  recoverableDuringScan threshold overall > 0.4 (deep-walk/carve > 0.15)
+  (mock-connector.ts:600-609), device disconnect one-shot at overall > 0.38
+  (mock-connector.ts:498-507), bad-sectors accumulates 1 error / 9 ticks + 14 ranges
+  (mock-connector.ts:397,469-479,509-511).
+
+### 3.2 onRecoveryProgress
+
+- Payload: `RecoveryProgressEvent` (contract.ts:435-448).
+- Transport: mock = 150 ms polling (mock-connector.ts:1059-1066); tauri = Channel
+  `subscribe_recovery_progress` with snapshot prime (commands.rs:280-292); engine
+  broadcast **once per completed item** (results.rs:768). No unsubscribe command —
+  adapter's teardown is a no-op (tauri-connector.ts:282), and the ipc crate holds the
+  sink forever (results.rs:880-891).
+- Consumption (queries/recovery.ts:16-60): external store per jobId; on status change →
+  invalidate job + items; when status leaves running/validating → invalidate report.
+- Rust honesty: `overallProgress = processed/total`; `completedCount` = processed
+  (includes failures/skips); `failedCount`/`skippedCount` **always 0** in events
+  (results.rs:894-919) — the live "N ✕" failure count (recovery-page.tsx:665-667) can
+  never render non-zero from the real backend; `currentFile`/`currentFileProgress`/
+  `verifying`/`etaSeconds` unused. `RecoveryItem.state` never uses `'verifying'` in
+  Rust (only in TS/mock).
+
+## 4. Device landing (Home) — `/`
+
+File: ui/src/features/device-selection/home-page.tsx (669 lines).
+
+| Element | Lines | Value / behavior | Source op | Real core today |
+|---|---|---|---|---|
+| Device tiles grid ("Internal drives (N)" / removable via `?media`) | 240-261 | radiogroup; double-click = scan | `devices.listDevices` | yes (Windows) |
+| Capacity bar + `free/total GB` | 593-612 | `usedRatio` and `freeBytes` computed UI-side from `Device.capacity` fields | `listDevices` → `Capacity {totalBytes, usedBytes, freeBytes}` (contract.ts:43-47) | yes — used = Σ volume $Bitmap allocated bytes (state.rs:263-269,114-122) |
+| Lost-partition badge | 518,580 | shown if any `volume.lostPartition` | `listDevices` | **no** — DTO has no `lostPartition` (G-2) |
+| Permission-denied / disconnected chips + banners | 192-238,581-590 | `Device/Volume.status` | `listDevices` | status always `"ok"` (state.rs:271,289) |
+| Health chip ("Good"/"Caution") | 616-620 | from locked/offline status only, **not** SMART | `listDevices` | yes (trivially) |
+| Volume chips row (per-volume scan buttons) | 621-642 | `v.label`, disabled on bad status | `listDevices` | yes; `letter` always null (no `C:` styling) |
+| BitLocker state on drive icon | 520-524,573 | `volume.bitlocker` or locked status | `listDevices` | **no** — DTO omits it |
+| Quick targets: Recycle Bin / Desktop | 52-53,267-279 | `startScan('vol-recycle-bin'\|'vol-desktop')` | `scan.startScan` | **no** — mock-only virtual devices; real startScan → `device-gone` (G-5) |
+| "Select Folder" dialog | 364-494 | volume list + **hardcoded subfolder rows** (home-page.tsx:385-395: Users\Documents etc.) — the tree is UI-local; the chosen folder goes through `pickDirectory({volumeId})` then `startScan(targetId, pickedPath)` | `system.pickDirectory` + `scan.startScan(pathScope)` | pickDirectory → null (no picker); pathScope ignored by engine (G-4) |
+| Recent sessions (max 3) | 288-317 | `targetLabel`, `savedAt`, `filesFound`; resume button | `sessions.listSessions` + `loadSession(fileName)` | yes (JSON .rsf; bare-name resolution works, state.rs:448-452) |
+| Refresh button | 215-224 | `devices.refreshDevices` | yes |
+| Help popover → lost-partition | 322-350 | navigation only | — |
+
+## 5. Scan flow — `/scan/:deviceId/live` (the scan HUD)
+
+File: ui/src/features/scan-progress/scan-progress-page.tsx (524 lines). The scan runs
+**inside the results surface**: the page renders `ResultsExplorer liveMode` above the
+status cluster (scan-progress-page.tsx:134-140).
+
+| Element | Lines | Value | Source | Real core today |
+|---|---|---|---|---|
+| "Searching: <path>" full-width ticker | 144-153 | `progress.currentPath`, hidden when completed | `onScanProgress` | yes but name-only (see §3.1) |
+| Circular progress gauge | 156-162 | `overallProgress` 0..1, monotonic | `onScanProgress` | yes |
+| Line 1: "Quick/Advanced Scanning {percent} , Files Found: N (size)" | 164-193 | phase from `scanPhaseOf(stage)` (quick for volume-analysis/quick-index; advanced for deep-walk/carve; organizing otherwise, contract.ts:161-165); percent via `formatPercent`; count/size via `filesFound`/`dataFoundBytes` | `onScanProgress` | yes; **"Advanced Scanning" never appears** (engine skips deep-walk/carve, state.rs:803-805) so the label is always "Quick Scanning" then "Organizing" |
+| Errors badge (bad-sector map hint) | 185-192 | `errors > 0` | `onScanProgress.errors` | yes (= corrupt+torn MFT records) |
+| Pause/Resume buttons | 199-221 | running → pause; paused → resume | `scan.pauseScan/resumeScan` | yes |
+| Stop (square) + stop-confirm dialog | 222-238,322-380 | stats grid: files found + elapsed/eta time | `scan.cancelScan` | yes |
+| "Remaining time" | 242-248 | `formatDuration(etaSeconds)` when > 0 | `onScanProgress.etaSeconds` | yes (elapsed-derived estimate) |
+| "Reading sector: X/Y" | 250-258 | `floor(bytesScanned/512)` / `floor(bytesTotal/512)` — **UI-side sector conversion of a bytes field that the engine fills with records×1024** | `onScanProgress` | misleading today (G-6) |
+| Used time (completed) | 99-114,260-264 | `completedAt − startedAt`, 1 s local ticker while running | `scan.getScanState` | yes |
+| Recover All / Recover Selected CTA | 267-285 | disabled while `!completed && !recoverableDuringScan` | `onScanProgress.recoverableDuringScan` | always true (hardcoded) |
+| Device-lost modal (non-dismissable, reconnect → resume) | 288-320 | shown when `deviceConnected===false && status==='paused'` | `onScanProgress.deviceConnected` | never (hardcoded true) |
+| Celebration modal | 382-443 | files found + size + verdict; one-shot per scanId via `scan-session-store` | `onScanProgress` status completed | yes |
+| Live results while scanning | 134-140 | partial tree/list/count, refreshed on 10 % buckets (§3.1) | `results.*` | yes, but no visibleFraction gating (all found-so-far rows appear immediately as the walk appends) |
+
+## 6. Results surface — `/results/:scanId` (and live mode)
+
+Files: results-route.tsx (guard + partial banner), results-explorer.tsx (629 lines),
+filter-bar.tsx (277), components/ui/results-tree.tsx (400), virtual-file-list.tsx (503),
+preview-pane.tsx (511).
+
+### 6.1 Route guard and partial state
+- `ResultsRoute` verifies the scan exists via `getScanState`, else fallback page
+  (results-route.tsx:22-43). A `cancelled` scan shows the partial-results banner with a
+  rescan CTA reusing `params.targetId/pathScope` (results-route.tsx:45-101).
+
+### 6.2 Toolbar (results-explorer.tsx:207-346)
+- Home/Back/Up-one-level buttons (up = tree node reset, path mode only, :221-238).
+- Breadcrumb: "Search results for <q>" while a search is applied (with clear ✕);
+  otherwise tree-mode label + current tree node label + `{{count}} items` compact total
+  (results-explorer.tsx:241-287, i18n en.ts:217). Total = last loaded page's `total`
+  (results-explorer.tsx:102).
+- View toggle details/icons (Segmented, :289-307) — persisted in `ui-store.viewMode`.
+- Filter button with active-filter dot (:308-326). Search box: Enter-committed
+  (`filter.commitSearch()`, :327-345) — the applied search goes into `ResultsFilter.search`.
+
+### 6.3 Filter bar — every control (filter-bar.tsx)
+All controls mutate `filter-store`; `resolveFilter()` (filter-store.ts:199-216) builds
+the final `ResultsFilter` pushed to the backend:
+
+| Control | Lines | Maps to ResultsFilter field | Real core support |
+|---|---|---|---|
+| File Type popover: 8 category checkboxes (graphics/video/audio/document/email/archive/bookmarks/other) | 96-125 | `categories: FileCategoryId[]\|null` | yes — but engine categories never include email/bookmarks (both map to "other", results.rs:20-29) |
+| Custom type suffix entry ("*.doc; *.xlsx") | 126-163 | `extensions: string[]\|null` (strip `*.`/`.` on commit, filter-store.ts:150-157) | yes (case-insensitive, results.rs:167-175) |
+| Date Modified popover: any/yesterday/week/month radios + custom from/to date inputs | 168-223 | `dateFrom`/`dateTo` ISO (UI converts presets via `dateRangeOf`, filter-store.ts:71-92) | yes (day-granularity approximated millis compare, results.rs:111-119,191-200) |
+| File Size popover: any/tiny(<512K)/small(512K-1M)/medium(1-512M)/large(512M-1G)/huge(>1G) radios + custom min/max MB inputs | 225-276 | `sizeMinBytes`/`sizeMaxBytes` (filter-store.ts:94-121) | yes |
+| "Existing" checkbox | 40-50 | `origins: ['existing']` when checked (filter-store.ts:213) | yes (engine only emits existing/deleted) |
+| "Hide 0 KB files" checkbox | 52-62 | `hideEmptyFiles: boolean` | yes (results.rs:150-152) |
+| Reset (clear all) | 64-69 | resets store | — |
+
+Sort: column-header toggles in the list (name/modified/type/size/confidence;
+virtual-file-list.tsx:221-261) via `sort-store.setSort` (name/type default asc, else
+desc, filter-store.ts:184-196); the sort is server-side (`SortSpec`, dto.rs:164-169;
+results.rs:214-242 with id tiebreak).
+
+### 6.4 Tree panel — Path / Type / Raw modes
+- Mode switcher renders only Path|Type segments; `raw` mode is reachable only via the
+  breadcrumb label mapping (results-explorer.tsx:359-371; `treeModeLabel.raw` exists,
+  :189-193). `setTreeMode` clears the selected node.
+- Each level is its own `getResultTree(scanId, parentId, mode)` query (lazy children,
+  staleTime 10 s, results-tree.tsx:290-350, queries/results.ts:23-32). Path-mode node
+  ids are `dir:<path>`; type-mode `cat:<category>` (Rust, results.rs:409-413,447-448;
+  mock also has `root`, `lost-paths`, `raw-all`, `lost-d*`, `recon-d*`, `ext:` ids,
+  node-space.ts:707-812).
+- Row shows label + `(fileCount)` compact + sr-only size (results-tree.tsx:268-272).
+- **Path mode**: mock provides three top-level groups (root / lost-paths / raw-all);
+  the real backend returns only first-path-segment directories capped at 500 with
+  `parentHasMore` (results.rs:363-432). **Type mode**: category nodes with count+size
+  (results.rs:434-463). **Raw mode**: real backend returns an **empty page** (deep scan
+  deferred, results.rs:354-360); mock fabricates raw-found groups.
+
+### 6.5 File list — columns and the pagination/virtualization contract
+- Columns (details view): checkbox, Name, Date Modified, Type (extension uppercase,
+  dot stripped), Size (formatBytes), Condition (confidence pill) —
+  virtual-file-list.tsx:19-26,221-261,348-393.
+- Rows come from `useResultsPages`: an **infinite query, page size 200**
+  (`RESULTS_PAGE_SIZE`, queries/results.ts:11,38-58); `getNextPageParam` from
+  `offset+pageSize < total`; virtualized with `@tanstack/react-virtual` (overscan 16,
+  virtual-file-list.tsx:150-155); next page fetched on scroll within 400 px of the
+  bottom with a 120 ms cooldown (virtual-file-list.tsx:157-174). So the request cadence
+  is **user-scroll-driven, 200 rows per `queryResults` call**.
+- Select-all is tri-state over the FULL filtered set: if `countResults` > loaded rows,
+  the UI switches the selection store to filter-all mode with the count
+  (results-explorer.tsx:428-445); per-row checkbox toggles ids or exclusions
+  (selection-store.ts:245-298).
+- Row interactions: click → activate preview pane + selection anchor; shift = range;
+  ctrl/cmd = toggle; double-click = activate (results-explorer.tsx:132-148).
+- Context menu (results-explorer.tsx:456-508): Recover, Preview (activates row), Open
+  Location (disabled in mock; **no onClick even in tauri mode**), Select Unrecovered
+  (rows with `origin !== 'existing'`, :484-493), Smart Select best files (UI-local
+  heuristic over loaded rows: non-existing origin preferred, confidence-ranked,
+  :162-187), Clear Selection.
+- Icon view: 120-row cap, 112×82 thumbnail tiles using `getThumbnail` when
+  `node.thumbnailAvailable` (virtual-file-list.tsx:428,485-502) — with the real backend
+  `thumbnailAvailable` is always false (results.rs:90) so tiles always fall back to
+  file icons.
+
+### 6.6 Preview pane (right, opens on row click, closable, drag-resizable 240-560 px)
+- Header: thumbnail card (`getThumbnail` gated on `node.thumbnailAvailable`,
+  preview-pane.tsx:73-75), filename, light-blue Preview button (opens the modal).
+- Metadata stack (preview-pane.tsx:96-149): Size (`node.sizeBytes`), Date Modified
+  (`node.modifiedAt`), Path (`node.path`), Status = origin mapping
+  existing/raw/deleted + extension uppercase, Recovery Chances = `ConfidenceBadge`.
+- `ConfidenceBadge` renders the grade verbatim (never re-graded) and shows the
+  connector's `confidenceReason` as a tooltip via `getNodeDetail` — but only when the
+  node id starts with `'f'` (confidence-badge.tsx:49-52), which mock ids do and real
+  `mft-*` ids do not (gap G-8).
+- Preview modal body renders the 6-kind `PreviewPayload` union: image (zoom 0.25-8×),
+  hex (worker-formatted offset/hex/ascii table, hex.worker.ts:22-26), text (encoding
+  badge + truncated note), pdf (per-page dataUrl pager), av (metadata kv + duration),
+  office (metadata + extracted text) — preview-pane.tsx:202-253,257-510. Engine today
+  supplies only hex/text (§2.1 #14), so image/pdf/av/office previews never render from
+  the real core.
+- Bottom status bar (non-live): "Scan Completed, Files Found: {total} ({totalBytes})"
+  from the last page's `total`/`totalBytes` (results-explorer.tsx:535-547,588-591);
+  selection count + bytes (UI-computed over loaded rows only, :126-130); Save Session
+  button (`sessions.saveSession(null)` → auto-named file); Recover CTA.
+
+## 7. Totals / aggregates — which op supplies each
+
+| Displayed aggregate | Where | Op |
+|---|---|---|
+| Home drive free/used/total | home-page.tsx:526-612 | `devices.listDevices` (core-computed from $Bitmap) |
+| SD card row + external list model/size | sd-card-page.tsx:106-143 | `devices.listDevices` (header card text is static i18n) |
+| Scan filesFound / dataFoundBytes / errors | scan HUD :180-193 | `onScanProgress` |
+| "{count} items" breadcrumb total | results-explorer.tsx:280-285 | `queryResults` last-page `total` |
+| "N results match" search header | results-explorer.tsx:248-265 | same (searchApplied from filter store) |
+| Found size in completed status bar | results-explorer.tsx:542-547 | `queryResults` last-page `totalBytes` |
+| Tree node (fileCount, sizeBytes) | results-tree.tsx:269-272 | `getResultTree` per level |
+| Type/category counts+sizes | type tree + filter chips | `getResultTree('type')` |
+| Select-all full-set count | results-explorer.tsx:435-441 | `results.countResults` |
+| Selected count / selected bytes | results-explorer.tsx:125-130,549-553 | UI-computed over loaded rows (approximation) |
+| Smart-select count | results-explorer.tsx:162-187 | UI-local heuristic |
+| Preview metadata (size/dates/condition) | preview-pane.tsx:96-149 | `getNodeDetail` + `ResultNode` |
+| "Files to recover {count} ({size})" | recovery-page.tsx:176-183 | count = selection store; **size is a UI estimate**: avgFileBytes = dataFoundBytes/filesFound (fallback 2.4 MB) × count (recovery-page.tsx:75-82) |
+| Recovery queue completed/total, failed ✕ | recovery-page.tsx:656-673 | `onRecoveryProgress` (failed always 0 from real core) |
+| Report done/failed/skipped tiles + processedTotal + truncatedItemLists + totalBytesWritten | recovery-page.tsx:715-757 | `getRecoveryReport` (exact counts; item lists capped 500) |
+| Session filesFound/dataFoundBytes | home + backup lists | `sessions.listSessions` (`SessionMeta`) |
+| Health status/score/temperature/POH/TRIM/wear/SMART rows | health-page.tsx:100-535 | `health.getHealth` (typed error today); healthScore % is **UI-derived** from status+wearPercent (:100-108) |
+| SMART attribute count badge | health-page.tsx:453-455 | `getHealth` |
+| Repair findings count (CTA "Fix N") | repair-page.tsx:530 | `repair.dryRunRepair` |
+
+## 8. Recovery funnel — `/recover/:scanId`
+
+File: ui/src/features/recovery-queue/recovery-page.tsx (844 lines).
+
+- Entry: `?all=1` (filter-all) or `?ids=1` (explicit ids); selectedCount from the
+  selection store (all-mode = allCount − exclusions).
+- Destination dialog: Local|Cloud tabs (Cloud is an empty placeholder, :353-357);
+  mount-point radio rows from `system.listMountPoints` showing `free/total GB`
+  (:236-318). **UI-side overlap heuristic**: any `C:` path is treated as overlap-red
+  (:243-245) plus whatever `validateDestination` returns; low-space warning triangle
+  when `neededBytes > m.freeBytes` (:246).
+- Manual path input + collision radios (rename/overwrite/skip) under "Advanced"
+  (:359-409); validation runs on row select, on blur, and before start
+  (`system.validateDestination`, :116-141,384).
+- **"Enable file repair" switch defaults ON** (:105-111) — but the real backend rejects
+  `fileRepair:true` at `startRecovery` with `not-implemented` (results.rs:563-566), so
+  the default real-backend flow fails until the user turns it off (gap G-1).
+- Insufficient-space modal gate on `reason === 'out-of-space'` with reselect →
+  `pickDirectory({excludeDeviceId: source})` (:501-548). `pickDirectory` returns null
+  today → the manual typed path remains the only way to choose a destination.
+- Job view once `jobId` exists: `RecoveryQueue` = progress card
+  (`onRecoveryProgress`: percent, currentFile, completed/total, failed ✕, verifying,
+  eta) + item list (`getRecoveryItems` offset 0 limit 500, show-more +200 local
+  pagination, :592-635) + report card (`getRecoveryReport`).
+- Cancel with confirm dialog → `cancelRecovery` (:553-590).
+- Report card: success/partial/failed variants; `done = processedTotal − failed −
+  skipped` over `processedTotal`; three stat tiles; failed list (first 20 with
+  reasonKey tooltip); lists-truncated note; totalBytesWritten + verified flag; JSON
+  export via browser download (client-side blob, :679-802).
+- Mock behavior the UI is tested against: ~4 % deterministic per-item failures,
+  skip/` (1)` rename suffixes per collision policy, 120 ms job ticks, recover-all
+  batching to finish in bounded wall time (mock-connector.ts:988-1017,1180-1225).
+
+## 9. Sessions
+
+- Resume banner/list on Home (top 3) and the full list on `/backup` (Scan Snapshot
+  page): `targetLabel`, `savedAt`, `filesFound`, per-file; open → `loadSession(fileName)`
+  → navigate `/results/{scanId}` (home-page.tsx:288-317, backup-page.tsx:22-27,116-141).
+- Save: results explorer "Save Session" → `saveSession(scanId, null)` → auto-named
+  `auto_<target>_<iso>.rsf` (state.rs:411-417) or mock `auto_<volumeId>_<iso>.rsf`
+  (mock-connector.ts:570-580).
+- A saved session is expected to contain (real format, state.rs:567-574): version 1,
+  `SessionMeta` (id, fileName, savedAt, targetLabel, filesFound, dataFoundBytes,
+  completed), the original `ScanParams`, the engine `FileNode[]` (full MFT records
+  incl. timestamps/runs), and the record→path map. Loaded scans are marked
+  `completed`/stage `done` with no live volume handle — preview/recovery on a loaded
+  session fail with preview-missing-data-style errors (results.rs:497-508 requires an
+  open `volume`, which only live scans have).
+- Mock injects `corrupt-session` (session-corrupt on auto_ files,
+  mock-connector.ts:916-918).
+
+## 10. Other pages
+
+- **`/sd-card`** (sd-card-page.tsx): static hero card (i18n labels "Others 58 GB",
+  "Disk 2" — not data-driven), expandable external device list (`kind==='sd'||'usb'`)
+  with per-device scan buttons, SDR/SSR/DVR feature cards, "Search for Lost Data" CTA
+  → `startScan`. External list is empty on the real backend (no sd/usb kinds).
+- **`/health`** (health-page.tsx): physical-device picker (reuse of device cards),
+  health score ring (UI-derived %), 4 KPI tiles (temperature, power-on hours, class,
+  TRIM/wear; the "· 512B" sub-label is hardcoded, :402-404), SMART attribute table with
+  count badge. All data from `health.getHealth` → **typed error today**, rendered as a
+  "not available" empty state with retry (health-page.tsx:215-222).
+- **`/repair`** (repair-page.tsx): the primary 2-step file-repair flow (dropzone →
+  queue) is **entirely UI-local** — hardcoded `SAMPLE_REPAIR_FILES` (:35-54), local
+  status flips, "Repair All" only mutates local state (:121-125); no contract op. The
+  "Advanced Repair" workbench is real: device chips, `dryRunRepair` findings list,
+  consent checkbox + typed `REPAIR` token + `applyRepair(consentToken)` (:505-531),
+  `getUndoLog` list, `undoRepairs` rollback. Apply/undo are honest not-implemented
+  errors; undo log is always empty → the rollback button never renders.
+- **`/lost-partition`** (lost-partition-page.tsx): **both steps are UI-local** —
+  `RESCUE_DISK_SPECS` hardcodes Disk 0/1/2 cards, partition segment bars, and the found
+  partitions table incl. LBA ranges and "High/Lost" recoverability (:48-128); the CTA
+  calls real `startScan` on the matching device id or the first disk (:152-170). No
+  lost-partition ops exist in the contract; `Volume.lostPartition` is the only hook and
+  the Rust DTO omits it.
+- **`/settings`** (settings-page.tsx): theme (7 modes), scale (100/150/200 %, CSS zoom,
+  localStorage), density, language — all local; diagnostics copy-log (local ring
+  buffer); About table: version (`getAppInfo`), connector-mode badge
+  (mock=warning/tauri=success), engine status (`getDriverStatus` — renders
+  "✕ — (idle)" honestly today), licenses placeholder text.
+- **About dialog** (about-dialog.tsx): 5 rows from `getAppInfo` + `getDriverStatus`.
+- **Activation dialog** (activation-dialog.tsx): purely visual — paste/uppercase input,
+  Activate sets a local "provider unavailable" message (:58-64); **no licensing op in
+  the contract**.
+- **Dev panel** (dev-panel.tsx, DEV builds only): scenario select, seed, language,
+  density, perf overlay (local FPS/long-task meter), reset — all via `scenarioControl()`
+  (null on the real connector → panel hides).
+
+## 11. UI-state matrix (per surface)
+
+| State | Home | Scan HUD | Results | Recovery | Health | Repair |
+|---|---|---|---|---|---|---|
+| Initial/loading | skeletons (home-page.tsx:145-156) | starts `starting` | skeleton grid (results-route.tsx:28-39; explorer :389-394) | mount skeletons (:237-240) | skeletons (:69-84,210-214) | skeletons (:408-449) |
+| Streaming/live | — | ticker + partial results (10 % bucket refetch) | liveMode hides its own status bar | per-item events | — | — |
+| Paused | — | paused title + resume; device-lost modal | — | — | — | — |
+| Cancelled/partial | — | stop-confirm → markStopped | partial banner + rescan (:45-101) | `cancelled`/`completed-partial` report variant | — | — |
+| Complete | — | celebration modal, frozen used-time | status bar w/ totals | success report + JSON export | — | toast |
+| Error | device error empty state + retry | failure → fallback page on reload | fallback page; tree/list row errors inline | toast + invalid-destination alert | "not available" empty state + retry | alert / toast |
+| Empty | no-devices empty state | — | empty/no-filter empty states | — | no-devices empty state | no-findings empty state |
+
+Toast-based error surface: every mutation onError uses `reasonKey` when present
+(e.g. home-page.tsx:94-99,138-141), matching the contract's "machine code + i18n key"
+principle (contract.ts:49-54).
+
+## 12. UI→core demand list — the gaps (what the real core must grow)
+
+Priority-ordered; each names the UI surface that breaks today.
+
+- **G-1 Recovery "Enable file repair" default ON vs engine refusal.** UI default
+  `fileRepair: true` (recovery-page.tsx:105-111); engine rejects the whole job with
+  `not-implemented` (results.rs:563-566). Either implement repair or flip the default
+  and disable the switch (like Open Location does for mock).
+- **G-2 Device richness.** Real `Volume` lacks `letter` (system-drive styling, C:\
+  folders, SD header), `bitlocker`, `lostPartition`; `Device` lacks
+  `isSourceOfActiveScan` and only internal/virtual kinds; `serial` empty
+  (state.rs:245-297). Home/SD/health pickers and the lost-partition badge degrade.
+- **G-3 `Reading sector: X/Y` is a mislabel for the current engine metric.**
+  `bytesScanned` is MFT-records×1024 (state.rs:770,829) — the HUD divides by 512 and
+  presents it as sectors (scan-progress-page.tsx:120-121). Either emit real bytes read
+  or expose a records-based field with its own label.
+- **G-4 `pathScope` is accepted but ignored** (state.rs:319 only uses target_id). The
+  Select Folder flow sends a real path (home-page.tsx:110-125); scans must scope to it
+  (the mock implements scope masks; node-space.rs equivalent is a core TODO).
+- **G-5 Virtual quick targets.** Recycle Bin / Desktop tiles call
+  `startScan('vol-recycle-bin'/'vol-desktop')` (home-page.tsx:52-53,267-279) — real
+  backend has no virtual devices → `device-gone`. Core needs either virtual targets or
+  the tiles must be removed for tauri mode.
+- **G-6 Preview kinds.** Engine emits hex/text only; the UI renders 6 kinds and the
+  adapter has no wire mapping for image/pdf/av/office (tauri-connector.ts:126-128).
+  256 KiB overall cap is far below the mock's per-kind behavior; thumbnails always
+  absent (`thumbnailAvailable` false, `getThumbnail` null).
+- **G-7 `getSessionMeta` bare-name inconsistency.** `loadSession` resolves bare file
+  names against the sessions dir (state.rs:448-452) but `getSessionMeta` does not
+  (state.rs:535-545) — harmless today because nothing calls it, but any future caller
+  passing `SessionMeta.fileName` (as the UI does for load) will hit session-not-found.
+- **G-8 Confidence tooltip prefix gate.** `ConfidenceBadge` only queries detail for ids
+  starting `'f'` (confidence-badge.tsx:49-52); real ids are `mft-*` (results.rs:70) →
+  `confidenceReason` tooltips never appear. Fix is one-character-scale UI-side, but it
+  is a live seam break to track.
+- **G-9 Raw tree + origins.** `raw` tree mode returns empty (results.rs:354-360) and
+  `origin` never leaves existing/deleted, so "Select Unrecovered", the raw tree tab,
+  and path-mode lost-paths/raw-all groups have no data. Deep scan (carve) is the
+  backing demand.
+- **G-10 Destination overlap at validation time.** `validateDestination` ignores
+  `sourceDeviceId` (commands.rs:397) so the UI's hard-overlap refusal path
+  (recovery-page.tsx:418-444) never triggers from the backend; overlap surfaces only
+  per-item as `destination-overlap` at write time. The UI's own C:-is-overlap
+  heuristic (:243-245) partially papers over it.
+- **G-11 Recovery event fidelity.** `failedCount`/`skippedCount` always 0 in progress
+  events, `currentFile`/`currentFileProgress`/`verifying`/`etaSeconds` unused
+  (results.rs:894-919) — the live queue shows less than the mock trains users to
+  expect; final counts only appear via the report.
+- **G-12 Health.** `getHealth` is a typed error; the whole Health page is an error
+  empty state on the real backend (SMART deferred per docs/ROADMAP.md).
+- **G-13 Recovery progress unsubscribe leak.** The adapter's `onRecoveryProgress`
+  teardown is a no-op (tauri-connector.ts:282) and ipc keeps the Channel sink alive
+  forever (results.rs:880-891) — a per-job leak, minor but real.
+- **G-14 Native picker.** `pickDirectory` always null (commands.rs:442-450, dialog
+  plugin conflict); the typed-path input carries the flow.
+
+## 13. Cadence summary (what the UI assumes)
+
+| Stream / query | Cadence the UI is built for | Real backend today |
+|---|---|---|
+| `onScanProgress` | mock 150 ms; UI renders every tick; refetches tree/list/count at each 10 % progress bucket; `getScanState` poll 500 ms while running | per-engine-progress-callback (MFT walk fractions) + stage/status transitions; also 500 ms state poll |
+| `onRecoveryProgress` | mock 150 ms rich ticks (currentFile, eta, per-item progress) | one broadcast per completed item, sparse fields |
+| `queryResults` pages | 200 rows/request, scroll-edge triggered (400 px, 120 ms cooldown) | same contract; limit clamp 1..10,000 |
+| `getResultTree` levels | on expand (staleTime 10 s) | same |
+| `countResults` | on filter change + 10 % scan buckets (staleTime 5 s) | same |
+| `getScanState` | 500 ms while running/starting; on demand otherwise | same |
+| preview / thumbnail / nodeDetail | on selection; preview staleTime 60 s retry 0; thumbnail staleTime ∞ | same |
+| health | staleTime 60 s retry 0 | typed error, rendered terminally |
+| mounts | staleTime 30 s | real on Windows |
+| appInfo / driverStatus | staleTime ∞ | real |
+
+## 14. Unverified / notes
+
+- serde `camelCase` rename of the Rust `where_` field (dto.rs:339,358) is intended to
+  serialize as `where` (matching the TS `RepairFinding.where`, contract.ts:539). I did
+  not run cargo to confirm serde's exact handling of a trailing underscore; the RUST
+  sheet owner should verify the wire key once (`repair.where` vs `repair.where_`).
+- `failing-disk` scenario is in the contract union but not in the dev panel's list
+  (dev-panel.tsx:68-79) — mock-only nuance; not verified whether the mock still
+  implements it.
+- i18n: `en` + `zh-CN` full parity assumed from tests (not re-run); key strings cited
+  from ui/src/i18n/en.ts (e.g. `home.title` :87, `scan.quickScanning` :177,
+  `scan.readingSector` :180, `results.countOnly` :217, `recovery.filesToRecover`
+  :325).
+- The repo still contains a second, thin dev shell at `ui/src-tauri/` (Recovery Wizard
+  0.3.4, 3 helper commands, ui/src-tauri/src/lib.rs:17-21). It is NOT the app shell;
+  the real shell is root `src-tauri` (diskwizard-app, 37 commands,
+  src-tauri/tauri.conf.json with `frontendDist: "../ui/dist"`).
