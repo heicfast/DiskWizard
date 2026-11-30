@@ -20,10 +20,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install UI deps
+        run: pnpm --dir ui install --frozen-lockfile
+      - name: Typecheck + test UI (mock connector — the test suite's contract)
+        # The UI test suite is written against the deterministic mock
+        # connector (docs/CONNECTOR-CONTRACT.md); VITE_CONNECTOR=tauri only
+        # changes the runtime adapter, and the real adapter honestly fails
+        # outside a Tauri runtime — so tests run under the default connector.
+        run: pnpm --dir ui typecheck; pnpm --dir ui test
       - name: Build UI with the REAL connector bridge
         # VITE_CONNECTOR=tauri bakes in the real IPC adapter — the same
         # build the desktop shell ships (no mock build anywhere in CI).
-        run: $env:VITE_CONNECTOR='tauri'; pnpm --dir ui install --frozen-lockfile; pnpm --dir ui typecheck; pnpm --dir ui test; pnpm --dir ui build
+        run: $env:VITE_CONNECTOR='tauri'; pnpm --dir ui build
       - name: Test full workspace (engine + testkit + src-tauri)
         run: cargo test --workspace
       - name: Build full workspace release

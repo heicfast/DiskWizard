@@ -30,7 +30,7 @@
 | E6 | `ui/.github/workflows/*` (4 files) | `ui/.github/` | nested `.github` never executes for this repo | decision |
 | E7 | `scripts/dev/gen-*.sh` (4 scripts) | `scripts/dev/` | would overwrite evolved files with stale snapshots | archive decision |
 | E9 | `ui/src-tauri` old shell (+ its 3 commands) | `ui/src-tauri/` | reachability evidence below | **[MAJOR] decision** |
-| E10 | `branches: ain]` push filters in 4 root workflows | `.github/workflows/*` | `git show HEAD` literal content | verify intended value |
+| E10 | ~~`branches: ain]` push filters~~ REFUTED (display artifact; bytes are `[main]`, verified by od on working tree + committed blobs) | `.github/workflows/*` | refutation above | none |
 
 ---
 
@@ -370,7 +370,7 @@ Checked one by one at HEAD: `src/lib/ipc.ts` **missing**; `src/mock/` **missing*
 Evidence: `git rev-parse --show-toplevel` → `/home/z/my-project/DiskWizard`; `ui/.git` does not exist (not a nested repo); `git submodule status` → empty; the four files ARE tracked (`git ls-files ui/.github` lists them). GitHub Actions only executes `.github/workflows` at the **repository root** — nested `ui/.github/workflows` is inert content for this repo. They target the standalone-UI era: branch `v3`, `working-directory: src-tauri` (= ui/src-tauri), `pnpm tauri build` (release.yml builds **ui/src-tauri**, the old shell), pnpm 12.15.0. The executed workflows for this repo are the four at root `.github/workflows/`. F-D7 decision.
 
 ### E7. `scripts/dev/gen-core-{a,b,c}.sh`, `gen-meta.sh` — stale one-shot generators, HAZARD
-They write (`cat >`) the current tree's files verbatim from frozen snapshots: gen-meta.sh:17 writes root `Cargo.toml`, :45 README.md, :86-158 the three root workflows, :188-338 `src-tauri/*`; gen-core-a.sh writes core Cargo.toml/lib/sources; gen-core-c.sh exists to patch what gen-core-a got wrong (`# core needs uuid for session ids`). Paths still exist, but **re-running them would clobber evolved content** (e.g. gen-core-a emits the core Cargo.toml *without* uuid; gen-meta emits workflows/Cargo.toml as of its era — including the `branches: ain]` state, see E10). They are history, not tooling. F-D8 (archive to worklog or delete).
+They write (`cat >`) the current tree's files verbatim from frozen snapshots: gen-meta.sh:17 writes root `Cargo.toml`, :45 README.md, :86-158 the three root workflows, :188-338 `src-tauri/*`; gen-core-a.sh writes core Cargo.toml/lib/sources; gen-core-c.sh exists to patch what gen-core-a got wrong (`# core needs uuid for session ids`). Paths still exist, but **re-running them would clobber evolved content** (e.g. gen-core-a emits the core Cargo.toml *without* uuid; gen-meta emits workflows/Cargo.toml as of its era — the E10 refutation applies here too: the snapshot's trigger line is `[main]`, verified by od). They are history, not tooling. F-D8 (archive to worklog or delete).
 
 ### E8. `scripts/dev/check-windows.sh` — LIVE, one stale copy
 Used and documented (ROADMAP:25). Its embedded scratch-crate feature list carries D2's two stale features — update with D2.
@@ -386,8 +386,8 @@ Reachability, exhaustively:
 
 Verdict per instructions — evidence only, no architecture decision: it IS reachable by a documented manual command, but that path builds a different product (mock-era shell, no engine), and every CI/product path ignores it. Because a documented path exists, this is a **[MAJOR] consolidate-later/removal decision** (F-D6), not an auto-removal. Its `reveal_in_explorer` carries the only `/select` behavior (C4) — port before any removal.
 
-### E10. Root workflows' push filter reads `branches: ain]` — anomaly, verify
-`git show HEAD:.github/workflows/ci.yml` confirms the committed literal is `branches: ain]` (likewise e2e.yml, device-e2e.yml, fuzz.yml). It parses as the string `ain]`, matching no branch (current branch: `main`), so push-triggered runs of all four workflows may be dead-in-effect; `pull_request` triggers are unaffected. History (dd2782c) shows a similar "the trigger was dead" fix in the old UI repo. Looks like a mangled `[main]`. Not dead *code*, but a dead *trigger* — production plan should confirm the intended filter. (Observed during workflow audit; recorded here because it changes which CI actually guards the tree.)
+### E10. Root workflows' push filter — REFUTED: display artifact, files are correct
+> **Correction (2026-12-01, main-agent verification):** this finding was a tooling artifact, not a defect. Re-checking with `sed -n '4p' <file> | od -c` on the working tree AND on every committed blob (`git show HEAD:.github/workflows/*`), the actual bytes are `branches: [main]` — correct — in all four workflows and in `scripts/dev/gen-meta.sh`. The audit tooling viewed these lines through Bash stdout rendering, which silently consumes a bare `[m` prefix (a lenient ANSI-CSI parser eating the start of the literal `[main]`), displaying `ain]`. The empirical CI record (every push since d95ad5f fired all four workflows) is consistent with the correct filter. **No fix needed; D10 is withdrawn.** Retained here because the audit trail must show refutations, not hide them. (Verification: `git show HEAD:.github/workflows/ci.yml | sed -n '4p' | od -c` → `b r a n c h e s :   [ m a i n ] \n`.)
 
 ---
 

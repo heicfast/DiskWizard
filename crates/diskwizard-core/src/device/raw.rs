@@ -226,35 +226,17 @@ impl Device for RawDevice {
         if end > self.size {
             return Err(Error::parse("read beyond end of device", end as usize));
         }
-        let start = offset - (offset % ss);
-        let stop = end.div_ceil(ss) * ss;
-        let mut done = offset - start;
-        let total = stop - start;
         let mut guard = self
             .scratch
             .lock()
             .map_err(|_| Error::parse("device scratch lock poisoned", 0))?;
-        let mut pos = 0u64;
-        while pos < total {
-            let chunk = (total - pos).min(guard.len() as u64);
-            let chunk = chunk - (chunk % ss);
-            if chunk == 0 {
-                break;
-            }
-            let take = &mut guard.as_mut_slice()[..chunk as usize];
-            self.aligned_read(start + pos, take)?;
-            let from = (done.min(chunk)) as usize;
-            let remaining = (end - (start + pos + done)) as usize;
-            let n = (chunk as usize - from).min(remaining).min(buf.len());
-            let out_start = ((start + pos + done) - offset) as usize;
-            if out_start + n > buf.len() {
-                return Err(Error::parse("aligned copy overrun", out_start));
-            }
-            buf[out_start..out_start + n].copy_from_slice(&take[from..from + n]);
-            done += chunk;
-            pos += chunk;
-        }
-        Ok(())
+        // Sector-clamped tiling through the scratch buffer — the algorithm
+        // lives in device::clamped_read (platform-independent, unit-tested on
+        // every platform); this closure is the Win32 read of one
+        // sector-aligned chunk.
+        super::clamped_read(offset, buf, ss, guard.as_mut_slice(), |at, out| {
+            self.aligned_read(at, out)
+        })
     }
     fn descriptor(&self) -> DeviceDescriptor {
         DeviceDescriptor {

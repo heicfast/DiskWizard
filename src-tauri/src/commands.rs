@@ -10,7 +10,7 @@
 
 use diskwizard_ipc::dto::*;
 use diskwizard_ipc::results;
-use diskwizard_ipc::{AppState, IpcError, IpcResult, RecoveryProgressSink, ScanProgressSink};
+use diskwizard_ipc::{AppState, IpcResult, RecoveryProgressSink, ScanProgressSink};
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;

@@ -202,6 +202,69 @@ pub fn list_devices() -> Result<Vec<DeviceDescriptor>> {
     }
 }
 
+/// Sector-clamped read for raw-device backends whose physical transfers must
+/// be sector-aligned in offset and length (Microsoft "File buffering" rules —
+/// worklog/PLATFORM-DOCS.md §2). Platform-independent on purpose: the tiling
+/// algorithm is where the >1 MiB transfer bug class lives, so it is compiled
+/// and unit-tested on every platform, not just where the Win32 calls are.
+///
+/// The requested range `[offset, offset + buf.len())` is covered by
+/// sector-aligned scratch reads over `[floor/ceil-clamped] [first, last)`:
+/// each scratch chunk of at most `scratch.len()` bytes is read via
+/// `read_aligned(absolute_offset, slice)`, and exactly its intersection with
+/// the requested range is copied into `buf`. Every byte of `buf` is therefore
+/// written exactly once — including spans larger than the scratch buffer (the
+/// original Windows-only implementation zero-filled the tail of exact
+/// scratch-multiple spans and panicked or errored on others — found by audit
+/// D and by device-e2e selfcheck "recover: 9 ok, 2 failed", run 46513579975).
+///
+/// # Errors
+/// Propagates the first `read_aligned` error unchanged; returns an error if
+/// `sector` is zero or `scratch` is smaller than one sector.
+#[cfg(any(windows, test))]
+pub(crate) fn clamped_read(
+    offset: u64,
+    buf: &mut [u8],
+    sector: u64,
+    scratch: &mut [u8],
+    mut read_aligned: impl FnMut(u64, &mut [u8]) -> Result<()>,
+) -> Result<()> {
+    if sector == 0 {
+        return Err(Error::parse("invalid sector size", 0));
+    }
+    if (scratch.len() as u64) < sector {
+        return Err(Error::parse("scratch buffer below one sector", 0));
+    }
+    let len = buf.len() as u64;
+    if len == 0 {
+        return Ok(());
+    }
+    let end = offset
+        .checked_add(len)
+        .ok_or_else(|| Error::parse("read offset+length overflow", 0))?;
+    let first = offset - (offset % sector);
+    let last = end.div_ceil(sector) * sector;
+    let mut pos = first;
+    while pos < last {
+        // `last - pos` is a sector multiple; rounding down after the
+        // scratch clamp keeps every read sector-aligned and ≥ one sector.
+        let mut want = (last - pos).min(scratch.len() as u64);
+        want -= want % sector;
+        read_aligned(pos, &mut scratch[..want as usize])?;
+        // Copy exactly this chunk's intersection with [offset, end).
+        let from = offset.max(pos);
+        let to = end.min(pos + want);
+        if to > from {
+            let src = (from - pos) as usize;
+            let dst = (from - offset) as usize;
+            let n = (to - from) as usize;
+            buf[dst..dst + n].copy_from_slice(&scratch[src..src + n]);
+        }
+        pos += want;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,5 +291,100 @@ mod tests {
         let mut too_far = [0u8; 8];
         assert!(dev.read_at(505, &mut too_far).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Fake sector-aligned backend: a byte image plus the alignment contract
+    /// enforced on every physical transfer.
+    struct FakeAligned {
+        image: Vec<u8>,
+        sector: u64,
+    }
+
+    impl FakeAligned {
+        fn new(image: Vec<u8>, sector: u64) -> Self {
+            Self { image, sector }
+        }
+        fn read(&self, at: u64, out: &mut [u8]) -> Result<()> {
+            // Physical-transfer contract: sector-aligned offset AND length.
+            assert!(
+                at.is_multiple_of(self.sector) && (out.len() as u64).is_multiple_of(self.sector),
+                "misaligned physical transfer: at {at} len {}",
+                out.len()
+            );
+            let end = at + out.len() as u64;
+            if end > self.image.len() as u64 {
+                return Err(Error::parse("read beyond end of fake device", at as usize));
+            }
+            out.copy_from_slice(&self.image[at as usize..end as usize]);
+            Ok(())
+        }
+    }
+
+    /// One clamped_read case: expected bytes must round-trip byte-identically
+    /// and every physical transfer must be sector-aligned.
+    fn clamped_case(device: &FakeAligned, offset: u64, len: u64, scratch_len: u64) {
+        let (len, scratch_len) = (len as usize, scratch_len as usize);
+        let mut scratch = vec![0xA5u8; scratch_len];
+        let mut out = vec![0u8; len];
+        clamped_read(offset, &mut out, device.sector, &mut scratch, |at, o| {
+            device.read(at, o)
+        })
+        .unwrap_or_else(|e| panic!("clamped_read({offset}, {len}) failed: {e}"));
+        let expect = &device.image[offset as usize..offset as usize + len];
+        assert_eq!(
+            out, expect,
+            "clamped_read({offset}, {len}) content mismatch"
+        );
+    }
+
+    #[test]
+    fn clamped_read_regression_over_scratch_spans() {
+        // >1 MiB transfers through a 1 MiB scratch: the original Windows-only
+        // implementation panicked (debug), returned a bogus error (release,
+        // non-multiple), or silently zero-filled the tail (exact multiple).
+        for sector in [512u64, 4096] {
+            let image: Vec<u8> = (0..4 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+            let dev = FakeAligned::new(image, sector);
+            // exact scratch multiple (was: silent zero-fill of the tail)
+            clamped_case(&dev, 0, 2 * 1024 * 1024, 1024 * 1024);
+            // non-multiple over scratch (was: panic / bogus error)
+            clamped_case(&dev, 0, (2 * 1024 * 1024) + 123, 1024 * 1024);
+            clamped_case(&dev, 0, 3 * 1024 * 1024 + 5, 1024 * 1024);
+            // unaligned head and tail, many chunks
+            clamped_case(&dev, sector + 37, 1024 * 1024 + sector + 91, 1024 * 1024);
+            clamped_case(&dev, 2 * sector + 1, 5 * 512, 1024 * 1024);
+            // small reads, sector-boundary crossing
+            clamped_case(&dev, sector - 3, 7, 1024 * 1024);
+            clamped_case(&dev, 0, 1, 1024 * 1024);
+            // odd-sized scratch (not a sector multiple)
+            clamped_case(&dev, sector, 3 * sector + 100, 3 * sector + 50);
+            // large-ish device with 4 KiB sectors must also tile
+            if sector == 4096 {
+                clamped_case(&dev, 0, 4 * 1024 * 1024, 1024 * 1024);
+            }
+        }
+    }
+
+    #[test]
+    fn clamped_read_rejects_bad_geometry_and_propagates_errors() {
+        let mut scratch = vec![0u8; 1024];
+        let mut out = [0u8; 4];
+        // zero sector size rejected
+        assert!(clamped_read(0, &mut out, 0, &mut scratch, |_, _| Ok(())).is_err());
+        // scratch below one sector rejected
+        let mut tiny_scratch = [0u8; 8];
+        assert!(clamped_read(0, &mut out, 512, &mut tiny_scratch, |_, _| Ok(())).is_err());
+        // underlying read error propagates unchanged
+        let err = clamped_read(0, &mut out, 512, &mut scratch, |_, _| {
+            Err(Error::parse("injected read failure", 42))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("injected read failure"));
+        // zero-length read is a no-op without touching the device
+        let mut none = [0u8; 0];
+        assert!(clamped_read(12345, &mut none, 512, &mut scratch, |_, _| {
+            Err(Error::parse("must not be called", 0))
+        })
+        .is_ok());
     }
 }

@@ -14,7 +14,9 @@ pub mod state;
 
 pub use dto::*;
 pub use results::RecoveryJobHandle;
-pub use state::{list_mount_points, open_path, system_free_bytes, AppState, ScanJobHandle};
+pub use state::{
+    dry_run_repair, list_mount_points, open_path, system_free_bytes, AppState, ScanJobHandle,
+};
 
 use std::sync::Arc;
 

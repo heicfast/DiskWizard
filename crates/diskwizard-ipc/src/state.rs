@@ -90,7 +90,7 @@ fn enumerate_physical() -> IpcResult<Vec<RegisteredDevice>> {
             path: d.path.clone(),
             sector: d.sector_size,
             label: friendly(&d.path),
-            model: format!("{} ({})", kind_of(&d.kind), friendly(&d.path)),
+            model: format!("{} ({})", kind_of(d.kind), friendly(&d.path)),
             volumes,
         });
     }
