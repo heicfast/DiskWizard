@@ -30,6 +30,10 @@ Write-Host "phase3: quick-formatting $($vol.DriveLetter): (was $($vol.FileSystem
 Format-Volume -DriveLetter $vol.DriveLetter -FileSystem NTFS -NewFileSystemLabel 'DWDATA2' -Force -Confirm:$false | Out-Null
 
 # Scan the freshly formatted volume through the raw device.
+# Flush first: the quick format's final state must reach the disk before the
+# raw-device read (same cache-coherency rule as phases 1-2; the scan reads
+# beneath the volume cache).
+Write-VolumeCache -DriveLetter $vol.DriveLetter
 Write-Host "phase3: scan $dev after quick format"
 & $DwE2eExe 'scan' '--device' $dev '--out' $scanOut
 if ($LASTEXITCODE -ne 0) { throw "dw-e2e scan failed with exit code $LASTEXITCODE" }

@@ -35,6 +35,15 @@ $entries += New-DwSeedFile -RootPath $root -RelPath 'crash-target.bin' -SizeByte
 Write-DwManifest -Entries $entries -Path $manifestPath
 
 # --- learn the target's MFT record with the engine itself ---
+# --- flush the volume cache before ANY raw-device read ---
+# Volume writes (seeding + deletions) live in the volume's write-back cache;
+# \\.\PhysicalDriveN reads the disk BENEATH that cache. Without an explicit
+# flush the scan reads the format-time state — proven on run 46524023960:
+# the record-0 dump showed $MFT real_size 16384 B = exactly the 16
+# format-time records, on a volume the seeding had just grown past 40
+# records. Write-VolumeCache flushes the cache to disk first.
+Write-VolumeCache -DriveLetter $info.Letter
+
 Write-Host "phase2: scan (attached) $dev -> $scan1"
 & $DwE2eExe 'scan' '--device' $dev '--out' $scan1
 if ($LASTEXITCODE -ne 0) { throw "dw-e2e scan failed with exit code $LASTEXITCODE" }
