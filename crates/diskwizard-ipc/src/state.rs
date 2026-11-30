@@ -64,6 +64,7 @@ fn enumerate_physical() -> IpcResult<Vec<RegisteredDevice>> {
                 id: format!("{}:volume-0", d.id),
                 partition_index: None,
                 offset: 0,
+                size: d.size,
                 label: format!("{} (whole disk)", friendly(&d.path)),
                 fs: "ntfs".into(),
                 used: volume_used_bytes(&dev, 0, d.size),
