@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFile, SetFilePointerEx, FILE_BEGIN, FILE_FLAGS_AND_ATTRIBUTES,
+    CreateFileW, GetFileSizeEx, ReadFile, SetFilePointerEx, FILE_BEGIN, FILE_FLAGS_AND_ATTRIBUTES,
     FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
@@ -71,13 +71,16 @@ impl RawDevice {
         .map_err(|e| Error::Io(std::io::Error::other(format!("CreateFileW({path}): {e}"))))?;
 
         let (size, sector, physical) = query_geometry(handle);
-        if sector == 0 {
-            // SAFETY: handle owned, valid, and not yet stored anywhere.
-            unsafe {
-                let _ = CloseHandle(handle);
-            };
-            return Err(Error::parse("device reported 0-byte sector size", 0));
-        }
+        let (size, sector, physical) = if sector > 0 {
+            (size, sector, physical)
+        } else {
+            // Geometry IOCTLs apply to disk/volume devices. Plain files
+            // opened through the \\?\ namespace (the device-level self-check
+            // path) do not answer them: fall back to the file size with
+            // 512-byte sectors — the read path (seek + aligned read) is
+            // identical for a seekable file handle.
+            query_file_fallback(handle)?
+        };
         Ok(Self {
             path: PathBuf::from(path),
             handle,
@@ -125,6 +128,19 @@ impl RawDevice {
             )))),
         }
     }
+}
+
+fn query_file_fallback(handle: windows::Win32::Foundation::HANDLE) -> Result<(u64, u32, u32)> {
+    // File-backed fallback: GetFileSizeEx on the same handle.
+    let mut size = 0i64;
+    // SAFETY: valid handle; the call only writes to `size`.
+    if unsafe { GetFileSizeEx(handle, &mut size) }.is_err() || size <= 0 {
+        return Err(Error::parse(
+            "device reports no geometry and no file size",
+            0,
+        ));
+    }
+    Ok((size as u64, 512, 512))
 }
 
 fn query_geometry(handle: windows::Win32::Foundation::HANDLE) -> (u64, u32, u32) {

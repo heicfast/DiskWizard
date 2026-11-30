@@ -14,49 +14,58 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   with torn-record rejection, resident/non-resident attributes, runlists
   (signed LCN deltas, sparse, bounded), $FILE_NAME, $ATTRIBUTE_LIST entry
   parsing, $Bitmap, $MFT bootstrap with $MFTMirr fallback, extent-addressed
-  MFT record reads, quick scan (streaming MFT walk, monotonic progress,
-  cancellation, orphan/cycle-safe path reconstruction, deleted detection +
-  confidence), recovery (fragmented/resident/sparse extent reader, collision
-  naming, atomic rename, post-write SHA-256 verification), SQLite session
-  store (WAL, checkpoints, resume), classification.
+  MFT record reads, quick scan (streaming MFT walk, pause via ScanControl,
+  monotonic progress, cancellation, orphan/cycle-safe path reconstruction,
+  deleted detection + confidence), recovery (fragmented/resident/sparse extent
+  reader, collision naming, atomic rename, post-write SHA-256 verification),
+  SQLite session store (WAL, checkpoints, resume), classification.
+- Partition layer (`partitions.rs`): MBR + GPT enumeration with NTFS
+  boot-sector probing as the authoritative detector; `device::OffsetDevice`
+  exposes a partition as a volume — the engine scans whole-disk devices
+  through their partition tables.
 - Windows device layer (`device/raw.rs`, cfg windows): CreateFileW open
   (GENERIC_READ only, share read|write), geometry IOCTLs, sector-aligned
-  transfers — type-checked against windows 0.62.2 for
-  `x86_64-pc-windows-msvc` (`scripts/dev/check-windows.sh`) and compiled by
-  Windows CI.
+  transfers with an absolute seek before every read (the ReadFile-pointer
+  bug found and fixed on real-device validation, run 46498702569) —
+  type-checked against windows 0.62.2 for `x86_64-pc-windows-msvc`
+  (`scripts/dev/check-windows.sh`) and runtime-validated by the
+  `device-e2e` workflow against real VHDs.
+- `crates/diskwizard-ipc` + `src-tauri` + `ui/src/connector/tauri`: the FULL
+  35-op `RecoveryConnector` contract is wired to the real engine — typed
+  commands for request/response, `tauri::ipc::Channel<T>` for the two
+  progress streams, server-side result queries/trees/preview, .rsf session
+  files, recovery jobs with collision policies, honest typed errors for
+  what the engine cannot do yet (health, repair-apply, thumbnails, native
+  folder picker). The bridge crate is Tauri-free and fully tested on Linux
+  against seeded images; the UI builds with `VITE_CONNECTOR=tauri`
+  (typecheck + 145 tests + vite build verified).
 - `crates/diskwizard-testkit`: deterministic seeded NTFS images + SHA-256
-  ground-truth manifest; Linux CI runs the full engine suite against them
-  (33 tests).
+  ground-truth manifest, the `dw-e2e` device-level runner (plan/scan/recover
+  with exit-code-enforced expectations), and the Windows `windows-e2e/*.ps1`
+  stages (VHD lifecycle via diskpart, real formatting, real seeding with
+  interleaved fragmentation, real deletions, engine-located MFT record
+  corruption, quick format) driven by the `device-e2e` workflow.
 
 ## Next (in dependency order)
 
-1. **Windows runtime validation of the device layer.** Scope: run
-   `\\.\PhysicalDriveN` reads against an attached VHD on the Windows runner
-   (diskpart `create vdisk`/`attach vdisk`, format NTFS, seed, delete); assert
-   byte-identical recovery through the raw path, not the image path. This is
-   gate 7 of the session plan and the only remaining engine risk: the raw
-   layer is compile-verified, not yet runtime-verified on hardware.
-2. **UI connector bridge (T15).** Scope: implement the UI's 35-op
-   `RecoveryConnector` contract (`ui/src/connector/contract.ts:631`) in
-   `src-tauri` — commands for request/response, `tauri::ipc::Channel<T>` for
-   `onScanProgress`/`onRecoveryProgress`/node batching (Tauri 2 docs:
-   Channels, not events, for high-frequency streaming); build the real
-   `VITE_CONNECTOR=tauri` bridge in `ui/src/connector/` (today it is a
-   not-implemented proxy stub — `worklog/UI-SURFACE.md`). Map every contract
-   op to a typed command; error surface via `AppError {kind, message}`.
-   Ops the engine cannot truthfully back yet (repair, previews, thumbnails)
-   return typed `not-available` — never simulated data.
-3. **Deep scan.** Scope: raw-sector scan for orphaned FILE records
+1. **Deep scan.** Scope: raw-sector scan for orphaned FILE records
    (record-size stride + fixup+header validation — ntfs-recover
    `scanner.rs:314-358` and mft-rescue fixup-required filter, cited in
    `worklog/REF-NTFS-DEEP.md`, incl. its must-fix list), merged with quick
    scan via weighted monotonic progress, streamed like quick scan, cancellable,
-   checkpointed in the session store.
-4. **$ATTRIBUTE_LIST following.** Entry parsing is implemented and unit
+   checkpointed in the session store. This also fills the `raw` tree branch
+   and `raw`-origin nodes the connector already models.
+2. **$ATTRIBUTE_LIST following.** Entry parsing is implemented and unit
    tested (`ntfs/mft.rs`); scope: follow entries to extension records for
    $DATA runs with depth limit 4 + visited-set cycle guard, sorted by
    start_vcn.
-5. **Overlapped sliding-window reader + unbuffered sweep.** Scope:
+3. **Native folder picker.** The tauri-plugin-dialog (rfd) currently
+   conflicts with tauri 2.13's webkit2gtk on Linux dependency resolution
+   (would break every root cargo command), so `pickDirectory` honestly
+   returns null and the destination dialog uses typed paths +
+   `validateDestination`. Re-add the plugin when its GTK dep resolves, or
+   implement `IFileDialog` via the windows crate (Windows-only picker).
+4. **Overlapped sliding-window reader + unbuffered sweep.** Scope:
    FILE_FLAG_NO_BUFFERING handle + N-slot OVERLAPPED reads with
    completion-driven refill (design note in `device/raw.rs`); 16 MiB read-size
    sweep against a physical device — no throughput claims until measured.

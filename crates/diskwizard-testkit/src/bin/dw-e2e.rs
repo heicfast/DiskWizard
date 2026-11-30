@@ -37,7 +37,7 @@ fn open_device(path: &str) -> Result<Arc<dyn Device>> {
     // Raw device paths (\\.\PhysicalDriveN, \\.\Volume{GUID}) exist only on
     // Windows; everything else is an image file (the local dev vehicle).
     #[cfg(windows)]
-    if path.starts_with(r"\\.\") {
+    if path.starts_with(r"\\.") || path.starts_with(r"\\?") {
         return Ok(Arc::new(RawDevice::open(path)?));
     }
     Ok(Arc::new(ImageDevice::open(Path::new(path))?))
@@ -393,7 +393,7 @@ fn run_recover_cmd(args: &[String]) -> std::result::Result<usize, String> {
         .transpose()
         .map_err(|e| format!("--partition: {e}"))?;
     let dev = open_device(&device).map_err(|e| e.to_string())?;
-    let is_image = !device.starts_with(r"\\.\");
+    let is_image = !device.starts_with(r"\\.") && !device.starts_with(r"\\?");
     let state = run_scan(dev.clone(), partition).map_err(|e| e.to_string())?;
 
     let manifest: serde_json::Value = std::fs::read_to_string(&manifest_path)

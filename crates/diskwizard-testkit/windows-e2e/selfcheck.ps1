@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Path $d -Force | Out-Null
 & $DwE2eExe 'seed' '--dir' $d
 if ($LASTEXITCODE -ne 0) { throw "dw-e2e seed failed with exit code $LASTEXITCODE" }
 
-$dev = '\\.\' + (Join-Path $d 'image.raw')
+$dev = '?\' + (Join-Path $d 'image.raw')
 Write-Host "selfcheck: plan via the raw-device file path $dev"
 & $DwE2eExe 'plan' '--device' $dev
 if ($LASTEXITCODE -ne 0) {
