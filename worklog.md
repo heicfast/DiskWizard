@@ -170,3 +170,18 @@ Stage Summary:
 - Deferred (scoped in docs/ROADMAP.md): deep scan, $ATTRIBUTE_LIST following, native folder picker, overlapped reader.
 
 Post-close addendum (Task 8, d57f0a6 device-e2e run 46510788807): the raw-device read path NOW WORKS on Windows — the self-check scanned the synthetic image through \\?\ + RawDevice (file-geometry fallback) + the partition layer: 18 records, live 15, deleted 2, corrupt 1 (the $Bitmap record: live with no $DATA — currently classifies as corrupt; should be a dedicated skipped/unused class — next-session fix candidate). 9/11 recovery expectations passed through the raw path; 2 failed — analyze the uploaded self-check results.json first (the VHD phases never ran: the self-check step precedes them and gates the run).
+
+---
+
+## Task ID: 9
+Agent: main agent (Z.ai) — session "Production hardening, senior review & performance" (prompt saved token-redacted at worklog/session-production-hardening-prompt.md; opened concurrently with Tasks 6–8 above — this entry is renumbered from its local draft to keep the append-only log consistent)
+Task: Senior review of the whole codebase and fix every surfaced defect (naming, quality, dead/duplicate code, Windows API misuse, privilege model), then rebuild sector scanning for maximum throughput with before/after measurements. Blanket "run everything as admin" was reviewed, not blindly implemented — decision documented in docs/ADR/0002-privilege-model.md when written.
+
+Work Log:
+- T1 (local draft, rebased onto b005eec): opened at 49d18b4+T15; discovered the three parallel sessions above on fetch (Tasks 6–8) and adopted their entries — fetch+rebase, never force-push. Phase 0 audit agents A–F ran at f2df3d5 (49d18b4 + T1): worklog/AUDIT-NAMING.md, AUDIT-QUALITY.md, AUDIT-DEAD-CODE.md, AUDIT-WINDOWS-API.md, AUDIT-PRIVILEGE.md, PERF-BASELINE.md; agent G consolidation → worklog/PRODUCTION-PLAN.md. Nothing was changed in product code before the plan was pushed.
+- CI reality at b005eec (main, verified via API, all four workflows): fuzz green; ci/e2e/device-e2e RED with four root causes, all inside this session's audit scope — (1) ci: Windows-only clippy needless_borrow at ipc/state.rs:93 (cfg(windows) code invisible to Linux clippy — the check-windows.sh scratch covers only the device sources); (2) e2e compile: E0425 diskwizard_ipc::dry_run_repair not re-exported at the crate root (src-tauri is not a default workspace member, so Linux CI never compiled commands.rs); (3) e2e UI tests: 2 reference-surface failures (/disk health/, /lost partition rescue/ headings) — to reproduce locally before touching anything; (4) device-e2e selfcheck: "recover: 9 ok, 2 failed" — ROOT-CAUSED by audit D as the RawDevice::read_at scratch-loop bookkeeping bug for transfers > 1 MiB (debug: u64 underflow panic; release-with-tail: bogus 'aligned copy overrun'; exact-multiple: silent zero-fill of the tail — violates the Device 'never zero-fill silently' contract). This is the analysis Task 8's addendum requested.
+- Audit D addendum: origin/main's 845139c added query_file_fallback (GetFileSizeEx file-backed fallback for \\?\-opened plain files) after the audit's base; covered in PRODUCTION-PLAN.md and re-audited before any Phase 2 change to raw.rs.
+
+Stage Summary:
+- Phase 0 done: six audit sheets + consolidated production plan pushed; concurrent sessions' scopes (CORE-SUPPORT-PLAN, benchmarking) adopted as parallel tracks, not overwritten.
+- Main is red at open (four root causes above, all owned by this session's plan); every execution phase pushes with its gates captured.
