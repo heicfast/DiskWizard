@@ -337,6 +337,19 @@ fn run_scan_cmd(args: &[String]) -> std::result::Result<(), String> {
         nodes,
     };
     write_json(Path::new(&out_path), &out).map_err(|e| e.to_string())?;
+    // Volume-geometry diagnostic: real-volume debugging starts here (an
+    // implausible total_records is how a misparsed boot/attribute field
+    // shows up — e.g. the runlist-endianness bug surfaced as a tiny MFT).
+    println!(
+        "volume: {} B clusters, {} B records, {} records total, $MFT @ byte {}, {} sectors, partition offset {}",
+        out.volume.cluster_size,
+        out.volume.record_size,
+        out.volume.total_records,
+        out.volume.mft_byte_offset,
+        out.volume.total_sectors,
+        out.volume.partition_offset_bytes,
+    );
+    dump_record0(&state.volume);
     println!(
         "scan: {} records, live {}, deleted {}, unused {}, corrupt {}, torn {}, {} ms ({:.0} rec/s) -> {}",
         out.summary.total_records,
@@ -350,6 +363,29 @@ fn run_scan_cmd(args: &[String]) -> std::result::Result<(), String> {
         out_path
     );
     Ok(())
+}
+
+/// Diagnostic dump of the NTFS boot sector + $MFT record 0 (real-volume
+/// debugging evidence: hand-decodable hexdump in the CI log; the
+/// runlist-endianness bug was root-caused from exactly this class of dump).
+fn dump_record0(volume: &NtfsVolume) {
+    let hex = |buf: &[u8]| -> String {
+        buf.iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join("")
+    };
+    let mut boot = vec![0u8; 512];
+    if volume.device.read_at(0, &mut boot).is_ok() {
+        println!("boot[0..0x50]={}", hex(&boot[..0x50]));
+    }
+    let at = volume.boot.mft_lcn * volume.boot.cluster_size;
+    let mut rec = vec![0u8; volume.boot.record_size as usize];
+    if volume.device.read_at(at, &mut rec).is_ok() {
+        for (i, chunk) in rec.chunks(64).enumerate() {
+            println!("mft0[{:#06x}]={}", i * 64, hex(chunk));
+        }
+    }
 }
 
 #[derive(Serialize)]

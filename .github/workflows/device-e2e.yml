@@ -43,6 +43,9 @@ jobs:
           -VhdPath "$env:RUNNER_TEMP\dw-gpt.vhd" -SizeMB 512
           -DwE2eExe "target\release\dw-e2e.exe" -ResultsDir "dw-e2e-results\phase3"
       - name: Upload device-e2e results
+        # always(): a failed phase uploads its scan.json/results.json — the
+        # failure evidence is the next session's first input.
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: device-e2e-results
