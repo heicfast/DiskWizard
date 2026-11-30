@@ -31,3 +31,7 @@ path = "fuzz_targets/fuzz_runlist.rs"
 test = false
 doc = false
 bench = false
+
+# Standalone workspace root: the cargo-fuzz project must not belong to the
+# main workspace (it builds with a nightly toolchain and sanitizer flags).
+[workspace]

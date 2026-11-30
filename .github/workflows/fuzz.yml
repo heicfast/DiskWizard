@@ -11,10 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install nightly --profile minimal
+      - run: rustup toolchain install nightly --profile minimal --no-self-update
       - run: cargo +nightly install cargo-fuzz --version 0.13.2
+      # RUSTUP_TOOLCHAIN=nightly so the plain `cargo` spawned by cargo-fuzz
+      # ALSO resolves to nightly: the repo's rust-toolchain.toml pin is a
+      # stable toolchain and cargo-fuzz's sanitizer flags are nightly-only
+      # (observed: cargo-fuzz builds invoke bare `cargo build`).
       - run: |
           cd crates/diskwizard-core/fuzz
-          cargo +nightly fuzz run fuzz_mft_record -- -max_total_time=60
-          cargo +nightly fuzz run fuzz_attribute -- -max_total_time=60
-          cargo +nightly fuzz run fuzz_runlist -- -max_total_time=60
+          export RUSTUP_TOOLCHAIN=nightly
+          cargo fuzz run fuzz_mft_record -- -max_total_time=60
+          cargo fuzz run fuzz_attribute -- -max_total_time=60
+          cargo fuzz run fuzz_runlist -- -max_total_time=60
