@@ -18,7 +18,10 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   monotonic progress, cancellation, orphan/cycle-safe path reconstruction,
   deleted detection + confidence), recovery (fragmented/resident/sparse extent
   reader, collision naming, atomic rename, post-write SHA-256 verification),
-  SQLite session store (WAL, checkpoints, resume), classification.
+  classification. (The core-side SQLite `SessionStore` was removed as dead
+  code in the production-hardening session — the shipped session format is
+  the bridge's `.rsf` JSON files in `diskwizard-ipc`; evidence in
+  worklog/AUDIT-DEAD-CODE.md.)
 - Partition layer (`partitions.rs`): MBR + GPT enumeration with NTFS
   boot-sector probing as the authoritative detector; `device::OffsetDevice`
   exposes a partition as a volume — the engine scans whole-disk devices
@@ -53,8 +56,9 @@ re-discovery.** NTFS done well beats six filesystems done badly.
    `scanner.rs:314-358` and mft-rescue fixup-required filter, cited in
    `worklog/REF-NTFS-DEEP.md`, incl. its must-fix list), merged with quick
    scan via weighted monotonic progress, streamed like quick scan, cancellable,
-   checkpointed in the session store. This also fills the `raw` tree branch
-   and `raw`-origin nodes the connector already models.
+   checkpointed in the `.rsf` session format (`diskwizard-ipc`). This also
+   fills the `raw` tree branch and `raw`-origin nodes the connector already
+   models.
 2. **$ATTRIBUTE_LIST following.** Entry parsing is implemented and unit
    tested (`ntfs/mft.rs`); scope: follow entries to extension records for
    $DATA runs with depth limit 4 + visited-set cycle guard, sorted by

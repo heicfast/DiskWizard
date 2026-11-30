@@ -18,8 +18,6 @@ pub enum Error {
     TornRecord,
     #[error("destination overlaps the source device")]
     DestinationOverlapsSource,
-    #[error("session store error: {0}")]
-    Session(#[from] rusqlite::Error),
     #[error("engine limit reached: {0}")]
     Limit(&'static str),
 }

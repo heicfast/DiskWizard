@@ -12,6 +12,5 @@ pub mod ntfs;
 pub mod partitions;
 pub mod recover;
 pub mod scan;
-pub mod session;
 
 pub use error::{Error, Result};

@@ -240,29 +240,3 @@ fn deleted_file_recovery_with_intact_extents() {
     assert!(outcome.verified);
     assert_eq!(outcome.sha256, expected.sha256);
 }
-
-#[test]
-fn session_persistence_roundtrip() {
-    use diskwizard_core::session::SessionStore;
-    let (_v, nodes, _s, _p) = scan_image("session");
-    let dir = temp_path("session-store");
-    let db = dir.join("session.db");
-    let store = SessionStore::open(&db).unwrap();
-    let sid = store.create_session("image:e2e").unwrap();
-    store.save_nodes(&sid, &nodes).unwrap();
-    store
-        .save_checkpoint(&sid, "quick", nodes.len() as u64, nodes.len() as u64)
-        .unwrap();
-    let reloaded = SessionStore::open(&db).unwrap();
-    let sessions = reloaded.list_sessions().unwrap();
-    assert_eq!(sessions.len(), 1);
-    let loaded = reloaded.load_nodes(&sid).unwrap();
-    assert_eq!(loaded.len(), nodes.len());
-    for (a, b) in loaded.iter().zip(nodes.iter()) {
-        assert_eq!(a.name, b.name);
-        assert_eq!(a.record, b.record);
-        assert_eq!(a.deleted, b.deleted);
-    }
-    let cp = reloaded.load_checkpoint(&sid).unwrap().unwrap();
-    assert_eq!(cp.0, "quick");
-}
