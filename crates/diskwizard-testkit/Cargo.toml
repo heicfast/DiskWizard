@@ -1,0 +1,11 @@
+[package]
+name = "diskwizard-testkit"
+description = "Deterministic seeded NTFS image builder + ground-truth manifest (test-only; never shipped)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sha2 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }

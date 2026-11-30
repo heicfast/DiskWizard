@@ -1,0 +1,28 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Toolchain auto-installs from rust-toolchain.toml (pinned 1.100.1)
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+  windows:
+    # src-tauri (Tauri) needs webkit2gtk system libs unavailable in the Linux
+    # container, so the full-workspace build is exercised on Windows (e2e.yml
+    # builds the whole workspace; this job mirrors the engine gates on Windows).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release

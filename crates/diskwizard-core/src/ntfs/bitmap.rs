@@ -1,0 +1,98 @@
+//! $Bitmap: one bit per cluster; 1 = allocated. Used for deleted-extent
+//! viability (REF-NTFS-DEEP.md) and honest confidence grading.
+
+use super::attribute::{AttrData, ATTR_BITMAP};
+use super::{NtfsVolume, BITMAP_RECORD};
+use crate::error::{Error, Result};
+
+const MAX_BITMAP_BYTES: u64 = 256 * 1024 * 1024;
+
+pub struct ClusterBitmap {
+    bits: Vec<u8>,
+}
+
+impl ClusterBitmap {
+    pub fn load(volume: &NtfsVolume) -> Result<Self> {
+        let mut buf = Vec::new();
+        volume
+            .mft
+            .read_record_with_mirr(&*volume.device, BITMAP_RECORD, &mut buf)?;
+        super::record::apply_fixup(&mut buf, volume.boot.bytes_per_sector)?;
+        let hdr = super::record::parse_header(&buf)?;
+        let attrs = super::attribute::iterate(
+            &buf,
+            hdr.attributes_offset as usize,
+            hdr.used_size as usize,
+        )?;
+        let total_clusters = volume.boot.total_sectors / volume.boot.sectors_per_cluster as u64;
+        let needed = total_clusters
+            .checked_add(7)
+            .ok_or_else(|| Error::parse("cluster count overflow", 0))?
+            / 8;
+        if needed > MAX_BITMAP_BYTES {
+            return Err(Error::Limit("volume $Bitmap exceeds engine bound"));
+        }
+        let mut bits = vec![0u8; needed as usize];
+        for a in &attrs {
+            if a.attr_type == ATTR_BITMAP && a.is_unnamed() {
+                if let AttrData::NonResident(n) = &a.data {
+                    let runs = super::runlist::decode(
+                        &buf[n.runlist_offset..n.runlist_offset + n.runlist_len],
+                    )?;
+                    let cs = volume.cluster_size();
+                    let mut filled = 0u64;
+                    for run in runs {
+                        if filled >= needed {
+                            break;
+                        }
+                        let want = (run.clusters * cs).min(needed - filled) as usize;
+                        match run.lcn {
+                            Some(lcn) => {
+                                volume.device.read_at(
+                                    lcn * cs,
+                                    &mut bits[filled as usize..filled as usize + want],
+                                )?;
+                            }
+                            None => { /* sparse run: bits stay zero (free) */ }
+                        }
+                        filled += want as u64;
+                    }
+                    return Ok(Self { bits });
+                }
+            }
+        }
+        Err(Error::parse(
+            "record 6 has no non-resident unnamed $Bitmap",
+            0,
+        ))
+    }
+
+    /// `None` = beyond the loaded bitmap.
+    pub fn is_allocated(&self, cluster: u64) -> Option<bool> {
+        let byte = (cluster / 8) as usize;
+        if byte >= self.bits.len() {
+            return None;
+        }
+        Some(self.bits[byte] & (1 << (cluster % 8)) != 0)
+    }
+
+    /// Cluster states for `runs`: (free, total-checked). `None` if beyond bitmap.
+    pub fn free_ratio(&self, runs: &[super::runlist::DataRun]) -> Option<(u64, u64)> {
+        let mut free = 0u64;
+        let mut total = 0u64;
+        for run in runs {
+            let lcn = run.lcn?;
+            for c in 0..run.clusters {
+                match self.is_allocated(lcn + c) {
+                    Some(true) => total += 1,
+                    Some(false) => {
+                        total += 1;
+                        free += 1;
+                    }
+                    None => return None,
+                }
+            }
+        }
+        Some((free, total))
+    }
+}

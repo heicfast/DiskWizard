@@ -1,0 +1,392 @@
+//! Quick scan: MFT walk streaming live + deleted files, tree reconstruction,
+//! monotonic progress, clean cancellation.
+//!
+//! Streaming cadence references: sectorforge (engine throttle 200 ms, batches
+//! of 2000 rows / 80 ms — REF-UX-STREAMING.md); this library layer streams
+//! every node through the callback; the IPC boundary applies the batching.
+
+use crate::classify;
+use crate::error::Result;
+use crate::ntfs::attribute::{
+    self, AttrData, ATTR_DATA, ATTR_FILE_NAME, ATTR_STANDARD_INFORMATION,
+};
+use crate::ntfs::bitmap::ClusterBitmap;
+use crate::ntfs::filename::{self, FileName, FileTimes};
+use crate::ntfs::record;
+use crate::ntfs::runlist::DataRun;
+use crate::ntfs::{NtfsVolume, ROOT_RECORD};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+pub const PROGRESS_INTERVAL_RECORDS: u64 = 128;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileNode {
+    pub record: u64,
+    pub sequence: u16,
+    pub parent_record: u64,
+    pub name: String,
+    pub is_directory: bool,
+    pub deleted: bool,
+    pub size: u64,
+    /// Extraction budget: initialized_size for non-resident data
+    /// (REF-NTFS-DEEP must-fix #6), content_len for resident.
+    pub initialized: u64,
+    pub runs: Option<Vec<DataRun>>,
+    pub resident: Option<(usize, u32)>,
+    pub times: FileTimes,
+    pub confidence: Confidence,
+    pub category: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Confidence {
+    High,
+    Medium,
+    Low,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Stage {
+    Quick,
+    Deep,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ScanProgress {
+    pub stage: Stage,
+    pub records_done: u64,
+    pub records_total: u64,
+    pub fraction: f64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Default)]
+pub struct ScanSummary {
+    pub total_records: u64,
+    pub live: u64,
+    pub deleted: u64,
+    pub corrupt: u64,
+    pub torn: u64,
+    pub cancelled: bool,
+    pub elapsed_ms: u128,
+}
+
+pub struct ScanCallbacks<'a> {
+    pub on_node: &'a mut dyn FnMut(FileNode),
+    pub on_progress: &'a mut dyn FnMut(ScanProgress),
+}
+
+/// Quick scan: parse every MFT record, stream every parseable file, rebuild
+/// nothing here (caller assembles trees from the stream). Monotonic progress
+/// from records processed vs total (BUILD-PLAN §5).
+pub fn quick_scan(
+    volume: &NtfsVolume,
+    cancel: &AtomicBool,
+    cb: &mut ScanCallbacks,
+) -> Result<ScanSummary> {
+    let total = volume.mft.total_records;
+    let bitmap = ClusterBitmap::load(volume).ok();
+    let mut summary = ScanSummary {
+        total_records: total,
+        ..ScanSummary::default()
+    };
+    let started = Instant::now();
+    let mut buf: Vec<u8> = Vec::new();
+    for n in 0..total {
+        if cancel.load(Ordering::Relaxed) {
+            summary.cancelled = true;
+            break;
+        }
+        if volume
+            .mft
+            .read_record_with_mirr(&*volume.device, n, &mut buf)
+            .is_err()
+        {
+            summary.corrupt += 1;
+            continue;
+        }
+        if record::apply_fixup(&mut buf, volume.boot.bytes_per_sector).is_err() {
+            // Torn record: rejected, never swallowed (REF-NTFS-DEEP must-fix #1).
+            summary.torn += 1;
+            continue;
+        }
+        let (node, live) = match node_from_record(volume, n, &buf, bitmap.as_ref()) {
+            Some(v) => v,
+            None => {
+                summary.corrupt += 1;
+                continue;
+            }
+        };
+        if live {
+            summary.live += 1;
+        } else {
+            summary.deleted += 1;
+        }
+        (cb.on_node)(node);
+        if n % PROGRESS_INTERVAL_RECORDS == 0 || n + 1 == total {
+            (cb.on_progress)(ScanProgress {
+                stage: Stage::Quick,
+                records_done: n + 1,
+                records_total: total,
+                fraction: (n + 1) as f64 / total as f64,
+            });
+        }
+    }
+    summary.elapsed_ms = started.elapsed().as_millis();
+    Ok(summary)
+}
+
+fn node_from_record(
+    _volume: &NtfsVolume,
+    n: u64,
+    buf: &[u8],
+    bitmap: Option<&ClusterBitmap>,
+) -> Option<(FileNode, bool)> {
+    let hdr = record::parse_header(buf).ok()?;
+    if hdr.base_record != 0 {
+        // Extension record: attributes belong to its base record; extension
+        // following via $ATTRIBUTE_LIST is a documented roadmap item.
+        return None;
+    }
+    let attrs =
+        attribute::iterate(buf, hdr.attributes_offset as usize, hdr.used_size as usize).ok()?;
+    let mut names: Vec<FileName> = Vec::new();
+    let mut times = FileTimes::default();
+    let mut runs: Option<Vec<DataRun>> = None;
+    let mut resident: Option<(usize, u32)> = None;
+    let mut size = 0u64;
+    let mut initialized = 0u64;
+    let mut sparse = false;
+    for a in &attrs {
+        match a.attr_type {
+            ATTR_FILE_NAME => {
+                if let AttrData::Resident(r) = &a.data {
+                    if let Ok(f) = filename::parse(
+                        &buf[r.content_offset..r.content_offset + r.content_len as usize],
+                    ) {
+                        names.push(f);
+                    }
+                }
+            }
+            ATTR_STANDARD_INFORMATION => {
+                if let AttrData::Resident(r) = &a.data {
+                    let c = &buf[r.content_offset..r.content_offset + r.content_len as usize];
+                    if c.len() >= 0x20 {
+                        times = FileTimes {
+                            created: crate::ntfs::ntfs_to_unix_millis(u64::from_le_bytes([
+                                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+                            ])),
+                            modified: crate::ntfs::ntfs_to_unix_millis(u64::from_le_bytes([
+                                c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15],
+                            ])),
+                            mft_modified: crate::ntfs::ntfs_to_unix_millis(u64::from_le_bytes([
+                                c[16], c[17], c[18], c[19], c[20], c[21], c[22], c[23],
+                            ])),
+                            accessed: crate::ntfs::ntfs_to_unix_millis(u64::from_le_bytes([
+                                c[24], c[25], c[26], c[27], c[28], c[29], c[30], c[31],
+                            ])),
+                        };
+                    }
+                }
+            }
+            ATTR_DATA if a.is_unnamed() => match &a.data {
+                AttrData::Resident(r) => {
+                    resident = Some((r.content_offset, r.content_len));
+                    size = r.content_len as u64;
+                    initialized = r.content_len as u64;
+                }
+                AttrData::NonResident(nr) => {
+                    runs = crate::ntfs::runlist::decode(
+                        &buf[nr.runlist_offset..nr.runlist_offset + nr.runlist_len],
+                    )
+                    .ok();
+                    if runs.is_some() {
+                        size = nr.real_size;
+                        initialized = nr.initialized_size;
+                        sparse = nr.sparse;
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    let best = filename::choose(&names)?;
+    if !hdr.in_use && runs.is_none() && resident.is_none() {
+        return None; // deleted with no data description: not recoverable via MFT
+    }
+    // $STANDARD_INFORMATION times win; fall back to $FILE_NAME times when
+    // SI did not provide them.
+    if times.created.is_none() {
+        times = best.times.clone();
+    }
+    let confidence = if hdr.in_use {
+        Confidence::High
+    } else {
+        confidence_for(
+            hdr.is_directory,
+            runs.as_deref(),
+            resident.is_some(),
+            sparse,
+            bitmap,
+        )
+    };
+    let live = hdr.in_use;
+    Some((
+        FileNode {
+            record: n,
+            sequence: hdr.sequence,
+            parent_record: crate::ntfs::record_number(best.parent_reference),
+            name: best.name.clone(),
+            is_directory: hdr.is_directory,
+            deleted: !hdr.in_use,
+            size,
+            initialized,
+            runs,
+            resident,
+            times,
+            confidence,
+            category: classify::category(&best.name).to_string(),
+        },
+        live,
+    ))
+}
+
+/// Deleted-file confidence (documented heuristic, REF-NTFS-DEEP.md): extent
+/// viability against $Bitmap; sparse/compressed files cannot be reconstructed
+/// from raw runs in this phase.
+fn confidence_for(
+    _is_directory: bool,
+    runs: Option<&[DataRun]>,
+    resident: bool,
+    sparse: bool,
+    bitmap: Option<&ClusterBitmap>,
+) -> Confidence {
+    if resident {
+        return Confidence::High; // data is in the MFT record itself
+    }
+    if sparse {
+        return Confidence::Low;
+    }
+    let runs = match runs {
+        Some(r) if !r.is_empty() => r,
+        _ => return Confidence::Medium,
+    };
+    match bitmap {
+        None => Confidence::Medium,
+        Some(b) => match b.free_ratio(runs) {
+            None => Confidence::Medium,
+            Some((free, total)) if total > 0 => {
+                if free == total {
+                    Confidence::High
+                } else if free * 2 >= total {
+                    Confidence::Medium
+                } else {
+                    Confidence::Low
+                }
+            }
+            Some(_) => Confidence::Medium,
+        },
+    }
+}
+
+type PathResult = std::result::Result<String, ()>;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PathEntry {
+    pub path: String,
+    pub node: FileNode,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Default)]
+pub struct TreeStats {
+    pub orphans: u64,
+    pub cycles: u64,
+    pub resolved: u64,
+}
+
+/// Reconstruct paths from parent chains. Orphaned chains (missing parent) go
+/// to `Lost Files`; cycles break to `Lost Files/Cycle`; recursion is bounded
+/// by MAX_DEPTH (REF-NTFS-DEEP orphan/cycle handling; BUILD-PLAN §5).
+pub fn build_paths(nodes: Vec<FileNode>) -> (Vec<PathEntry>, TreeStats) {
+    const MAX_DEPTH: usize = 128;
+    let mut by_record: HashMap<u64, FileNode> = HashMap::new();
+    for n in nodes {
+        by_record.insert(n.record, n);
+    }
+    let mut stats = TreeStats::default();
+    let mut out: Vec<PathEntry> = Vec::new();
+    let mut memo: HashMap<u64, PathResult> = HashMap::new();
+    let records: Vec<u64> = by_record.keys().copied().collect();
+    for record in records {
+        let mut visited: HashSet<u64> = HashSet::new();
+        let path = resolve_path(
+            &by_record,
+            record,
+            &mut visited,
+            &mut memo,
+            MAX_DEPTH,
+            &mut stats,
+        );
+        let node = by_record.get(&record).cloned().unwrap();
+        match path {
+            Ok(p) => {
+                // resolve_path returns the full path INCLUDING this nodes own
+                // name; the root record resolves to "" and is not emitted.
+                if !p.is_empty() && record != ROOT_RECORD {
+                    stats.resolved += 1;
+                    out.push(PathEntry { path: p, node });
+                }
+            }
+            Err(()) => {
+                let orphan = format!("Lost Files/{}", node.name);
+                out.push(PathEntry { path: orphan, node });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    (out, stats)
+}
+
+fn resolve_path(
+    by_record: &HashMap<u64, FileNode>,
+    record: u64,
+    visited: &mut HashSet<u64>,
+    memo: &mut HashMap<u64, PathResult>,
+    depth_left: usize,
+    stats: &mut TreeStats,
+) -> PathResult {
+    if let Some(cached) = memo.get(&record) {
+        return cached.clone();
+    }
+    if record == ROOT_RECORD {
+        return Ok(String::new());
+    }
+    if depth_left == 0 {
+        stats.cycles += 1;
+        return Err(());
+    }
+    if !visited.insert(record) {
+        stats.cycles += 1;
+        memo.insert(record, Err(()));
+        return Err(());
+    }
+    let result = (|| -> PathResult {
+        let node = by_record.get(&record).ok_or(())?;
+        let parent = node.parent_record;
+        let parent_path = resolve_path(by_record, parent, visited, memo, depth_left - 1, stats)?;
+        let mut p = parent_path;
+        if !p.is_empty() {
+            p.push('/');
+        }
+        p.push_str(&node.name);
+        Ok(p)
+    })();
+    visited.remove(&record);
+    if result.is_err() && by_record.contains_key(&record) {
+        stats.orphans += 1;
+    }
+    memo.insert(record, result.clone());
+    result
+}

@@ -1,0 +1,20 @@
+name: fuzz
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    # 60s smoke per parser target: no crash, no panic, no unbounded loop.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo +nightly install cargo-fuzz --version 0.13.2
+      - run: |
+          cd crates/diskwizard-core/fuzz
+          cargo +nightly fuzz run fuzz_mft_record -- -max_total_time=60
+          cargo +nightly fuzz run fuzz_attribute -- -max_total_time=60
+          cargo +nightly fuzz run fuzz_runlist -- -max_total_time=60

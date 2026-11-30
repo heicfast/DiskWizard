@@ -1,0 +1,36 @@
+name: e2e
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-e2e:
+    # Full-workspace end-to-end on Windows: engine tests + the real Tauri shell
+    # compile + the UI build, exercised against the engine integration suite
+    # (deterministic seeded NTFS images; see crates/diskwizard-testkit).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build UI
+        run: pnpm --dir ui install --frozen-lockfile && pnpm --dir ui build
+      - name: Test full workspace (engine + testkit + src-tauri)
+        run: cargo test --workspace
+      - name: Build full workspace release
+        run: cargo build --release --workspace
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: |
+            target/release/*.exe
+          if-no-files-found: ignore
