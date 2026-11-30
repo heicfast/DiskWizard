@@ -129,3 +129,18 @@ Work Log:
 
 Stage Summary:
 - Session open. Phase 0 parallel read next.
+
+---
+
+## Task ID: 7
+Agent: main agent (Z.ai) — session "Core support for the full UI feature set" (prompt saved token-redacted at worklog/session-dw-core-support-prompt.md)
+Task: Make every feature the UI presents genuinely supported by the real core — a real local results database, real-time node streaming, correct calculations (progress/ETA/speed/totals), original-tree reconstruction (deleted + live, full hierarchy), SQL-pushed-down filters, full IPC wiring. No fake values.
+
+Work Log:
+- T1: cloned at HEAD 49d18b4. Observed pre-session history adopted as baseline (the unlogged sessions Task ID 6 already recorded — the commit messages are the trail): 9f75bda device partition parsing + real-Windows device-level E2E, 2cfb940 fix(device/raw) seek-before-every-read, 49d18b4 feat(T15) UI connector→IPC bridge (the diskwizard-ipc crate: 35-op connector contract; src-tauri 37-command shell with tauri::ipc::Channel; ui/src/connector/tauri/tauri-connector.ts real adapter).
+- Concurrent-session reality: the parallel "Realistic testing & benchmarking" session (Task ID 6) pushed 3d2d4cf + 845139c (cfg(windows) compile fix + file-backed raw-device geometry fallback) while this session was opening — Task ID 7 taken here to keep the append-only log consistent. All pushes from this session fetch+rebase (never force-push); push races retried.
+- Environment recorded: Linux sandbox (Windows-only gates run via the repo's windows-latest CI or stay open items with precise scope); rustup stable + repo pin 1.100.1 installed under /home/z/my-project/.toolchain (home dir untouched); Node 24 / Python 3.12; token kept in the clone's git config only — never committed, never logged.
+- Phase 0 dispatched per the session plan: agents A–F read the current post-845139c tree in parallel → worklog/UI-SURFACE.md (supersedes the session-5 sheet; old content stays in git history), CORE-STATE.md, STREAMING-MODEL.md, DB-SURVEY.md, TREE-REFERENCE.md, FILTER-MODEL.md; then agent G cross-references → worklog/CORE-SUPPORT-PLAN.md as the gate document. Nothing changes before the plan is committed and pushed.
+
+Stage Summary:
+- (in progress — Phase 0 read phase)
