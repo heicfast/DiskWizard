@@ -88,3 +88,29 @@ Work Log:
 Stage Summary:
 - All quality gates green: tsc strict, 27/27 tests, production build, mock-exclusion audit, VLM verification across landing/scan(SDR)/results/media-tree/preview-art/lightbox/source-guard/narrow-layout.
 - Four milestones pushed; the UI/UX is complete, premium, and core-drop-in ready.
+
+---
+
+## Task ID: 5
+Agent: main agent (Z.ai) — session "NTFS recovery engine foundation" (prompt saved token-redacted at worklog/session-diswizard-foundation-prompt.md)
+Task: Build the real Rust NTFS recovery core behind the UI; merge recovery-wizard-ui-new into ui/ with history; remove every mock from the product tree; prove correctness with seeded NTFS images; establish green CI.
+
+Work Log:
+- Phase 0 (parallel agents A–F, six cited sheets, 3,738 lines — worklog/*.md): UI connector-contract inventory (35-op RecoveryConnector at ui/src/connector/contract.ts:631; zero invoke() by design; VITE_CONNECTOR build-time mock toggle), ntfs-recover/mft-rescue pipeline (stride scan, USA fixup incl. the swallowed-FixupMismatch bug, delta-grouping $MFT repair, .rntfs index), Sleuth Kit/TestDisk layered model + GPT/backup + deep-scan heuristics, sectorforge streaming cadence (200 ms / 2000 rows / 80 ms), crates.io-verified crate pins, Microsoft-docs platform facts. Gate plan: worklog/BUILD-PLAN.md (commit 3d74769) — pushed before any product code.
+- Corrections recorded at kickoff: rustc stable is 1.100.1 (2026-11-25), not the prompt's 1.99.1 — pinned; heicfast/DiskWizard already existed with milestone history — adopted, never force-pushed; Windows 7 is CI-limited on current stable.
+- T4: recovery-wizard-ui-new v0.3.4 merged into ui/ with FULL history preserved (86acb5f + 63eb287; verified reachable); superseded root demo UI + mock src-tauri shell removed (ebd69f4) — no mock remains in the product tree; old root CI/MSIX workflows removed with the old layout.
+- Engine (d95ad5f): crates/diskwizard-core — device layer (Device trait, unsafe-free AlignedBuf, ImageDevice; cfg(windows) raw layer: CreateFileW GENERIC_READ-only share-rw, geometry IOCTLs, sector-aligned transfers), NTFS parser (boot/BPB with signed clusters-per-record, USA fixup REJECTING torn records, resident/non-resident attributes, runlists with signed LCN deltas + sparse + bounds, $FILE_NAME parents/namespaces/timestamps, $ATTRIBUTE_LIST entry parse, $Bitmap, $MFT bootstrap + $MFTMirr fallback, extent-refusing record reads), quick scan (streaming MFT walk, monotonic progress, clean cancellation, orphan/cycle-safe paths, deleted detection + bitmap-graded confidence), recovery (fragmented/resident/sparse extent reader, collision naming, atomic rename, post-write SHA-256 verification, dest-overlap refusal), SQLite session store (WAL, checkpoints, resume), classify. crates/diskwizard-testkit: deterministic seeded NTFS images + SHA-256 ground-truth manifest; deletions as on-disk-state surgery. Workspace + rust-toolchain.toml 1.100.1; real src-tauri 2.13 shell (typed commands, zero mocks); ci/e2e/fuzz workflows + 3 fuzz targets.
+- Testkit/engine fix cycle (all found by tests): resident-attribute header pad (content at 0x18), $Bitmap attribute typed 0xB0 (deleted-extent confidence could never be bitmap-verified before), build_paths double-append of the node name, per-run content cursor for fragmented seeds.
+- CI fix cycle (all found from run logs, then reproduced/fixed locally): (1) 7fead4f — runners auto-install the pinned toolchain with the minimal rustup profile → explicit `rustup component add rustfmt clippy`; (2) 8f729c1 — raw layer corrected to windows 0.62.2 API shapes (CreateFileW needs Win32_Security; DeviceIoControl in Win32::System::IO; ReadFile slice-based; GENERIC_READ in Win32::Foundation; storage-property constants are free constants), found by scripts/dev/check-windows.sh (scratch crate type-checking the REAL device sources against x86_64-pc-windows-msvc); (3) 2db0217 — empty [workspace] table in the fuzz manifest (workspace.exclude alone reproduced-failing, locally verified before/after) + RUSTUP_TOOLCHAIN=nightly in fuzz.yml (cargo-fuzz spawns bare cargo; repo pin is stable); (4) 7a01b95 — Windows-only clippy lints in raw.rs (Linux clippy never sees cfg(windows) code); check-windows.sh now clippies the Windows target too — clean.
+
+CI runs (evidence; live at github.com/heicfast/DiskWizard/actions/runs/<id>):
+- d95ad5f: ci 46481561215 fail (missing fmt/clippy components) · e2e 46481561082 fail (raw.rs API errors) · fuzz 46481560603 fail (fuzz workspace membership)
+- 7fead4f: ci 46482248766 fail (raw.rs, pre-fix) · e2e 46482248821 fail (same) · fuzz 46482248841 fail (exclude insufficient)
+- 8f729c1: ci 46483043859 fail (Windows-only clippy) · fuzz 46483043747 fail (pre-fuzz-fix) · e2e 46483043725 superseded
+- 2db0217: ci 46483458027 · e2e 46483458025 · fuzz 46483458225 (in flight at capture)
+- 7a01b95: final runs of this session — status captured in the commit message of the handoff push.
+
+Stage Summary:
+- Done and verified: Phase-0 research + gate plan; UI merged with history, every mock out of the product tree; engine foundation (device/parse/scan/recover/session/classify) + testkit; 26 unit + 7 integration tests green on Linux (byte-identical recovery vs SHA-256 manifest, incl. fragmented + deleted); clippy -D warnings green on Linux AND on the Windows target; three CI failures diagnosed from logs and fixed.
+- Not done (precise scope in docs/ROADMAP.md): T15 UI connector→IPC bridge (the UI still runs on its mock connector; the Rust command surface is scaffolded); Windows runtime device validation (type/clippy-verified only — attached-VHD run is the next gate); deep scan; $ATTRIBUTE_LIST following; overlapped reader; final CI runs of the last two pushes were in flight at capture — check the run IDs above for the live state.
+- Never claimed: Windows 7 (CI-limited, documented), throughput numbers (nothing measured on hardware), Windows runtime behavior of the raw layer.
