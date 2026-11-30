@@ -25,6 +25,45 @@ pub struct DeviceDescriptor {
     pub kind: &'static str,
 }
 
+/// `HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)` — what CreateFileW returns for
+/// physical drive access without administrative privileges
+/// (ERROR_ACCESS_DENIED = winerror.h line 5; HRESULT encoding per
+/// learn.microsoft.com/windows/win32/seccrypto/common-hresult-values).
+/// Platform-independent so the classification the privilege boundary
+/// depends on (docs/ADR/0002-privilege-model.md) is unit-tested everywhere.
+pub const ACCESS_DENIED_HRESULT: i32 = 0x8007_0005u32 as i32;
+
+/// True when an HRESULT is ERROR_ACCESS_DENIED.
+pub fn is_access_denied(hresult: i32) -> bool {
+    hresult == ACCESS_DENIED_HRESULT
+}
+
+/// Result of probing the physical drives: what opened, what was denied for
+/// lack of elevation, and what failed for other reasons (with messages).
+#[derive(Debug, Default)]
+pub struct DeviceEnumeration {
+    pub descriptors: Vec<DeviceDescriptor>,
+    /// Paths that failed with ERROR_ACCESS_DENIED (the elevation signature).
+    pub denied: Vec<String>,
+    /// (path, message) for every other failure — reported, never swallowed.
+    pub failed: Vec<(String, String)>,
+}
+
+impl DeviceEnumeration {
+    /// True when nothing opened and at least one probe was access-denied:
+    /// the "this process is not elevated" signature.
+    pub fn fully_denied(&self) -> bool {
+        self.descriptors.is_empty() && !self.denied.is_empty()
+    }
+}
+
+/// Enumeration outcome on platforms without the raw layer: always empty
+/// (see `list_devices`).
+#[cfg(not(windows))]
+pub mod raw {
+    pub use super::DeviceEnumeration;
+}
+
 pub trait Device: Send + Sync {
     fn size(&self) -> u64;
     fn sector_size(&self) -> u32;
@@ -188,17 +227,19 @@ impl Device for OffsetDevice {
     }
 }
 
-/// Real device enumeration. Windows: probes `\\.\PhysicalDriveN` through the
-/// raw layer. Other platforms: empty list (the honest platform state — no
-/// simulated devices, ever).
-pub fn list_devices() -> Result<Vec<DeviceDescriptor>> {
+/// Real device enumeration. Windows: probes `\\.\PhysicalDriveN` through
+/// the raw layer, classifying every failure (access-denied separately — the
+/// elevation signature; docs/ADR/0002-privilege-model.md). Other platforms:
+/// an empty enumeration (the honest platform state — no simulated devices,
+/// ever).
+pub fn list_devices() -> DeviceEnumeration {
     #[cfg(windows)]
     {
         crate::device::raw::enumerate_physical_drives()
     }
     #[cfg(not(windows))]
     {
-        Ok(Vec::new())
+        DeviceEnumeration::default()
     }
 }
 
@@ -277,6 +318,40 @@ mod tests {
         assert_eq!(ptr % 512, 0);
         b.as_mut_slice().fill(0xAB);
         assert_eq!(b.as_slice()[0], 0xAB);
+    }
+
+    #[test]
+    fn access_denied_classification() {
+        // ERROR_ACCESS_DENIED, HRESULT-encoded (0x80070005).
+        assert!(is_access_denied(ACCESS_DENIED_HRESULT));
+        // Every other code is not access-denied — including the raw win32
+        // line number 5, the DEVICE_NOT_READY-style range, and 0.
+        assert!(!is_access_denied(0));
+        assert!(!is_access_denied(5));
+        assert!(!is_access_denied(0x8007_000Eu32 as i32));
+    }
+
+    #[test]
+    fn fully_denied_signature() {
+        let mut e = DeviceEnumeration::default();
+        assert!(!e.fully_denied(), "empty enumeration is not 'denied'");
+        e.denied.push(r"\\.\PhysicalDrive0".into());
+        assert!(
+            e.fully_denied(),
+            "no devices + denials = the elevation signature"
+        );
+        e.descriptors.push(DeviceDescriptor {
+            id: "d".into(),
+            path: "d".into(),
+            size: 1,
+            sector_size: 512,
+            physical_sector_size: 512,
+            kind: "physical",
+        });
+        assert!(
+            !e.fully_denied(),
+            "at least one open device means the process IS elevated for it"
+        );
     }
 
     #[test]

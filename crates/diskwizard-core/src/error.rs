@@ -32,6 +32,13 @@ pub enum Error {
     Device { context: &'static str, offset: u64 },
     #[error("destination overlaps the source device")]
     DestinationOverlapsSource,
+    #[error("raw device access denied by the operating system — elevation required")]
+    PermissionDenied,
+    /// A Win32 call failed; `code` is the HRESULT from the failing call
+    /// (captured immediately, before any subsequent call — CONTRIBUTING.md
+    /// Windows rules). Constructed only inside `cfg(windows)` code.
+    #[error("windows error {code:#010x}: {message}")]
+    Windows { code: i32, message: String },
     #[error("engine limit reached: {0}")]
     Limit(&'static str),
 }

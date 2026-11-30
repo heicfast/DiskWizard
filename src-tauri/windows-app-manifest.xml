@@ -1,0 +1,32 @@
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <!--
+    Elevation contract (docs/ADR/0002-privilege-model.md): the product's
+    entry point IS raw device enumeration — \\.\PhysicalDriveN access is
+    gated behind administrative privileges by the CreateFileW documentation,
+    and 7 of the 37 connector commands (device listing/scan/preview/
+    recovery-read/repair dry-run) require it. requireAdministrator makes
+    Windows show exactly one UAC prompt at launch; there is no other
+    elevation point in the codebase (no runas, no retry loops — grep-
+    verified), and access-denied at the device boundary is a typed
+    device-permission error, never a silent empty device list.
+  -->
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>

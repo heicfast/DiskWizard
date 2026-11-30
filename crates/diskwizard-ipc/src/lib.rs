@@ -74,6 +74,12 @@ impl From<diskwizard_core::Error> for IpcError {
             Core::TornRecord => Self::new("engine-torn-record", e.to_string()),
             Core::Device { .. } => Self::new("engine-device", e.to_string()),
             Core::Limit(_) => Self::new("engine-limit", e.to_string()),
+            Core::PermissionDenied => Self::with_reason_key(
+                "device-permission",
+                e.to_string(),
+                "errors.devicePermission",
+            ),
+            Core::Windows { .. } => Self::new("engine-device", e.to_string()),
         }
     }
 }

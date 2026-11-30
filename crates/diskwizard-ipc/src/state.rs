@@ -64,15 +64,36 @@ struct RegisteredDevice {
 /// partition table + NTFS boot probes. Elsewhere: an empty list — the honest
 /// platform state, never a simulated one.
 fn enumerate_physical() -> IpcResult<Vec<RegisteredDevice>> {
-    // Mutated only on Windows (physical enumeration); the allow keeps the
+    // One open per drive: RawDevice::open both probes and yields the handle
+    // we keep — the old flow opened every drive twice (once for descriptors
+    // in core::list_devices, again here; AUDIT-DEAD-CODE C2) and classified
+    // nothing, so an unelevated process produced a silent empty list (the
+    // central finding of AUDIT-PRIVILEGE §1).
+    // Mutated only on Windows (physical enumeration) — the cfg(windows)
+    // block is the only writer on both platforms; the allow keeps the
     // non-Windows build warning-clean.
     #[allow(unused_mut)]
     let mut out = Vec::new();
+    #[allow(unused_mut)]
+    let mut denied: Vec<String> = Vec::new();
     #[cfg(windows)]
-    for d in diskwizard_core::device::list_devices().map_err(IpcError::from)? {
-        let dev: Arc<dyn diskwizard_core::device::Device> = Arc::new(
-            diskwizard_core::device::raw::RawDevice::open(&d.path).map_err(IpcError::from)?,
-        );
+    for n in 0..diskwizard_core::device::raw::PHYSICAL_DRIVE_PROBE_COUNT {
+        let path = format!(r"\\.\PhysicalDrive{n}");
+        let dev = match diskwizard_core::device::raw::RawDevice::open(&path) {
+            Ok(d) => Arc::new(d) as Arc<dyn diskwizard_core::device::Device>,
+            Err(diskwizard_core::Error::Windows { code, .. })
+                if diskwizard_core::device::is_access_denied(code) =>
+            {
+                denied.push(path);
+                continue;
+            }
+            Err(e) => {
+                // Other failures are reported, never swallowed.
+                tracing::warn!(path, error = %e, "physical drive probe failed");
+                continue;
+            }
+        };
+        let d = dev.descriptor();
         let volumes = discover_volumes(&dev, &friendly(&d.path));
         out.push(RegisteredDevice {
             id: d.id.clone(),
@@ -83,6 +104,17 @@ fn enumerate_physical() -> IpcResult<Vec<RegisteredDevice>> {
             model: format!("{} ({})", kind_of(d.kind), friendly(&d.path)),
             volumes,
         });
+    }
+    if out.is_empty() && !denied.is_empty() {
+        // The elevation signature (docs/ADR/0002-privilege-model.md): every
+        // probe was access-denied. A typed, actionable state — the UI's
+        // device-permission surface — never a silent empty list.
+        return Err(IpcError::with_reason_key(
+            "device-permission",
+            "raw device access was denied for every physical drive — the app requires \
+             elevation to enumerate disks (relaunch DiskWizard as administrator)",
+            "errors.devicePermission",
+        ));
     }
     Ok(out)
 }

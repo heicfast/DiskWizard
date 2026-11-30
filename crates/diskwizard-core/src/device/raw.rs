@@ -1,19 +1,41 @@
-//! Windows raw-device layer: `\\.\PhysicalDriveN` / `\\.\Volume{GUID}` via
-//! CreateFileW (admin required for physical drives — CreateFileW docs,
-//! worklog/PLATFORM-DOCS.md §1). GENERIC_READ only, opened read-only;
-//! FILE_SHARE_READ | FILE_SHARE_WRITE so mounted volumes remain accessible.
+//! Windows raw-device layer: `\\.\PhysicalDriveN` via CreateFileW.
 //!
-//! Geometry: IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (logical sector size, disk size)
-//! and IOCTL_STORAGE_QUERY_PROPERTY with STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR
-//! (physical sector size) — PLATFORM-DOCS.md §2. Every physical transfer is
-//! rounded to sector alignment in offset and length (file-buffering rules).
+//! Privilege contract (docs/ADR/0002-privilege-model.md): physical drive
+//! access requires administrative privileges (Microsoft CreateFileW docs —
+//! "The caller must have administrative privileges" for the physical drive
+//! namespace). The product requests elevation once at launch via its
+//! application manifest; when the process is NOT elevated, every probe
+//! fails with ERROR_ACCESS_DENIED and the enumeration classifies it
+//! (`DeviceEnumeration::denied`) so the UI can state the requirement
+//! honestly — never a silent empty device list.
 //!
-//! Compilation of this module is Windows-only and is verified on Windows CI.
-//! Scope note (worklog/BUILD-PLAN.md §5, docs/ROADMAP.md): the handle is
-//! opened buffered; all transfers are sector-aligned anyway. The
-//! FILE_FLAG_NO_BUFFERING + overlapped sliding-window read path is a
-//! documented roadmap item requiring on-device measurement (no unverified
-//! throughput claims are made in this phase).
+//! Open flags (verified against the CreateFileW documentation,
+//! learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew):
+//! GENERIC_READ only — the engine never writes to source media;
+//! FILE_SHARE_READ | FILE_SHARE_WRITE — a read-only scanner must not
+//! displace the OS's mounted-volume access; FILE_FLAGS_AND_ATTRIBUTES(0) —
+//! buffered handle (see the alignment note).
+//!
+//! Geometry: IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (logical sector size, disk
+//! size) and IOCTL_STORAGE_QUERY_PROPERTY with
+//! StorageAccessAlignmentProperty (physical sector size). Plain files
+//! opened through the `\\?\` namespace (the Windows self-check path) do not
+//! answer the geometry IOCTLs; GetFileSizeEx is the documented fallback.
+//! Every Win32 failure is captured as `Error::Windows` with its HRESULT
+//! immediately (AUDIT-WINDOWS-API D2: IOCTL failures were previously
+//! swallowed into a misleading "0-byte sector size" parse error).
+//!
+//! Alignment (Microsoft "File buffering" rules): this handle is BUFFERED,
+//! so the OS accepts unaligned transfers — but every transfer is kept
+//! sector-aligned in offset and length anyway (via `clamped_read`) so the
+//! switch to FILE_FLAG_NO_BUFFERING in the performance phase is a flag
+//! change, not a semantics change. The buffering doc requires offset,
+//! length AND buffer-address alignment to the volume sector size for
+//! unbuffered I/O.
+//!
+//! Compilation is Windows-only; the cfg(windows) surface is linted for
+//! x86_64-pc-windows-msvc before every push (scripts/dev/check-windows.sh)
+//! and compiled by the Windows CI runners.
 
 use super::{Device, DeviceDescriptor};
 use crate::error::{Error, Result};
@@ -31,9 +53,24 @@ use windows::Win32::System::Ioctl::{
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
-/// SAFETY invariant: a Windows HANDLE is a kernel object handle; reads via
-/// ReadFileW are thread-safe. Windows file handles do not carry thread
-/// affinity, so moving this struct across threads is sound.
+/// `\\.\PhysicalDriveN` probe range: 0..=31 (the physical drive namespace per
+/// the CreateFileW documentation; 32 covers every realistic Windows system).
+pub const PHYSICAL_DRIVE_PROBE_COUNT: u32 = 32;
+
+use super::{is_access_denied, DeviceEnumeration};
+
+/// Scratch transfer buffer for clamped reads through this device: 1 MiB —
+/// large enough that a scan-path record read is one transfer, bounded so a
+/// pathological reader cannot pin unbounded memory.
+const SCRATCH_TRANSFER_BYTES: usize = 1024 * 1024;
+
+/// SAFETY invariant: a Windows HANDLE is a kernel object handle; ReadFile
+/// on a synchronous handle is safe from any thread, and this struct's
+/// mutable shared state (`scratch`) is serialized by its Mutex — the
+/// SetFilePointerEx-before-ReadFile pair always happens under that lock,
+/// which is what makes the shared file pointer sound. Windows file handles
+/// do not carry thread affinity, so moving this struct across threads is
+/// sound.
 pub struct RawDevice {
     path: PathBuf,
     handle: windows::Win32::Foundation::HANDLE,
@@ -43,8 +80,9 @@ pub struct RawDevice {
     scratch: std::sync::Mutex<super::AlignedBuf>,
 }
 
-// SAFETY: see struct SAFETY note above — HANDLEs are valid to use from any
-// thread; concurrent access is serialized through `scratch` and the OS.
+// SAFETY: see the struct SAFETY note — HANDLEs are valid to use from any
+// thread; concurrent access is serialized through `scratch` (the lock
+// covers the seek+read pair, maintaining the file-pointer invariant).
 unsafe impl Send for RawDevice {}
 unsafe impl Sync for RawDevice {}
 
@@ -68,26 +106,62 @@ impl RawDevice {
                 None,
             )
         }
-        .map_err(|e| Error::Io(std::io::Error::other(format!("CreateFileW({path}): {e}"))))?;
+        .map_err(|e| Error::Windows {
+            code: e.code().0,
+            message: format!("CreateFileW({path}): {e}"),
+        })?;
 
-        let (size, sector, physical) = query_geometry(handle);
-        let (size, sector, physical) = if sector > 0 {
-            (size, sector, physical)
-        } else {
-            // Geometry IOCTLs apply to disk/volume devices. Plain files
-            // opened through the \\?\ namespace (the device-level self-check
-            // path) do not answer them: fall back to the file size with
-            // 512-byte sectors — the read path (seek + aligned read) is
-            // identical for a seekable file handle.
-            query_file_fallback(handle)?
+        // Geometry before any allocation: a bogus sector size must fail
+        // here with the real code, not panic later inside AlignedBuf
+        // (AUDIT-WINDOWS-API R8).
+        let (size, sector, physical) = match query_geometry(handle) {
+            Ok(g) => g,
+            Err(geometry_err) => {
+                // Geometry IOCTLs apply to disk/volume devices; plain files
+                // opened through \\?\ (the self-check path) do not answer
+                // them. GetFileSizeEx is the fallback (its own HRESULT
+                // surfaces when even that fails — never a swallowed cause).
+                match query_file_fallback(handle) {
+                    Ok(g) => {
+                        tracing::warn!(
+                            error = %geometry_err,
+                            r"geometry IOCTLs failed; using the file-size fallback (\? file path?)"
+                        );
+                        g
+                    }
+                    Err(_) => {
+                        // SAFETY: handle owned, valid, and not yet stored.
+                        unsafe {
+                            let _ = CloseHandle(handle);
+                        };
+                        return Err(geometry_err);
+                    }
+                }
+            }
         };
+        if !sector.is_power_of_two() || !(512..=65_536).contains(&sector) {
+            // SAFETY: handle owned, valid, and not yet stored.
+            unsafe {
+                let _ = CloseHandle(handle);
+            };
+            return Err(Error::Windows {
+                code: 0,
+                message: format!(
+                    "device reported an implausible sector size {sector} \
+                     (expected a power of two in 512..=65536)"
+                ),
+            });
+        }
         Ok(Self {
             path: PathBuf::from(path),
             handle,
             size,
             sector,
-            physical: if physical > 0 { physical } else { sector },
-            scratch: std::sync::Mutex::new(super::AlignedBuf::new(1024 * 1024, sector as usize)),
+            physical: physical.max(sector),
+            scratch: std::sync::Mutex::new(super::AlignedBuf::new(
+                SCRATCH_TRANSFER_BYTES,
+                sector as usize,
+            )),
         })
     }
 
@@ -108,12 +182,14 @@ impl RawDevice {
         let signed_offset =
             i64::try_from(offset).map_err(|_| Error::device("read offset beyond i64", offset))?;
         // SAFETY: valid owned handle; seeking to a sector-aligned offset is
-        // safe on any handle.
+        // safe on any handle. The HRESULT is captured here, immediately,
+        // before any subsequent call.
         unsafe {
             SetFilePointerEx(self.handle, signed_offset, None, FILE_BEGIN).map_err(|e| {
-                Error::Io(std::io::Error::other(format!(
-                    "SetFilePointerEx @ {offset}: {e}"
-                )))
+                Error::Windows {
+                    code: e.code().0,
+                    message: format!("SetFilePointerEx @ {offset}: {e}"),
+                }
             })?;
         }
         // SAFETY: `buf` is a valid writable slice; synchronous read (no
@@ -123,66 +199,75 @@ impl RawDevice {
         match r {
             Ok(()) if read as usize == buf.len() => Ok(()),
             Ok(()) => Err(Error::device("short read from raw device", offset)),
-            Err(e) => Err(Error::Io(std::io::Error::other(format!(
-                "ReadFile @ {offset}: {e}"
-            )))),
+            Err(e) => Err(Error::Windows {
+                code: e.code().0,
+                message: format!("ReadFile @ {offset}: {e}"),
+            }),
         }
     }
 }
 
-fn query_file_fallback(handle: windows::Win32::Foundation::HANDLE) -> Result<(u64, u32, u32)> {
-    // File-backed fallback: GetFileSizeEx on the same handle.
-    let mut size = 0i64;
-    // SAFETY: valid handle; the call only writes to `size`.
-    if unsafe { GetFileSizeEx(handle, &mut size) }.is_err() || size <= 0 {
-        return Err(Error::device(
-            "device reports no geometry and no file size",
-            0,
-        ));
-    }
-    Ok((size as u64, 512, 512))
-}
-
-fn query_geometry(handle: windows::Win32::Foundation::HANDLE) -> (u64, u32, u32) {
+/// Query the device geometry. `Err` carries the first IOCTL failure with its
+/// HRESULT (AUDIT-WINDOWS-API D2: these were previously degraded to (0, 0)
+/// and surfaced as a misleading parse error two steps later).
+fn query_geometry(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> std::result::Result<(u64, u32, u32), Error> {
     // SAFETY: `geo` is a POD struct of fixed size; a zero bit pattern is a
-    // valid DISK_GEOMETRY_EX (verified against its Win32 definition — all
-    // scalar fields). The IOCTL fills at most sizeof bytes into it.
-    let mut geo: DISK_GEOMETRY_EX = unsafe { std::mem::zeroed() };
+    // valid DISK_GEOMETRY_EX (all scalar fields — verified against its
+    // Win32 definition). The IOCTL fills at most sizeof bytes into it.
+    // The output buffer is 1 KiB larger than sizeof(DISK_GEOMETRY_EX):
+    // the struct embeds a variable-length partition-info tail, and
+    // DeviceIoControl's doc obliges the caller to size the buffer for the
+    // returned data (AUDIT-WINDOWS-API R6).
+    let mut geo_buf = [0u8; std::mem::size_of::<DISK_GEOMETRY_EX>() + 1024];
     let mut returned = 0u32;
-    // SAFETY: valid handle; in/out buffers sized to the struct; synchronous.
+    // SAFETY: valid handle; in/out buffers sized as documented;
+    // synchronous (no OVERLAPPED).
     let g = unsafe {
         DeviceIoControl(
             handle,
             IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
             None,
             0,
-            Some(&mut geo as *mut DISK_GEOMETRY_EX as *mut core::ffi::c_void),
-            std::mem::size_of::<DISK_GEOMETRY_EX>() as u32,
+            Some(geo_buf.as_mut_ptr() as *mut core::ffi::c_void),
+            geo_buf.len() as u32,
             Some(&mut returned),
             None,
         )
     };
-    let (size, sector) = if g.is_ok() {
-        (
-            geo.DiskSize as u64,
-            geo.Geometry.BytesPerSector.max(1) as u32,
-        )
-    } else {
-        (0, 0)
-    };
-
-    let mut physical = 0u32;
-    // SAFETY: POD query struct; a zeroed AdditionalParameters array is valid.
+    if g.is_err() {
+        let code = g.err().map(|e| e.code().0).unwrap_or_default();
+        return Err(Error::Windows {
+            code,
+            message: "IOCTL_DISK_GET_DRIVE_GEOMETRY_EX failed".into(),
+        });
+    }
+    if (returned as usize) < std::mem::size_of::<DISK_GEOMETRY_EX>() {
+        return Err(Error::Windows {
+            code: 0,
+            message: format!(
+                "IOCTL_DISK_GET_DRIVE_GEOMETRY_EX returned {returned} bytes, \
+                 fewer than sizeof(DISK_GEOMETRY_EX)"
+            ),
+        });
+    }
+    // SAFETY: the IOCTL contract fills DISK_GEOMETRY_EX first in the output
+    // buffer and `returned` covers it — reading a POD prefix.
+    let geo: DISK_GEOMETRY_EX = unsafe { *(geo_buf.as_ptr() as *const DISK_GEOMETRY_EX) };
+    let sector = geo.Geometry.BytesPerSector;
+    // STORAGE_PROPERTY_QUERY: PropertyId u32 + QueryType u32 +
+    // AdditionalParameters [u8; 1] — 9 bytes, padded to 12 as the C
+    // sizeof; DeviceIoControl expects the full sizeof as nInBufferSize
+    // (verified against windows 0.62.2 field layout).
     let mut query: STORAGE_PROPERTY_QUERY = unsafe { std::mem::zeroed() };
-    // windows 0.62 exposes these as free constants — STORAGE_PROPERTY_ID(6)
-    // and STORAGE_QUERY_TYPE(0) — not as enum members.
     query.PropertyId = StorageAccessAlignmentProperty;
     query.QueryType = PropertyStandardQuery;
     let mut out = [0u8; 256];
     let mut r2 = 0u32;
-    // SAFETY: query buffer is a valid POD struct; out buffer is 256 bytes
-    // (far larger than STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR) and the result
-    // is only re-interpreted after the IOCTL reports success.
+    // SAFETY: valid POD query struct; 256-byte output buffer (well above
+    // sizeof(STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR)); the result is only
+    // re-interpreted after the IOCTL reports success and enough bytes.
     let q = unsafe {
         DeviceIoControl(
             handle,
@@ -195,14 +280,37 @@ fn query_geometry(handle: windows::Win32::Foundation::HANDLE) -> (u64, u32, u32)
             None,
         )
     };
+    let mut physical = 0u32;
     if q.is_ok() && r2 as usize >= std::mem::size_of::<STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR>() {
-        // SAFETY: the IOCTL contract fills STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR
-        // first in the output buffer; r2 confirms it fits — copying a POD.
+        // SAFETY: the IOCTL contract fills the descriptor first in the
+        // output buffer; r2 confirms it fits — copying a POD.
         let desc: STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR =
             unsafe { *(out.as_ptr() as *const STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR) };
         physical = desc.BytesPerPhysicalSector;
+    } else if let Err(e) = q {
+        // The physical-sector query failing is survivable (physical
+        // defaults to the logical sector in the constructor) but is never
+        // silent: the HRESULT is logged with the operation.
+        tracing::warn!(code = e.code().0, "IOCTL_STORAGE_QUERY_PROPERTY failed");
     }
-    (size, sector, physical)
+    // windows 0.62 types DISK_GEOMETRY_EX.DiskSize as i64; sizes are positive.
+    Ok((geo.DiskSize as u64, sector, physical))
+}
+
+/// File-backed fallback for handles that are plain files (`\\?\` paths):
+/// GetFileSizeEx on the same handle.
+fn query_file_fallback(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> std::result::Result<(u64, u32, u32), Error> {
+    let mut size = 0i64;
+    // SAFETY: valid handle; the call only writes to `size`.
+    if unsafe { GetFileSizeEx(handle, &mut size) }.is_err() || size <= 0 {
+        return Err(Error::device(
+            "device reports no geometry and no file size",
+            0,
+        ));
+    }
+    Ok((size as u64, 512, 512))
 }
 
 impl Device for RawDevice {
@@ -252,23 +360,37 @@ impl Device for RawDevice {
 
 impl Drop for RawDevice {
     fn drop(&mut self) {
-        // SAFETY: we own the handle; it is closed exactly once here.
+        // SAFETY: we own the handle; it is closed exactly once here — the
+        // only other close sites are the early-return error paths in
+        // `open`, which run before the handle is stored.
         unsafe {
             let _ = CloseHandle(self.handle);
         };
     }
 }
 
-/// Probe `\\.\PhysicalDrive0..=31` — a real enumeration; drives we cannot
-/// open are skipped with a warning (never reported, never simulated).
-pub fn enumerate_physical_drives() -> Result<Vec<DeviceDescriptor>> {
-    let mut out = Vec::new();
-    for n in 0..32u32 {
+/// Probe `\\.\PhysicalDrive0..=31` — a real enumeration; never simulated.
+/// Every failure is classified and reported: access-denied separately (the
+/// elevation signature the bridge surfaces as a typed state), everything
+/// else with its message. Never a silent empty list
+/// (AUDIT-PRIVILEGE §1: that silent list was the audit's central finding).
+pub fn enumerate_physical_drives() -> DeviceEnumeration {
+    let mut out = DeviceEnumeration::default();
+    for n in 0..PHYSICAL_DRIVE_PROBE_COUNT {
         let path = format!(r"\\.\PhysicalDrive{n}");
         match RawDevice::open(&path) {
-            Ok(dev) => out.push(dev.descriptor()),
-            Err(_) => tracing::debug!(path, "physical drive not openable; skipping"),
+            Ok(dev) => out.descriptors.push(dev.descriptor()),
+            Err(Error::Windows { code, message: _ }) if is_access_denied(code) => {
+                out.denied.push(path);
+            }
+            Err(e) => {
+                tracing::warn!(path, error = %e, "physical drive probe failed");
+                out.failed.push((path, e.to_string()));
+            }
         }
     }
-    Ok(out)
+    out
 }
+
+// The classification + enumeration tests live in device/mod.rs and run on
+// every platform (the privilege boundary must not be Windows-only testable).
