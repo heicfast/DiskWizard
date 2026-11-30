@@ -27,7 +27,7 @@ impl ClusterBitmap {
         let total_clusters = volume.boot.total_sectors / volume.boot.sectors_per_cluster as u64;
         let needed = total_clusters
             .checked_add(7)
-            .ok_or_else(|| Error::parse("cluster count overflow", 0))?
+            .ok_or_else(|| Error::device("cluster count overflow", 0))?
             / 8;
         if needed > MAX_BITMAP_BYTES {
             return Err(Error::Limit("volume $Bitmap exceeds engine bound"));

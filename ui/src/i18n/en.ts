@@ -177,6 +177,8 @@ export const en = {
     quickScanning: 'Quick Scanning {{percent}}',
     advancedScanning: 'Advanced Scanning {{percent}}',
     completedStatus: 'Scan Completed',
+    failedStatus: 'Scan Failed',
+    failedNoDetail: 'The scan stopped with an engine error.',
     readingSector: 'Reading sector: {{current}}/{{total}}',
     usedTime: 'Used time: {{time}}',
     completedVerdict: 'Great news: Your files are highly recoverable',

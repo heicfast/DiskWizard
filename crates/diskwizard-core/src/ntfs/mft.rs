@@ -132,7 +132,7 @@ impl MftReader {
     /// Read one MFT record by number into `buf` (resized to record_size).
     pub fn read_record(&self, dev: &dyn Device, n: u64, buf: &mut Vec<u8>) -> Result<()> {
         if n >= self.total_records {
-            return Err(Error::parse("MFT record number beyond $MFT size", 0));
+            return Err(Error::device("MFT record number beyond $MFT size", 0));
         }
         let rs = self.record_size;
         let cs = self.cluster_size;
@@ -142,7 +142,7 @@ impl MftReader {
         }
         let byte_off = n
             .checked_mul(rs)
-            .ok_or_else(|| Error::parse("record offset overflow", 0))?;
+            .ok_or_else(|| Error::device("record offset overflow", 0))?;
         let vcn0 = byte_off / cs;
         let vcn1 = (byte_off + rs - 1) / cs;
         let run = self

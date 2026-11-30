@@ -49,7 +49,7 @@ impl ImageDevice {
         let file = OpenOptions::new().read(true).open(path)?;
         let size = file.metadata()?.len();
         if size == 0 {
-            return Err(Error::parse("device image is empty", 0));
+            return Err(Error::device("device image is empty", 0));
         }
         Ok(Self {
             file: Mutex::new(file),
@@ -72,14 +72,14 @@ impl Device for ImageDevice {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
         let end = offset
             .checked_add(buf.len() as u64)
-            .ok_or_else(|| Error::parse("read offset+length overflow", 0))?;
+            .ok_or_else(|| Error::device("read offset+length overflow", 0))?;
         if end > self.size {
-            return Err(Error::parse("read beyond end of device", end as usize));
+            return Err(Error::device("read beyond end of device", end));
         }
         let mut f = self
             .file
             .lock()
-            .map_err(|_| Error::parse("device lock poisoned", 0))?;
+            .map_err(|_| Error::device("device lock poisoned", 0))?;
         f.seek(SeekFrom::Start(offset))?;
         f.read_exact(buf)?;
         Ok(())
@@ -177,9 +177,9 @@ impl Device for OffsetDevice {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
         let end = offset
             .checked_add(buf.len() as u64)
-            .ok_or_else(|| Error::parse("partition read offset+length overflow", 0))?;
+            .ok_or_else(|| Error::device("partition read offset+length overflow", 0))?;
         if end > self.len {
-            return Err(Error::parse("read beyond end of partition", end as usize));
+            return Err(Error::device("read beyond end of partition", end));
         }
         self.inner.read_at(self.base + offset, buf)
     }
@@ -230,10 +230,10 @@ pub(crate) fn clamped_read(
     mut read_aligned: impl FnMut(u64, &mut [u8]) -> Result<()>,
 ) -> Result<()> {
     if sector == 0 {
-        return Err(Error::parse("invalid sector size", 0));
+        return Err(Error::device("invalid sector size", 0));
     }
     if (scratch.len() as u64) < sector {
-        return Err(Error::parse("scratch buffer below one sector", 0));
+        return Err(Error::device("scratch buffer below one sector", 0));
     }
     let len = buf.len() as u64;
     if len == 0 {
@@ -241,7 +241,7 @@ pub(crate) fn clamped_read(
     }
     let end = offset
         .checked_add(len)
-        .ok_or_else(|| Error::parse("read offset+length overflow", 0))?;
+        .ok_or_else(|| Error::device("read offset+length overflow", 0))?;
     let first = offset - (offset % sector);
     let last = end.div_ceil(sector) * sector;
     let mut pos = first;
@@ -313,7 +313,7 @@ mod tests {
             );
             let end = at + out.len() as u64;
             if end > self.image.len() as u64 {
-                return Err(Error::parse("read beyond end of fake device", at as usize));
+                return Err(Error::device("read beyond end of fake device", at));
             }
             out.copy_from_slice(&self.image[at as usize..end as usize]);
             Ok(())

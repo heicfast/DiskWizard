@@ -299,6 +299,35 @@ fn session_save_list_load_roundtrip() {
 }
 
 #[test]
+fn wire_shapes_match_the_ts_contract_exactly() {
+    // The TS adapter sends `{ kind: 'nodes', nodeIds: [...] }` and
+    // `{ kind: 'all', filter: {...} }` (tauri-connector.ts). The first
+    // bridge shipped `node_ids` (enum-level rename_all does not touch
+    // variant fields) and every recover-selected call failed silently in
+    // deserialization — this test pins the exact wire spellings so a
+    // mismatch can never ship again (CONTRIBUTING.md rule 10).
+    let nodes: RecoverySelection =
+        serde_json::from_str(r#"{"kind":"nodes","nodeIds":["a","b"]}"#).unwrap();
+    match nodes {
+        RecoverySelection::Nodes { node_ids } => assert_eq!(node_ids, vec!["a", "b"]),
+        other => panic!("wrong variant deserialized: {other:?}"),
+    }
+    let all: RecoverySelection =
+        serde_json::from_str(r#"{"kind":"all","filter":{"hideEmptyFiles":false}}"#).unwrap();
+    match all {
+        RecoverySelection::All { .. } => {}
+        other => panic!("wrong variant deserialized: {other:?}"),
+    }
+    // Serialized DTOs must emit camelCase keys back to the UI.
+    let bad_sector = serde_json::to_string(&BadSectorRange {
+        start_byte: 1,
+        size_bytes: 2,
+    })
+    .unwrap();
+    assert_eq!(bad_sector, r#"{"startByte":1,"sizeBytes":2}"#);
+}
+
+#[test]
 fn recovery_recover_all_is_byte_identical() {
     let (state, img, manifest) = setup("recovery");
     let scan_id = scan_seed(&state, &img);

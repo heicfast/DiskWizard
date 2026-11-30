@@ -565,6 +565,15 @@ impl AppState {
 
 // ---- session file format -------------------------------------------------
 
+/// The `.rsf` session document (versioned; written by `save_session`).
+///
+/// Casing note (intentional, audit N-13): `meta` and `params` are bridge DTOs
+/// and serialize camelCase; `nodes` are the engine's `FileNode`s and keep
+/// their snake_case field names. The document mixes the two serde domains on
+/// purpose — version 1 shipped that way, it round-trips through the same
+/// types, and the format is frozen (`SessionFile` is a persisted format:
+/// casing changes are format changes, and the session rules forbid those).
+/// New fields follow their owning type's domain.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct SessionFile {
     pub version: u32,
@@ -783,7 +792,7 @@ fn run_scan(
     let ntfs = match NtfsVolume::open(volume_dev) {
         Ok(v) => Arc::new(v),
         Err(e) => {
-            scan_failed(&job, &format!("cannot open NTFS volume: {e}"));
+            scan_failed(&job, "cannot open NTFS volume", e);
             return;
         }
     };
@@ -843,7 +852,7 @@ fn run_scan(
     let summary = match quick_scan(&ntfs, &control, &mut cbs) {
         Ok(s) => s,
         Err(e) => {
-            scan_failed(&job, &format!("MFT walk failed: {e}"));
+            scan_failed(&job, "MFT walk failed", e);
             return;
         }
     };
@@ -884,18 +893,22 @@ fn run_scan(
     finish_scan(state, job, "completed", ntfs);
 }
 
-fn scan_failed(job: &Arc<ScanJobHandle>, message: &str) {
+fn scan_failed(job: &Arc<ScanJobHandle>, context: &str, error: diskwizard_core::Error) {
+    // The failure reason must reach the UI: machine code mapped per engine
+    // variant + the full human message. (AUDIT-QUALITY B-1: this used to
+    // hardcode code "unknown" and discard the message entirely.)
+    let ipc = IpcError::from(error);
     job.set_stage("done");
     {
         let mut f = lock(&job.failure).expect("job lock");
         *f = Some(FailureInfo {
-            code: "unknown".into(),
-            reason_key: None,
+            code: ipc.code.clone(),
+            reason_key: ipc.reason_key.clone(),
+            message: Some(format!("{context}: {ipc}")),
         });
     }
     job.set_status("failed");
     let mut p = lock(&job.progress).expect("job lock");
-    let _ = message;
     p.current_path = None;
     job.broadcast_progress();
 }

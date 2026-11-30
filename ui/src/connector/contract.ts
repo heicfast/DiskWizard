@@ -56,6 +56,12 @@ export interface ConnectorError extends Error {
 export type ConnectorErrorCode =
   | 'device-gone'
   | 'device-permission'
+  | 'engine-io'
+  | 'engine-cancelled'
+  | 'engine-parse'
+  | 'engine-torn-record'
+  | 'engine-device'
+  | 'engine-limit'
   | 'scan-not-found'
   | 'scan-not-paused'
   | 'scan-not-running'
@@ -208,8 +214,8 @@ export interface ScanState {
   readonly startedAt: Iso8601;
   readonly completedAt: Iso8601 | null;
   readonly progress: ScanProgressEvent;
-  /** Present on failed scans. */
-  readonly failure?: { code: ConnectorErrorCode; reasonKey?: string };
+  /** Present on failed scans. The message is the engine's own failure detail. */
+  readonly failure?: { code: ConnectorErrorCode; reasonKey?: string; message?: string };
 }
 
 export interface ScanDomain {
@@ -428,7 +434,7 @@ export interface RecoveryItem {
   readonly name: string;
   readonly sizeBytes: number;
   readonly state: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'verifying';
-  readonly error?: { code: ConnectorErrorCode; reasonKey?: string };
+  readonly error?: { code: ConnectorErrorCode; reasonKey?: string; message?: string };
   readonly savedAs?: string;
 }
 

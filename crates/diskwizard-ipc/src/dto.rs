@@ -1,4 +1,4 @@
-//! Contract DTOs — the typed wire surface of the 35-op `RecoveryConnector`
+//! Contract DTOs — the typed wire surface of the `RecoveryConnector`
 //! (ui/src/connector/contract.ts, see worklog/UI-SURFACE.md §1.4). Field names
 //! serialize camelCase to match the TS types exactly; every value in these
 //! DTOs comes from the real engine or an honest typed error — never a
@@ -56,6 +56,7 @@ pub struct ScanParams {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BadSectorRange {
     pub start_byte: u64,
     pub size_bytes: u64,
@@ -100,6 +101,10 @@ pub struct ScanState {
 pub struct FailureInfo {
     pub code: String,
     pub reason_key: Option<String>,
+    /// Human detail from the failing layer — the engine's own message, never
+    /// dropped at a boundary (AUDIT-QUALITY B-1/B-2: scan failures and failed
+    /// recovery items previously arrived code-only with the reason discarded).
+    pub message: Option<String>,
 }
 
 // ---- results ------------------------------------------------------------
@@ -247,15 +252,14 @@ pub struct RecoveryOptions {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    tag = "kind",
+    rename_all_fields = "camelCase"
+)]
 pub enum RecoverySelection {
-    Nodes {
-        node_ids: Vec<String>,
-    },
-    #[serde(rename_all = "camelCase")]
-    All {
-        filter: Box<ResultsFilter>,
-    },
+    Nodes { node_ids: Vec<String> },
+    All { filter: Box<ResultsFilter> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -336,6 +340,9 @@ pub struct DiskHealth {
 pub struct RepairFinding {
     pub id: String,
     pub kind: String,
+    /// Location of the finding (`where` is a Rust keyword; the wire key is
+    /// `where` — see the `serde(rename)` below).
+    #[serde(rename = "where")]
     pub where_: String,
     pub description_key: String,
     pub fixable: bool,
@@ -355,6 +362,9 @@ pub struct RepairDryRun {
 pub struct RepairUndoEntry {
     pub index: u32,
     pub action: String,
+    /// Location of the undone action (`where` is a Rust keyword; the wire
+    /// key is `where` — see the `serde(rename)` below).
+    #[serde(rename = "where")]
     pub where_: String,
     pub at: String,
     pub snapshot_bytes: u64,

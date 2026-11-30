@@ -95,9 +95,9 @@ impl RawDevice {
         if !offset.is_multiple_of(self.sector as u64)
             || !buf.len().is_multiple_of(self.sector as usize)
         {
-            return Err(Error::parse(
+            return Err(Error::device(
                 "unaligned physical transfer attempted",
-                offset as usize,
+                offset,
             ));
         }
         // Every read seeks absolutely: ReadFile consumes the handle's file
@@ -105,8 +105,8 @@ impl RawDevice {
         // partition tables, then MFT extents). Found on real-device
         // validation (run 46498702569): the boot probe advanced the pointer
         // and the partition read returned sector 1 instead of sector 0.
-        let signed_offset = i64::try_from(offset)
-            .map_err(|_| Error::parse("read offset beyond i64", offset as usize))?;
+        let signed_offset =
+            i64::try_from(offset).map_err(|_| Error::device("read offset beyond i64", offset))?;
         // SAFETY: valid owned handle; seeking to a sector-aligned offset is
         // safe on any handle.
         unsafe {
@@ -122,7 +122,7 @@ impl RawDevice {
         let r = unsafe { ReadFile(self.handle, Some(buf), Some(&mut read), None) };
         match r {
             Ok(()) if read as usize == buf.len() => Ok(()),
-            Ok(()) => Err(Error::parse("short read from raw device", offset as usize)),
+            Ok(()) => Err(Error::device("short read from raw device", offset)),
             Err(e) => Err(Error::Io(std::io::Error::other(format!(
                 "ReadFile @ {offset}: {e}"
             )))),
@@ -135,7 +135,7 @@ fn query_file_fallback(handle: windows::Win32::Foundation::HANDLE) -> Result<(u6
     let mut size = 0i64;
     // SAFETY: valid handle; the call only writes to `size`.
     if unsafe { GetFileSizeEx(handle, &mut size) }.is_err() || size <= 0 {
-        return Err(Error::parse(
+        return Err(Error::device(
             "device reports no geometry and no file size",
             0,
         ));
@@ -218,18 +218,18 @@ impl Device for RawDevice {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
         let ss = self.sector as u64;
         if ss == 0 {
-            return Err(Error::parse("invalid sector size", 0));
+            return Err(Error::device("invalid sector size", 0));
         }
         let end = offset
             .checked_add(buf.len() as u64)
-            .ok_or_else(|| Error::parse("read offset+length overflow", 0))?;
+            .ok_or_else(|| Error::device("read offset+length overflow", 0))?;
         if end > self.size {
-            return Err(Error::parse("read beyond end of device", end as usize));
+            return Err(Error::device("read beyond end of device", end));
         }
         let mut guard = self
             .scratch
             .lock()
-            .map_err(|_| Error::parse("device scratch lock poisoned", 0))?;
+            .map_err(|_| Error::device("device scratch lock poisoned", 0))?;
         // Sector-clamped tiling through the scratch buffer — the algorithm
         // lives in device::clamped_read (platform-independent, unit-tested on
         // every platform); this closure is the Win32 read of one

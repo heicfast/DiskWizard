@@ -15,29 +15,30 @@ use diskwizard_ipc::AppState;
 use std::sync::Arc;
 
 /// Deterministic error surface mapped from the bridge's `IpcError`
-/// (worklog/BUILD-PLAN.md §4). Serialized as `{kind, code, message}`.
+/// (worklog/BUILD-PLAN.md §4). Serialized as `{kind, code, message,
+/// reasonKey}` — the reason key is the UI's i18n hook and must survive the
+/// boundary (audit N-03: it was dropped here, so every localized error fell
+/// back to English).
 #[derive(Debug, thiserror::Error)]
-pub enum AppError {
-    #[error("{1}")]
-    Ipc(String, String),
+#[error("{inner}")]
+pub struct AppError {
+    inner: diskwizard_ipc::IpcError,
 }
 
 impl From<diskwizard_ipc::IpcError> for AppError {
     fn from(e: diskwizard_ipc::IpcError) -> Self {
-        AppError::Ipc(e.code, e.message)
+        AppError { inner: e }
     }
 }
 
 impl serde::Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let (code, message) = match self {
-            AppError::Ipc(code, message) => (code, message),
-        };
-        let mut st = s.serialize_struct("AppError", 3)?;
+        let mut st = s.serialize_struct("AppError", 4)?;
         st.serialize_field("kind", "ipc")?;
-        st.serialize_field("code", code)?;
-        st.serialize_field("message", message)?;
+        st.serialize_field("code", &self.inner.code)?;
+        st.serialize_field("message", &self.inner.message)?;
+        st.serialize_field("reasonKey", &self.inner.reason_key)?;
         st.end()
     }
 }

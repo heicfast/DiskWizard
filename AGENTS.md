@@ -4,47 +4,72 @@ Working agreements for coding agents on DiskWizard.
 
 ## Before you start
 
-1. Read `worklog.md` (the shared multi-agent log) — the current state lives there.
-2. Read `SESSION_PROMPT.md`-level intent from `README.md` + `docs/`.
-3. This is a **UI-complete, core-simulated** app: all engine behavior flows
-   through `src/lib/ipc.ts` (single seam). NEVER talk to the mock directly from
-   product components.
+1. Read `worklog.md` (the shared multi-agent log) — the current state lives
+   there. Read `worklog/PRODUCTION-PLAN.md` for the production-hardening plan
+   and `docs/ROADMAP.md` for precise deferred scopes.
+2. Read `CONTRIBUTING.md` — it codifies the naming convention and the quality
+   gates. Follow it; it exists because an audit found 21 naming findings.
+3. Architecture in one paragraph: the UI is `ui/` (React + TS, mock-connector
+   driven in tests) and talks ONLY to the connector contract
+   (`ui/src/connector/contract.ts`). The product shell is `src-tauri`
+   (`cargo tauri dev` from the repo root; it serves the UI on the Vite port).
+   `crates/diskwizard-ipc` is the Tauri-free bridge (device registry, scan and
+   recovery jobs, sessions, results) — fully testable on Linux against seeded
+   NTFS images. `crates/diskwizard-core` is the pure-Rust NTFS engine
+   (device/parse/scan/recover/classify). `crates/diskwizard-testkit` builds
+   deterministic seeded images + the `dw-e2e` device-level runner.
+   Never talk to the mock directly from product components; `invoke()` appears
+   only under `ui/src/connector/**` (lint-enforced).
 
 ## Non-negotiables
 
-- **No mock in release**: everything under `src/mock/` is DEV-gated. The
-  production bundle must not contain it (CI audits `dist/`).
-- **No TODO/FIXME/stub markers** in shipped source. Simulated core bodies live
-  only in `src-tauri/src/commands/*` behind `// SIMULATED — core TODO:` comments
-  and in `src/mock/` (excluded from release).
+- **No mock in release**: the mock connector is DEV-gated
+  (`VITE_CONNECTOR=mock`, the default for tests). CI builds the shipped bundle
+  with `VITE_CONNECTOR=tauri` (e2e.yml).
+- **No TODO/FIXME/stub markers** in shipped source. Ops the engine cannot
+  truthfully back return typed errors (`not-implemented`,
+  `health-unavailable`, `preview-unsupported`) — never simulated data.
+- **Error fidelity**: machine codes come from the TS `ConnectorErrorCode`
+  union; never collapse a typed engine variant to `unknown`; failure messages
+  reach the UI (`FailureInfo.message`), they are never dropped at a boundary.
 - **Theme tokens only** — never hardcode colors in components; use
-  `var(--ink)`, `var(--panel)`… from `src/theme/tokens.css`.
-- **Icons from one place** — lucide imports or the purpose-drawn glyphs in
-  `src/components/Icon.tsx`. No emoji, no inline icon soup.
-- **Every invoke error already flows through the license-gate interceptor** —
-  do not add bespoke error handling for licensing.
-- **The 3-step contract**: scan and results are ONE page (`detail`). Never
-  split them.
-- **Strict TS**: `npm run typecheck` must pass with zero errors.
-- **No AI/robot features** — the product ships without AI surfaces.
+  `var(--ink)`, `var(--panel)`… from `ui/src/styles/tokens.css`.
+- **Strict TS**: `pnpm --dir ui typecheck` must pass with zero errors.
+- **One shell**: `src-tauri` is the only Tauri shell. The old `ui/src-tauri`
+  mock-era shell was removed (dead code, evidence in
+  `worklog/AUDIT-DEAD-CODE.md`); do not resurrect it.
+- **Windows-only code is linted for the Windows target before push**
+  (`scripts/dev/check-windows.sh`) — Linux clippy cannot see `cfg(windows)`
+  blocks.
+- **Every Windows API the engine uses is documented in
+  `docs/WINDOWS-API.md`** — new API, new docs row, same commit.
 
 ## Quality gates (run before push)
 
 ```bash
-npm run typecheck   # strict, zero errors
-npm run test        # vitest
-npm run build       # production bundle + mock-exclusion audit
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo deny check
+bash scripts/dev/check-windows.sh
+pnpm --dir ui typecheck && pnpm --dir ui test && pnpm --dir ui build
 ```
 
 ## Verification
 
-- `scripts/with_dev.sh <cmd>` keeps the DEV (mock) server alive for audits.
-- `?tour=1` drives the full UI with `tNN-name` title markers.
-- `window.__dwMock` = `{ devices, setLicense, reset, state }` (browser console).
-- VLM-verify screenshots after visual changes; check the code too — never rely
-  on VLM alone.
+- `?tour=1` drives the full UI with `tNN-name` title markers (mock connector).
+- The engine suite runs on Linux against seeded images; the Windows runner
+  (`device-e2e.yml`) additionally proves the raw-device path
+  (`\\.\PhysicalDriveN` through real VHDs, seeded + deleted on-Volume) and
+  self-checks the `\\?\` file-backed raw path on every run.
+- Every claim in worklog entries carries a captured measurement (with its
+  command or CI run id) or a source citation. No hallucinated numbers.
 
 ## Worklog protocol
 
 Append to `worklog.md` (never rewrite): task id, agent, work log bullets,
-stage summary. Push early, push often.
+stage summary. Push early, push often; never force-push; on push races,
+fetch + rebase (parallel sessions share this repository — check
+`git log origin/main` before you start and after any CI run).
+Session prompts are archived token-redacted under `worklog/`; token material
+never lands in the repository.

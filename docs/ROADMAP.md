@@ -34,7 +34,7 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   (`scripts/dev/check-windows.sh`) and runtime-validated by the
   `device-e2e` workflow against real VHDs.
 - `crates/diskwizard-ipc` + `src-tauri` + `ui/src/connector/tauri`: the FULL
-  35-op `RecoveryConnector` contract is wired to the real engine — typed
+  36-op `RecoveryConnector` contract is wired to the real engine — typed
   commands for request/response, `tauri::ipc::Channel<T>` for the two
   progress streams, server-side result queries/trees/preview, .rsf session
   files, recovery jobs with collision policies, honest typed errors for

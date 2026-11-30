@@ -35,6 +35,7 @@ pub enum PartitionStyle {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PartitionEntry {
     pub index: usize,
     pub style: PartitionStyle,
@@ -42,9 +43,7 @@ pub struct PartitionEntry {
     pub type_id: String,
     pub start_lba: u64,
     pub size_lba: u64,
-    #[serde(rename = "offsetBytes")]
     pub offset_bytes: u64,
-    #[serde(rename = "sizeBytes")]
     pub size_bytes: u64,
     /// Boot-sector probe says the partition starts with an NTFS volume.
     pub ntfs: bool,
@@ -56,7 +55,7 @@ pub struct PartitionEntry {
 pub fn parse_partitions(device: &dyn Device) -> Result<Vec<PartitionEntry>> {
     let ss = device.sector_size() as u64;
     if ss < 512 {
-        return Err(Error::parse("device sector below 512 bytes", 0));
+        return Err(Error::device("device sector below 512 bytes", 0));
     }
     let mut sector = vec![0u8; ss as usize];
     device.read_at(0, &mut sector)?;
@@ -125,7 +124,7 @@ fn parse_gpt(device: &dyn Device, ss: u64) -> Result<Vec<PartitionEntry>> {
     }
     let table_len = num_entries
         .checked_mul(entry_size)
-        .ok_or_else(|| Error::parse("GPT table size overflow", 0))?;
+        .ok_or_else(|| Error::device("GPT table size overflow", 0))?;
     let mut table = vec![0u8; table_len];
     device.read_at(
         entries_lba

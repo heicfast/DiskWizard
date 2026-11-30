@@ -671,6 +671,7 @@ fn run_recovery(
                     error: Some(FailureInfo {
                         code: e.code.clone(),
                         reason_key: e.reason_key.clone(),
+                        message: Some(e.message.clone()),
                     }),
                     saved_as: None,
                 };
@@ -758,6 +759,7 @@ fn run_recovery(
                     error: Some(FailureInfo {
                         code: ipc.code.clone(),
                         reason_key: ipc.reason_key.clone(),
+                        message: Some(ipc.message.clone()),
                     }),
                     saved_as: None,
                 });

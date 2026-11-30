@@ -175,6 +175,8 @@ export const zhCN: TranslationSchema = {
     quickScanning: '快速扫描 {{percent}}',
     advancedScanning: '高级扫描 {{percent}}',
     completedStatus: '搜索完成',
+    failedStatus: '搜索失败',
+    failedNoDetail: '扫描因引擎错误而中止。',
     readingSector: '正在读取扇区：{{current}}/{{total}}',
     usedTime: '已用时间：{{time}}',
     completedVerdict: '好消息：您的文件极有可能恢复。',

@@ -33,7 +33,7 @@ pub struct DataRun {
 /// Read `n` little-endian bytes as an unsigned value.
 fn read_le(buf: &[u8], off: usize, n: usize) -> Result<u64> {
     if off.checked_add(n).is_none_or(|e| e > buf.len()) {
-        return Err(Error::Runlist("run field truncated"));
+        return Err(Error::runlist("run field truncated", off));
     }
     let mut v: u64 = 0;
     for i in 0..n {
@@ -49,8 +49,9 @@ pub fn decode(buf: &[u8]) -> Result<Vec<DataRun>> {
     let mut vcn: u64 = 0;
     loop {
         if off >= buf.len() {
-            return Err(Error::Runlist("runlist missing terminator"));
+            return Err(Error::runlist("runlist missing terminator", off));
         }
+        let header_pos = off;
         let header = buf[off];
         off += 1;
         if header == 0 {
@@ -59,14 +60,20 @@ pub fn decode(buf: &[u8]) -> Result<Vec<DataRun>> {
         let len_size = (header & 0x0F) as usize;
         let off_size = (header >> 4) as usize;
         if len_size == 0 || len_size > 8 {
-            return Err(Error::Runlist("run length field size out of 1..=8"));
+            return Err(Error::runlist(
+                "run length field size out of 1..=8",
+                header_pos,
+            ));
         }
         if off_size > 8 {
-            return Err(Error::Runlist("run offset field size out of 0..=8"));
+            return Err(Error::runlist(
+                "run offset field size out of 0..=8",
+                header_pos,
+            ));
         }
         let clusters = read_le(buf, off, len_size)?;
         if clusters == 0 {
-            return Err(Error::Runlist("zero-length run"));
+            return Err(Error::runlist("zero-length run", header_pos));
         }
         off += len_size;
         let lcn_field = if off_size == 0 {
@@ -88,10 +95,10 @@ pub fn decode(buf: &[u8]) -> Result<Vec<DataRun>> {
         let run = if let Some(delta) = lcn_field {
             lcn += delta;
             if lcn < 0 {
-                return Err(Error::Runlist("negative absolute LCN"));
+                return Err(Error::runlist("negative absolute LCN", header_pos));
             }
             if lcn > u64::MAX as i128 {
-                return Err(Error::Runlist("LCN overflow"));
+                return Err(Error::runlist("LCN overflow", header_pos));
             }
             DataRun {
                 vcn,
@@ -107,10 +114,10 @@ pub fn decode(buf: &[u8]) -> Result<Vec<DataRun>> {
         };
         vcn = vcn
             .checked_add(clusters)
-            .ok_or(Error::Runlist("VCN accumulation overflow"))?;
+            .ok_or_else(|| Error::runlist("VCN accumulation overflow", header_pos))?;
         runs.push(run);
         if runs.len() > MAX_RUNS {
-            return Err(Error::Runlist("run count exceeds engine bound"));
+            return Err(Error::runlist("run count exceeds engine bound", header_pos));
         }
     }
     Ok(runs)
@@ -128,13 +135,16 @@ pub fn physical_offset(
     cluster_size: u64,
     byte_offset: u64,
 ) -> Result<Option<u64>> {
-    let total = total_clusters(runs).ok_or(Error::Runlist("total clusters overflow"))?;
-    if byte_offset
-        >= total
-            .checked_mul(cluster_size)
-            .ok_or(Error::Runlist("size overflow"))?
-    {
-        return Err(Error::Runlist("byte offset beyond runlist mapping"));
+    let total = total_clusters(runs)
+        .ok_or_else(|| Error::runlist("total clusters overflow", byte_offset as usize))?;
+    let mapped_size = total
+        .checked_mul(cluster_size)
+        .ok_or_else(|| Error::runlist("size overflow", byte_offset as usize))?;
+    if byte_offset >= mapped_size {
+        return Err(Error::runlist(
+            "byte offset beyond runlist mapping",
+            byte_offset as usize,
+        ));
     }
     let vcn = byte_offset / cluster_size;
     for r in runs {
@@ -147,7 +157,10 @@ pub fn physical_offset(
             };
         }
     }
-    Err(Error::Runlist("VCN not covered by any run"))
+    Err(Error::runlist(
+        "VCN not covered by any run",
+        byte_offset as usize,
+    ))
 }
 
 #[cfg(test)]

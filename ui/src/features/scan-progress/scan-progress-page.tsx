@@ -168,13 +168,15 @@ export function ScanProgressPage(): React.JSX.Element {
             aria-live="polite"
           >
             <span className="font-bold text-foreground">
-              {status === 'paused'
-                ? `${t('scan.pausedTitle')} ,`
-                : completed
-                  ? `${t('scan.completedStatus')},`
-                  : `${t(phase === 'quick' ? 'scan.quickScanning' : 'scan.advancedScanning', {
-                      percent: formatPercent(overall, i18n.language),
-                    })} ,`}
+              {status === 'failed'
+                ? `${t('scan.failedStatus')},`
+                : status === 'paused'
+                  ? `${t('scan.pausedTitle')} ,`
+                  : completed
+                    ? `${t('scan.completedStatus')},`
+                    : `${t(phase === 'quick' ? 'scan.quickScanning' : 'scan.advancedScanning', {
+                        percent: formatPercent(overall, i18n.language),
+                      })} ,`}
             </span>
             <span className="font-semibold tabular text-[#1677FF] dark:text-primary">
               {t('scan.filesFoundWithSize', {
@@ -191,6 +193,21 @@ export function ScanProgressPage(): React.JSX.Element {
               </Hint>
             ) : null}
           </div>
+
+          {/* Failed scans state their reason: the engine's own failure detail
+              (code + message) — never a silent "failed" state. */}
+          {scanState.data?.failure ? (
+            <div
+              className="flex items-center gap-1.5 text-foreground-secondary"
+              role="alert"
+              title={scanState.data.failure.message ?? t('scan.failedNoDetail')}
+            >
+              <CircleAlertIcon className="size-3.5 shrink-0 text-danger" aria-hidden />
+              <span className="truncate">
+                {scanState.data.failure.message ?? t('scan.failedNoDetail')}
+              </span>
+            </div>
+          ) : null}
 
           {/* Line 2: Inline Pause/Resume + Stop buttons + "Remaining time: NNmNNs | Reading sector: X/Y" */}
           {!completed ? (

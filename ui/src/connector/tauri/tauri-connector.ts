@@ -44,6 +44,12 @@ import type {
 } from '../contract';
 
 const ERROR_CODES: readonly ConnectorErrorCode[] = [
+  'engine-io',
+  'engine-cancelled',
+  'engine-parse',
+  'engine-torn-record',
+  'engine-device',
+  'engine-limit',
   'device-gone',
   'device-permission',
   'scan-not-found',
@@ -70,7 +76,11 @@ const ERROR_CODES: readonly ConnectorErrorCode[] = [
   'unknown',
 ];
 
-function connError(code: ConnectorErrorCode, message: string, reasonKey?: string): ConnectorError {
+function connError(
+  code: ConnectorErrorCode,
+  message: string,
+  reasonKey?: string,
+): ConnectorError {
   // The contract declares code/reasonKey readonly; Object.assign builds the
   // readonly view in one shot (assignments after construction would not type).
   return Object.assign(new Error(message), {
@@ -81,7 +91,12 @@ function connError(code: ConnectorErrorCode, message: string, reasonKey?: string
 
 /** Map the Rust AppError ({kind, code, message}) into a ConnectorError. */
 function wrapError(e: unknown): ConnectorError {
-  if (e !== null && typeof e === 'object' && 'message' in e && typeof (e as { message: unknown }).message === 'string') {
+  if (
+    e !== null &&
+    typeof e === 'object' &&
+    'message' in e &&
+    typeof (e as { message: unknown }).message === 'string'
+  ) {
     const raw = e as { code?: unknown; message: string; reasonKey?: unknown };
     const code =
       typeof raw.code === 'string' && ERROR_CODES.includes(raw.code as ConnectorErrorCode)
@@ -124,8 +139,19 @@ interface ScanStateWire {
 
 /** Hex payloads arrive as JSON number arrays; the contract wants Uint8Array. */
 type PreviewWire =
-  | { readonly kind: 'hex'; readonly bytes: readonly number[]; readonly totalSize: number; readonly baseOffset: number }
-  | { readonly kind: 'text'; readonly text: string; readonly encoding: string; readonly totalSize: number; readonly truncated: boolean };
+  | {
+      readonly kind: 'hex';
+      readonly bytes: readonly number[];
+      readonly totalSize: number;
+      readonly baseOffset: number;
+    }
+  | {
+      readonly kind: 'text';
+      readonly text: string;
+      readonly encoding: string;
+      readonly totalSize: number;
+      readonly truncated: boolean;
+    };
 
 const DEFAULT_RECOVERY_OPTIONS: RecoveryOptions = {
   collision: 'rename',
@@ -159,7 +185,9 @@ export function createTauriConnector(): RecoveryConnector {
     devices: {
       listDevices: async () => [...(await call<readonly Device[]>('list_devices'))],
       getDeviceInfo: async (deviceId) => deviceFor(deviceId),
-      refreshDevices: async () => [...cacheDevices(await call<readonly Device[]>('refresh_devices'))],
+      refreshDevices: async () => [
+        ...cacheDevices(await call<readonly Device[]>('refresh_devices')),
+      ],
     },
     scan: {
       startScan: async (params) => {
@@ -201,7 +229,8 @@ export function createTauriConnector(): RecoveryConnector {
         sort: { field: SortField; direction: SortDirection },
         page: { offset: number; limit: number },
       ) => call<ResultsPage>('query_results', { scanId, filter, sort, page }),
-      getNodeDetail: (scanId, nodeId) => call<NodeDetail>('get_node_detail', { scanId, nodeId }),
+      getNodeDetail: (scanId, nodeId) =>
+        call<NodeDetail>('get_node_detail', { scanId, nodeId }),
       countResults: (scanId, filter) => call<number>('count_results', { scanId, filter }),
     },
     preview: {
@@ -289,7 +318,10 @@ export function createTauriConnector(): RecoveryConnector {
     repair: {
       dryRunRepair: (deviceId) => call<RepairDryRun>('dry_run_repair', { deviceId }),
       applyRepair: async (deviceId, options) => {
-        const r = await call<{ readonly applied: number }>('apply_repair', { deviceId, options });
+        const r = await call<{ readonly applied: number }>('apply_repair', {
+          deviceId,
+          options,
+        });
         return { applied: r.applied };
       },
       getUndoLog: async (deviceId) => [
@@ -304,9 +336,15 @@ export function createTauriConnector(): RecoveryConnector {
       getDriverStatus: () => call<DriverStatus>('get_driver_status'),
       getAppInfo: () => call<AppInfo>('get_app_info'),
       validateDestination: (path, sourceDeviceId, neededBytes) =>
-        call<DestinationValidation>('validate_destination', { path, sourceDeviceId, neededBytes }),
+        call<DestinationValidation>('validate_destination', {
+          path,
+          sourceDeviceId,
+          neededBytes,
+        }),
       pickDirectory: async () => call<string | null>('pick_directory'),
-      listMountPoints: async () => [...(await call<readonly MountPoint[]>('list_mount_points'))],
+      listMountPoints: async () => [
+        ...(await call<readonly MountPoint[]>('list_mount_points')),
+      ],
       openPath: (path) => call<void>('open_path', { path }),
     },
   };

@@ -1,5 +1,14 @@
 //! Typed engine error surface. Every IPC error maps deterministically from
-//! here (worklog/BUILD-PLAN.md §4).
+//! here (worklog/BUILD-PLAN.md §4; the code mapping lives in
+//! diskwizard-ipc's `From<Error>` impl).
+//!
+//! Variant discipline (AUDIT-QUALITY class 4): `Parse` is only for
+//! on-disk-structure interpretation failures (a structure is not what the
+//! format says it should be); `Device` is for storage-substrate failures
+//! (bounds, alignment, short reads, locks); `Runlist` carries the byte
+//! offset where a runlist violated the encoding; `Limit` is an engine
+//! refusal (documented bound). Before this split, ~20 device-layer failures
+//! masqueraded as "parse error" — misdiagnosable at the boundary.
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -12,10 +21,15 @@ pub enum Error {
         context: &'static str,
         offset: usize,
     },
-    #[error("runlist error: {0}")]
-    Runlist(&'static str),
+    #[error("runlist error: {context} (at byte {offset})")]
+    Runlist {
+        context: &'static str,
+        offset: usize,
+    },
     #[error("torn MFT record — USA fixup mismatch")]
     TornRecord,
+    #[error("device error: {context} (at byte {offset})")]
+    Device { context: &'static str, offset: u64 },
     #[error("destination overlaps the source device")]
     DestinationOverlapsSource,
     #[error("engine limit reached: {0}")]
@@ -25,7 +39,18 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
+    /// On-disk structure is not what the format says it should be.
     pub fn parse(context: &'static str, offset: usize) -> Self {
         Error::Parse { context, offset }
+    }
+
+    /// Runlist violated the encoding at the given runlist-relative byte.
+    pub fn runlist(context: &'static str, offset: usize) -> Self {
+        Error::Runlist { context, offset }
+    }
+
+    /// The storage substrate failed us: bounds, alignment, short read, lock.
+    pub fn device(context: &'static str, offset: u64) -> Self {
+        Error::Device { context, offset }
     }
 }

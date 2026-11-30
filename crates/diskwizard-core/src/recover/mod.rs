@@ -100,7 +100,7 @@ pub fn read_data(
                 }
             }
         }
-        return Err(Error::parse("resident $DATA vanished on re-read", 0));
+        return Err(Error::device("resident $DATA vanished on re-read", 0));
     }
     let runs = node
         .runs
@@ -143,7 +143,7 @@ pub fn recover_file(
     source: Option<&Path>,
 ) -> Result<RecoveryOutcome> {
     if node.is_directory {
-        return Err(Error::parse("cannot recover a directory as data", 0));
+        return Err(Error::Limit("cannot recover a directory as data"));
     }
     assert_no_overlap(dest_dir, source)?;
     std::fs::create_dir_all(dest_dir)
@@ -154,9 +154,7 @@ pub fn recover_file(
         let mut tmp = std::fs::File::create(&tmp_path)?;
         let (b, s) = read_data(volume, node, &mut tmp)?;
         tmp.flush()?;
-        b.checked_add(0)
-            .map(|_| (b, s))
-            .ok_or_else(|| Error::parse("size overflow", 0))?
+        (b, s)
     };
     std::fs::rename(&tmp_path, &final_path)?;
     // Post-write verification: re-read what we wrote and hash it.

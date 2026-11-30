@@ -1,6 +1,7 @@
 //! diskwizard-ipc — the connector-contract bridge behind the Tauri shell.
 //!
-//! Everything the UI's 35-op `RecoveryConnector` talks to lives here,
+//! Everything the UI's `RecoveryConnector` (36 ops, see
+//! ui/src/connector/contract.ts) talks to lives here,
 //! Tauri-free: typed DTOs (`dto`), the device registry + scan/recovery job
 //! machinery (`state`), result queries/preview (`results`). The Tauri shell
 //! (src-tauri) only adapts `#[tauri::command]` calls and
@@ -55,18 +56,35 @@ impl IpcError {
 
 impl From<diskwizard_core::Error> for IpcError {
     fn from(e: diskwizard_core::Error) -> Self {
+        use diskwizard_core::Error as Core;
+        // Distinct machine codes per engine variant (CONTRIBUTING.md rule 6:
+        // never collapse a typed variant to `unknown`). The `engine-*` codes
+        // are added to the TS `ConnectorErrorCode` union in the same commit;
+        // the human message always carries the engine's own detail.
         match e {
-            diskwizard_core::Error::DestinationOverlapsSource => Self::with_reason_key(
+            Core::DestinationOverlapsSource => Self::with_reason_key(
                 "destination-overlap",
                 e.to_string(),
                 "errors.destinationOverlap",
             ),
-            _ => Self::new("unknown", e.to_string()),
+            Core::Io(_) => Self::new("engine-io", e.to_string()),
+            Core::Cancelled => Self::new("engine-cancelled", e.to_string()),
+            Core::Parse { .. } => Self::new("engine-parse", e.to_string()),
+            Core::Runlist { .. } => Self::new("engine-parse", e.to_string()),
+            Core::TornRecord => Self::new("engine-torn-record", e.to_string()),
+            Core::Device { .. } => Self::new("engine-device", e.to_string()),
+            Core::Limit(_) => Self::new("engine-limit", e.to_string()),
         }
     }
 }
 
 pub type IpcResult<T> = Result<T, IpcError>;
+
+impl std::fmt::Display for IpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
 
 /// Progress sink — the Tauri shell adapts `tauri::ipc::Channel<ScanProgressEvent>`
 /// into this trait; tests push events into a Vec and assert on them.
