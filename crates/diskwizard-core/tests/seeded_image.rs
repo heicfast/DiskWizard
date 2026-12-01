@@ -84,6 +84,19 @@ fn quick_scan_finds_live_and_deleted_files() {
         let _ = i;
     }
     assert!(!summary.cancelled);
+    // Healthy-volume honesty (real-device validation finding): records that
+    // carry nothing listable on their own ($Bitmap-style metadata, extension
+    // records, nameless records) are `skipped`, NOT `corrupt` — corruption
+    // is reserved for parse/fixup failures. The synthetic seed carries the
+    // $Bitmap record (data in a typed 0xB0 attribute, no $DATA).
+    assert_eq!(
+        summary.corrupt, 0,
+        "healthy volume must report zero corrupt"
+    );
+    assert!(
+        summary.skipped >= 1,
+        "the seeded $Bitmap record must count as skipped, not corrupt: {summary:?}"
+    );
     // live + deleted seeded files are all present (plus metadata records)
     assert!(summary.live + summary.deleted >= (seeded.len()) as u64);
     // Progress: monotonic and complete

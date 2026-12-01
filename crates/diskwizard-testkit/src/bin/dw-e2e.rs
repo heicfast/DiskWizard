@@ -351,11 +351,12 @@ fn run_scan_cmd(args: &[String]) -> std::result::Result<(), String> {
     );
     dump_record0(&state.volume);
     println!(
-        "scan: {} records, live {}, deleted {}, unused {}, corrupt {}, torn {}, {} ms ({:.0} rec/s) -> {}",
+        "scan: {} records, live {}, deleted {}, unused {}, skipped {}, corrupt {}, torn {}, {} ms ({:.0} rec/s) -> {}",
         out.summary.total_records,
         out.summary.live,
         out.summary.deleted,
         out.summary.unused,
+        out.summary.skipped,
         out.summary.corrupt,
         out.summary.torn,
         out.scan_ms,

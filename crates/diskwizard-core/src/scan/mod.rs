@@ -74,6 +74,14 @@ pub struct ScanSummary {
     pub deleted: u64,
     pub corrupt: u64,
     pub unused: u64,
+    /// Structurally valid records that carry nothing to list or recover on
+    /// their own: $Bitmap-style metadata (data in a typed 0xB0 attribute,
+    /// no $DATA), extension records (attributes live on the base record),
+    /// or nameless records. Not corruption — parse/fixup failures count in
+    /// `corrupt`/`torn` (first observed as the healthy-volume 'corrupt 8'
+    /// on real-device validation: every metadata record with no $DATA of
+    /// its own landed in `corrupt`).
+    pub skipped: u64,
     pub torn: u64,
     pub cancelled: bool,
     pub elapsed_ms: u128,
@@ -144,29 +152,22 @@ pub fn quick_scan(
             summary.torn += 1;
             continue;
         }
-        // A record that yields no node means different things by in-use
-        // state: a live record we failed to interpret is corrupt; a freed
-        // record with nothing recoverable to show is simply unused.
-        let in_use = record::parse_header(&buf)
-            .map(|h| h.in_use)
-            .unwrap_or(false);
-        let (node, live) = match node_from_record(n, &buf, bitmap.as_ref()) {
-            Some(v) => v,
-            None => {
-                if in_use {
-                    summary.corrupt += 1;
+        match record_outcome(n, &buf, bitmap.as_ref()) {
+            RecordOutcome::Node(node, live) => {
+                if live {
+                    summary.live += 1;
                 } else {
-                    summary.unused += 1;
+                    summary.deleted += 1;
                 }
-                continue;
+                (cb.on_node)(*node);
             }
-        };
-        if live {
-            summary.live += 1;
-        } else {
-            summary.deleted += 1;
+            // Nothing listable/recoverable in this record on its own —
+            // NOT corruption. Corruption is a parse or fixup failure,
+            // counted in `corrupt`/`torn` before this point.
+            RecordOutcome::Contentless => summary.skipped += 1,
+            // Header or attribute iteration failed on a fixup-valid record.
+            RecordOutcome::Uninterpretable => summary.corrupt += 1,
         }
-        (cb.on_node)(node);
         if n % PROGRESS_INTERVAL_RECORDS == 0 || n + 1 == total {
             (cb.on_progress)(ScanProgress {
                 stage: Stage::Quick,
@@ -180,19 +181,36 @@ pub fn quick_scan(
     Ok(summary)
 }
 
-fn node_from_record(
-    n: u64,
-    buf: &[u8],
-    bitmap: Option<&ClusterBitmap>,
-) -> Option<(FileNode, bool)> {
-    let hdr = record::parse_header(buf).ok()?;
+/// What the scanner made of one fixup-valid MFT record.
+enum RecordOutcome {
+    /// A node plus its live/deleted state (boxed: the other variants are
+    /// unit-sized and clippy::large_enum_variant guards the hot loop).
+    Node(Box<FileNode>, bool),
+    /// Structurally valid but carrying nothing to list or recover on its
+    /// own: an extension record (attributes belong to its base record;
+    /// $ATTRIBUTE_LIST following is a documented roadmap item), a nameless
+    /// record, or $Bitmap-style metadata whose data lives in a typed (0xB0)
+    /// attribute rather than $DATA. Not corruption.
+    Contentless,
+    /// The record failed to parse after fixup: uninterpretable content.
+    Uninterpretable,
+}
+
+fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordOutcome {
+    let hdr = match record::parse_header(buf) {
+        Ok(h) => h,
+        Err(_) => return RecordOutcome::Uninterpretable,
+    };
     if hdr.base_record != 0 {
         // Extension record: attributes belong to its base record; extension
         // following via $ATTRIBUTE_LIST is a documented roadmap item.
-        return None;
+        return RecordOutcome::Contentless;
     }
     let attrs =
-        attribute::iterate(buf, hdr.attributes_offset as usize, hdr.used_size as usize).ok()?;
+        match attribute::iterate(buf, hdr.attributes_offset as usize, hdr.used_size as usize) {
+            Ok(a) => a,
+            Err(_) => return RecordOutcome::Uninterpretable,
+        };
     let mut names: Vec<FileName> = Vec::new();
     let mut times = FileTimes::default();
     let mut runs: Option<Vec<DataRun>> = None;
@@ -253,12 +271,18 @@ fn node_from_record(
             _ => {}
         }
     }
-    let best = filename::choose(&names)?;
+    // No usable name: nothing to list or recover by path. Recorded as
+    // contentless (a deleted record scavenged of its name is the common
+    // case); outright name corruption shows up in parse failures above.
+    let best = match filename::choose(&names) {
+        Some(b) => b,
+        None => return RecordOutcome::Contentless,
+    };
     // Recoverable-via-MFT means data to show: a directory (tree structure) or a
     // file with a $DATA description. Metadata records like $Bitmap keep their
     // data in typed attributes (0xB0) — no $DATA, nothing to list or recover.
     if !hdr.is_directory && runs.is_none() && resident.is_none() {
-        return None;
+        return RecordOutcome::Contentless;
     }
     // $STANDARD_INFORMATION times win; fall back to $FILE_NAME times when
     // SI did not provide them.
@@ -271,8 +295,8 @@ fn node_from_record(
         confidence_for(runs.as_deref(), resident.is_some(), sparse, bitmap)
     };
     let live = hdr.in_use;
-    Some((
-        FileNode {
+    RecordOutcome::Node(
+        Box::new(FileNode {
             record: n,
             sequence: hdr.sequence,
             parent_record: crate::ntfs::record_number(best.parent_reference),
@@ -286,9 +310,9 @@ fn node_from_record(
             times,
             confidence,
             category: classify::category(&best.name).to_string(),
-        },
+        }),
         live,
-    ))
+    )
 }
 
 /// Deleted-file confidence (documented heuristic, REF-NTFS-DEEP.md): extent
