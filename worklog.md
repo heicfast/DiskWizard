@@ -268,3 +268,19 @@ Stage Summary:
 - Session open; prompt archived; baselines recorded. Phase 0 next: agents A–F in parallel (PRODUCT-STATE, REF-INVENTORY, REF-NTFS, REF-LOADERS, REF-SIGNATURES, REF-GRADING), then the PORT-MATRIX consolidation — nothing in product code changes before worklog/PORT-MATRIX.md is pushed.
 
 ---
+
+---
+
+## Task ID: 14
+Agent: main agent (Z.ai) — session "Improve-validate loop: run every workflow, make all green, record the evidence" (sandbox recycled again at open — full recovery from GitHub: toolchain reinstalled with its missing cargo binary, gh, clone; corrupted cargo registry cache cleared).
+Task: Drive every workflow on main to green from real failure evidence (bench-smoke + bench-regression were red at open with the Task-10 benchmark harness), record the logs, and keep iterating improvements through validation feedback.
+
+Work Log:
+- bench-smoke 46552094854 + bench-regression 46553481004 both died at run_bench.ps1:136: 'Could not open the alternate data stream bench_ads of Y:\media\video_084.mp4'. Root cause deterministic: the attribute slices collide — j=83 satisfies BOTH read-only (%20==3, set first) and ADS write (%19==7); writing an ADS to a read-only file fails; same latent class for sparse at j=243 and for hard-link aliases sharing a flagged inode. Fixed: ADS + sparse branches clear read-only, write, restore (8e76fa1).
+- smoke 46577427534 / regression 46577417127 next: 'Invoke-MftDamage is not recognized' — the post-detach VHD-surgery helpers (diskpart-clean-partition, Invoke-MftDamage, Invoke-PartialOverwrite) were defined at lines 383-432, BELOW the main body that calls them at 311-313; PowerShell defines functions only as execution reaches them, and the first two smoke scenarios never take those branches. Block relocated above main.
+- smoke 46578209564 next: 'Position = 7.97E+36 — arithmetic overflow'. Invoke-MftDamage mis-decoded the NTFS boot byte at 0x40 — a SIGNED byte where 0xF6 = -10 means 2^10-byte records — as 2^(0xF6-0x80) = 2^118 (both branches and the hardcoded 8-sectors-per-cluster offset math were wrong). Fixed: signed decode, measured cluster size, sanity bounds.
+- Silent hollowness found while reading the harness: the manifest is written at seed time (every file live) and dw-e2e defaults a missing expect to 'live' — the benchmark's recovery pass would mark every deleted record wrong-state and recover NOTHING deleted. Expectations are now set from the engine-independent ground truth (live/'recycle' via the $R twin/'deleted' byte-identical for intact clusters/'deleted-or-trimmed' attempts), and the metrics score the real recovered bytes.
+- Engine honesty item from the Task-8 addendum fixed (734b0ba): records with nothing of their own ($Bitmap-style metadata with data in a typed 0xB0 attribute, extension records, nameless records) counted as 'corrupt' (healthy real volumes reported 'corrupt 8'). node_from_record's single None conflated three meanings; it is now record_outcome -> RecordOutcome{Node (boxed), Contentless, Uninterpretable}; ScanSummary gains 'skipped'; corruption now means parse/fixup failure only; the IPC progress errors field (corrupt+torn) becomes honest automatically. Regression-tested (seeded $Bitmap must count skipped; healthy volume must report corrupt 0); local seed run: corrupt 1 -> skipped 1, corrupt 0, recovery unchanged 11/11 (6,746,677 bytes).
+
+Stage Summary:
+- Session open. bench-full dispatched (46580923554) to populate baseline candidates; evidence download running.
