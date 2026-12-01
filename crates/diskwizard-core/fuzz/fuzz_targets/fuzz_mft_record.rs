@@ -7,6 +7,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let mut buf = data[..1024].to_vec();
-    let _ = diskwizard_core::ntfs::record::apply_fixup(&mut buf, 512);
+    let _ = diskwizard_core::ntfs::record::validate_and_fixup(&mut buf, 512);
     let _ = diskwizard_core::ntfs::record::parse_header(&buf);
 });

@@ -128,11 +128,15 @@ fn tree_reconstruction_paths() {
 }
 
 #[test]
-fn torn_record_is_skipped_not_swallowed() {
+fn torn_record_with_valid_walk_is_tolerated_not_dropped() {
+    // Reference port (NTFSSearchDLL FUN_180041bb0 @ decompile :52513-52543,
+    // worklog/REF-NTFS.md §2; docs/PARITY-DELTAS.md D1): a USN mismatch is
+    // swallowed when the attribute walk validates the record. Corrupting the
+    // USN tail of sector 0 (outside the attribute area) leaves the walk
+    // valid — the record is salvaged and listed, not dropped.
     let seeded = build(&specs());
-    let dir = temp_path("torn");
+    let dir = temp_path("torn-tolerated");
     let img = dir.join("image.raw");
-    std::fs::write(&img, &seeded.image).unwrap();
     // Corrupt the USN tail of the first sector of file record for
     // "photo.jpg" (record 7+2 = 9): offset mft_lcn*512 + 9*1024 + 511
     let corrupt_at = (seeded.mft_lcn * 512 + 9 * 1024 + 511) as usize;
@@ -144,14 +148,48 @@ fn torn_record_is_skipped_not_swallowed() {
     let control = scan::ScanControl::new();
     let mut nodes = Vec::new();
     let mut cb = scan::ScanCallbacks {
-        on_node: &mut |n| nodes.push(n),
+        on_node: &mut |n: FileNode| nodes.push(n),
         on_progress: &mut |_p| {},
     };
     let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
-    assert_eq!(summary.torn, 1, "torn record counted, not swallowed");
+    assert_eq!(summary.torn, 0, "a torn tail with a valid walk is salvaged");
+    assert!(
+        nodes.iter().any(|n| n.name == "photo.jpg"),
+        "torn-but-valid record must still appear as a file (salvage)"
+    );
+}
+
+#[test]
+fn torn_record_with_broken_walk_is_rejected() {
+    // The attribute walk is the acceptance gate (same citation): when the
+    // walk fails on top of the torn tail, the record is rejected and counted
+    // torn — never listed.
+    let seeded = build(&specs());
+    let dir = temp_path("torn-rejected");
+    let img = dir.join("image.raw");
+    // Corrupt the USN tail of sector 0 AND the first attribute's length
+    // field (record offset 56+4..56+8): the walk fails.
+    let record_start = (seeded.mft_lcn * 512 + 9 * 1024) as usize;
+    let mut image = seeded.image.clone();
+    image[record_start + 511] ^= 0xFF; // USN tail of sector 0
+    image[record_start + 61] ^= 0xFF; // attribute length high byte
+    std::fs::write(&img, &image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    assert_eq!(
+        summary.torn, 1,
+        "torn record with broken walk is counted, not swallowed"
+    );
     assert!(
         nodes.iter().all(|n| n.name != "photo.jpg"),
-        "torn record must not appear as a file"
+        "torn record with broken walk must not appear as a file"
     );
 }
 

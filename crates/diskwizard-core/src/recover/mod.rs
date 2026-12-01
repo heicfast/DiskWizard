@@ -88,7 +88,7 @@ pub fn read_data(
         // Resident: re-read the record (record bytes are not retained).
         let mut buf = Vec::new();
         volume.read_record(node.record, &mut buf)?;
-        crate::ntfs::record::apply_fixup(&mut buf, volume.boot.bytes_per_sector)?;
+        crate::ntfs::record::validate_and_fixup(&mut buf, volume.boot.bytes_per_sector)?;
         let hdr = crate::ntfs::record::parse_header(&buf)?;
         let attrs = crate::ntfs::attribute::iterate(
             &buf,

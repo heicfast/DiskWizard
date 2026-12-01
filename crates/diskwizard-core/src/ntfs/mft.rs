@@ -105,7 +105,7 @@ struct Record0 {
 /// Parse and sanity-gate a record-0 buffer as $MFT (fixup, header, the
 /// name+flags metafile test, then the unnamed non-resident $DATA runlist).
 fn parse_record0(buf: &mut [u8], sector_size: u16) -> Result<Record0> {
-    record::apply_fixup(buf, sector_size)?;
+    record::validate_and_fixup(buf, sector_size)?;
     let hdr = record::parse_header(buf)?;
     let attrs = attribute::iterate(buf, hdr.attributes_offset as usize, hdr.used_size as usize)?;
     // Reference sanity gate: the record must BE $MFT — hidden+system
@@ -264,7 +264,7 @@ fn follow_mft_attribute_list(
             if read_through_map(dev, map, rs, cs, n, &mut buf).is_err() {
                 continue;
             }
-            if record::apply_fixup(&mut buf, boot.bytes_per_sector).is_err() {
+            if record::validate_and_fixup(&mut buf, boot.bytes_per_sector).is_err() {
                 continue;
             }
             let hdr = match record::parse_header(&buf) {

@@ -147,8 +147,11 @@ pub fn quick_scan(
             summary.unused += 1;
             continue;
         }
-        if record::apply_fixup(&mut buf, volume.boot.bytes_per_sector).is_err() {
-            // Torn record: rejected, never swallowed (REF-NTFS-DEEP must-fix #1).
+        if record::validate_and_fixup(&mut buf, volume.boot.bytes_per_sector).is_err() {
+            // Record validation failed: implausible header, broken attribute
+            // walk, or USA out of range (torn) — rejected, never swallowed
+            // (reference FUN_180041bb0 @ :52513-52543; a USN mismatch alone
+            // is tolerated when the walk validates — see record.rs).
             summary.torn += 1;
             continue;
         }

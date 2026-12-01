@@ -17,7 +17,7 @@ impl ClusterBitmap {
         volume
             .mft
             .read_record_with_mirr(&*volume.device, BITMAP_RECORD, &mut buf)?;
-        super::record::apply_fixup(&mut buf, volume.boot.bytes_per_sector)?;
+        super::record::validate_and_fixup(&mut buf, volume.boot.bytes_per_sector)?;
         let hdr = super::record::parse_header(&buf)?;
         let attrs = super::attribute::iterate(
             &buf,
