@@ -240,3 +240,18 @@ Stage Summary:
 - ALL FOUR SHARED WORKFLOWS GREEN on the final observed head (ci 46552365948, e2e 46552366059 — incl. the elevation-manifest verification, device-e2e 46552366128, fuzz 46552365975); bench-regression remains the benchmarking session's open gate.
 - The real-device validation is complete and honest: live + resident-deleted + surgical-deleted recovery proven byte-identical on real NTFS volumes through \\.\PhysicalDriveN; OS-deleted non-resistent content on trim-enabled runner storage is exactly-sized zeroed reads — recorded as such, never faked.
 - Known cosmetic item (from the Task-8 addendum, still open): metadata records with no $DATA of their own (e.g. $Bitmap) classify as 'corrupt 8' in real-volume scans — should become a dedicated skipped/unused class.
+
+---
+
+## Task ID: 12
+Agent: main agent (Z.ai) — session "Reference-aligned behavior (DiskWizard ← easeus-drw-research corpus)" (prompt saved token-redacted at worklog/session-reference-alignment-prompt.md)
+Task: Align DiskWizard's recovery behavior with the reference product by reading the research corpus (architecture docs, RE raw artifacts, decompiled sources) and implementing what the reference actually does for: quick→deep scan transition, scan parameters, BitLocker detection/unlock, engine algorithms, filtering semantics, filesystem reconstruction, recovery-chance. Every behavior change cites the corpus artifact that drove it; every change is proven by test + Windows validation. Gate: worklog/PARITY-PLAN.md pushed before any product-code change.
+
+Work Log:
+- T1: cloned at 447f875 (main, clean — bench attribute-write guard head). Reference corpus cloned read-only at be0cfe9 (easeus-drw-research: architecture/ 9 docs, re-workspace/ artifacts+reversed+raw-evidence, og-codebase/ originals, CORRECTIONS.md with 9 errata fed back by prior core_recovery parity sessions — corrections are part of the ground truth and every extraction must cross-check them). Baselines recorded; token kept in the clone's git config only.
+- Environment constraint (standing): Linux sandbox — "real Windows" validation runs through the repo's windows-latest CI (device-e2e.yml machinery), as in Tasks 8–11.
+
+Stage Summary:
+- Session open. Phase 0 (agents A–I, nine extraction sheets) next; nothing in product code changes before worklog/PARITY-PLAN.md is pushed.
+
+---
