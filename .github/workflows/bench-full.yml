@@ -1,0 +1,81 @@
+# bench-full — dispatch + nightly: full 13-scenario matrix, CLI + IPC,
+# reference comparison on the same image bytes, 90-day retention.
+name: bench-full
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
+jobs:
+  windows-bench:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ['g1', 'g2']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build bench binaries
+        run: cargo build --release -p diskwizard-testkit -p diskwizard-ipc
+      - name: Run scenario group
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "${{ github.workspace }}"; $out = "$root\bench-out"
+          $g = '${{ matrix.group }}'
+          $scenarios = if ($g -eq 'g1') { @('recent_permanent_delete','recycle_bin_delete','delete_folder_with_contents','quick_format','full_format','delete_partition','healthy_live') } else { @('mft_record_damage','overwrite_50','overwrite_80','overwrite_100','partial_overwrite','empty') }
+          foreach ($sc in $scenarios) {
+            & "$root\tests\bench\scripts\run_bench.ps1" -Scenario $sc -WorkDir "$root\bench-work" -OutDir $out `
+              -DwExe "$root\target\release\dw-e2e.exe" -IpcExe "$root\target\release\ipc-bench.exe" -KeepVhd
+          }
+      - name: Clean-detach contract check
+        shell: pwsh
+        run: |
+          $left = @(Get-Disk | Where-Object { $_.BusType -eq 'File Backed Virtual' })
+          if ($left.Count -gt 0) { throw "UNCLEAN DETACH: $($left.Count) leftover file-backed disks" }
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-full-${{ matrix.group }}, path: bench-out/, retention-days: 90, if-no-files-found: error }
+  linux-references:
+    needs: windows-bench
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        group: ['g1', 'g2']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bench-full-${{ matrix.group }}, path: bench-out/ }
+      - name: Reference tools against the same image bytes
+        run: |
+          set -e
+          for d in bench-out/*/; do
+            [ -d "$d" ] || continue
+            bash tests/bench/scripts/run_references.sh "$d" || echo "refs failed for $d — recorded in ref-env.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-full-ref-${{ matrix.group }}, path: bench-out/, retention-days: 90, if-no-files-found: error }
+  metrics:
+    needs: [windows-bench, linux-references]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bench-full-g1, path: bench-out/ }
+      - uses: actions/download-artifact@v4
+        with: { name: bench-full-g2, path: bench-out/ }
+        continue-on-error: false
+      - uses: actions/download-artifact@v4
+        with: { name: bench-full-ref-g1, path: bench-ref/ }
+      - uses: actions/download-artifact@v4
+        with: { name: bench-full-ref-g2, path: bench-ref/ }
+      - name: Merge ref outputs into scenario dirs + compute metrics + gate
+        run: |
+          cp -n bench-ref/*/*-results.json bench-out/ 2>/dev/null || true
+          for d in bench-out/*/; do cp bench-ref/$(basename $d)/*-results.json "$d" 2>/dev/null || true; done
+          python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-full-metrics, path: bench-out/metrics.json, retention-days: 90, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-full-summary, path: bench-out/summary.md, retention-days: 90, if-no-files-found: error }

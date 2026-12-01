@@ -1,0 +1,28 @@
+# bench-regression — every push to main after smoke passes: smoke subset vs
+# the versioned baseline (tests/bench/baseline.json), fail beyond tolerance.
+name: bench-regression
+on:
+  push:
+    branches: [main]
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build + run smoke subset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "${{ github.workspace }}"; $out = "$root\bench-out"
+          cargo build --release -p diskwizard-testkit -p diskwizard-ipc
+          foreach ($sc in @('recent_permanent_delete', 'delete_folder_with_contents', 'mft_record_damage')) {
+            & "$root\tests\bench\scripts\run_bench.ps1" -Scenario $sc -WorkDir "$root\bench-work" -OutDir $out `
+              -DwExe "$root\target\release\dw-e2e.exe" -IpcExe "$root\target\release\ipc-bench.exe"
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-regression-results, path: bench-out/, retention-days: 14, if-no-files-found: error }
+      - name: Baseline gate
+        run: |
+          python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json

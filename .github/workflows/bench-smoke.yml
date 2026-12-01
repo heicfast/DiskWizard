@@ -1,0 +1,83 @@
+# bench-smoke — PR + dispatch: small scenario subset (SCENARIOS.md §4),
+# quick scan only, CLI + IPC paths, ~10-15 min target. No continue-on-error.
+name: bench-smoke
+on:
+  pull_request:
+    paths: ['**']
+  workflow_dispatch:
+jobs:
+  windows-bench:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable  # repo convention: rust-toolchain.toml pins the version
+      - name: Build bench binaries
+        run: cargo build --release -p diskwizard-testkit -p diskwizard-ipc
+      - name: Run smoke scenarios
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "${{ github.workspace }}"
+          $out = "$root\bench-out"
+          foreach ($sc in @('recent_permanent_delete', 'delete_folder_with_contents', 'mft_record_damage')) {
+            & "$root\tests\bench\scripts\run_bench.ps1" -Scenario $sc -WorkDir "$root\bench-work" -OutDir $out `
+              -DwExe "$root\target\release\dw-e2e.exe" -IpcExe "$root\target\release\ipc-bench.exe"
+            if ($LASTEXITCODE -ne 0 -and $? -eq $false) { throw "scenario $sc failed" }
+          }
+      - name: Clean-detach contract check
+        shell: pwsh
+        run: |
+          $left = @(Get-Disk | Where-Object { $_.BusType -eq 'File Backed Virtual' })
+          if ($left.Count -gt 0) { throw "UNCLEAN DETACH: $($left.Count) leftover file-backed disks" }
+          Write-Host 'clean detach verified'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: "bench-smoke-results"
+          path: "bench-out/"
+          retention-days: "14"
+          if-no-files-found: "error"
+  linux-references:
+    needs: windows-bench
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: "bench-smoke-results"
+          path: "bench-out/"
+      - name: Reference tools (same image bytes)
+        run: |
+          # smoke scenarios keep their VHDs? No — smoke skips -KeepVhd; references
+          # run where a vhd artifact exists; absence is recorded honestly below.
+          found=0
+          for d in bench-out/*/; do
+            if ls "$d"/*.vhd.zip >/dev/null 2>&1; then found=1; fi
+          done
+          if [ "$found" = "0" ]; then
+            echo '{"note":"smoke run: VHD artifacts not kept (SCENARIOS.md smoke budget) — reference comparison deferred to bench-full"}' > bench-out/reference-status.json
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: "bench-smoke-ref"
+          path: "bench-out/"
+          retention-days: "14"
+          if-no-files-found: "error"
+  metrics:
+    needs: [windows-bench, linux-references]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: "bench-smoke-results"
+          path: "bench-out/"
+      - name: Compute metrics + baseline gate (bootstrap: record, never silent-pass)
+        run: python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: "bench-smoke-metrics"
+          path: "bench-out/metrics.json"
+          retention-days: "14"
+          if-no-files-found: "error"

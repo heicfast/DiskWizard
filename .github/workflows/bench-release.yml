@@ -1,0 +1,30 @@
+# bench-release — tag-triggered: benchmark the tagged tree (release code,
+# not the development HEAD), full matrix, publish numbers for docs/BENCHMARKS.md.
+name: bench-release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  release-bench:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the tagged tree
+        run: cargo build --release -p diskwizard-testkit -p diskwizard-ipc
+      - name: Full matrix against the tagged build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "${{ github.workspace }}"; $out = "$root\bench-out"
+          foreach ($sc in @('recent_permanent_delete','recycle_bin_delete','delete_folder_with_contents','quick_format','full_format','delete_partition','mft_record_damage','overwrite_50','overwrite_80','overwrite_100','partial_overwrite','healthy_live','empty')) {
+            & "$root\tests\bench\scripts\run_bench.ps1" -Scenario $sc -WorkDir "$root\bench-work" -OutDir $out `
+              -DwExe "$root\target\release\dw-e2e.exe" -IpcExe "$root\target\release\ipc-bench.exe"
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-release-${{ github.ref_name }}, path: bench-out/, retention-days: 90, if-no-files-found: error }
+      - name: Metrics for the release
+        run: python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-release-metrics-${{ github.ref_name }}, path: bench-out/metrics.json, retention-days: 90, if-no-files-found: error }

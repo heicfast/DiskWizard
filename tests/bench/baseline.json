@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "baseline_id": "bootstrap",
+  "created_at": null,
+  "commit": null,
+  "note": "BOOTSTRAP: no completed full benchmark run has populated values yet (BASELINE.md D8). The regression gate treats every metric as a record-candidate, never a silent pass/fail. First green bench-full run populates this via a reviewed commit.",
+  "runner_env": null,
+  "scenarios": {}
+}
