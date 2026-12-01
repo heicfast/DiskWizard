@@ -18,6 +18,7 @@
 //! Exit code: 0 on success; 1 on any failed expectation; 2 on usage/IO error.
 
 use diskwizard_core::device::{Device, DeviceDescriptor, ImageDevice, OffsetDevice};
+use diskwizard_core::ntfs::bitmap::ClusterBitmap;
 use diskwizard_core::ntfs::NtfsVolume;
 use diskwizard_core::partitions::{self, PartitionEntry};
 use diskwizard_core::recover::recover_file;
@@ -83,6 +84,17 @@ struct VolumeInfo {
     total_sectors: u64,
     mft_byte_offset: u64,
     total_records: u64,
+    /// Volume-absolute (offset, byte-length) of the loaded $Bitmap data
+    /// segments — where the cluster-claim bits live. The surgical-delete
+    /// scenario uses this to simulate a REAL deletion through the VHD (clear
+    /// the in-use bit AND free the victim's clusters in $Bitmap).
+    bitmap_data: Vec<BitmapDataOut>,
+}
+
+#[derive(Serialize)]
+struct BitmapDataOut {
+    offset_bytes: u64,
+    bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -96,6 +108,15 @@ struct NodeOut {
     confidence: String,
     category: String,
     parent_record: u64,
+    /// The record's non-resident $DATA extents (sparse runs carry no LCN) —
+    /// the surgical-delete scenario frees exactly these clusters.
+    runs: Vec<RunOut>,
+}
+
+#[derive(Serialize)]
+struct RunOut {
+    lcn: Option<u64>,
+    clusters: u64,
 }
 
 #[derive(Serialize)]
@@ -117,6 +138,17 @@ struct ScanState {
 }
 
 fn volume_info(vol: &NtfsVolume, part: &Option<PartitionEntry>) -> VolumeInfo {
+    let bitmap_data = ClusterBitmap::load(vol)
+        .map(|b| {
+            b.data_locations()
+                .iter()
+                .map(|&(offset_bytes, bytes)| BitmapDataOut {
+                    offset_bytes,
+                    bytes,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     VolumeInfo {
         device_id: vol.device.descriptor().id,
         partition_index: part.as_ref().map(|p| p.index),
@@ -129,6 +161,7 @@ fn volume_info(vol: &NtfsVolume, part: &Option<PartitionEntry>) -> VolumeInfo {
         total_sectors: vol.boot.total_sectors,
         mft_byte_offset: vol.boot.mft_lcn * vol.boot.cluster_size,
         total_records: vol.mft.total_records,
+        bitmap_data,
     }
 }
 
@@ -170,6 +203,16 @@ fn node_out(record: u64, path: Option<&str>, node: &FileNode) -> NodeOut {
         confidence: format!("{:?}", node.confidence).to_lowercase(),
         category: node.category.clone(),
         parent_record: node.parent_record,
+        runs: node
+            .runs
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|r| RunOut {
+                lcn: r.lcn,
+                clusters: r.clusters,
+            })
+            .collect(),
     }
 }
 

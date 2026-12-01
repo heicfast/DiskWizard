@@ -109,9 +109,14 @@ Write-VolumeCache -DriveLetter $info.Letter
 # file survived inside its MFT record). To still PROVE byte-identical
 # deleted-record recovery on real NTFS hardware, one file is deleted
 # surgically: with the VHD detached, clear its MFT record's in-use bit
-# (flags byte at record offset 22) directly through the VHD file. No OS
-# delete happens, so no trim can occur - the clusters stay allocated in
-# $Bitmap and the bytes stay on disk. The manifest then REQUIRES
+# (flags byte at record offset 22) directly through the VHD file, AND free
+# its clusters in $Bitmap - the exact on-disk state a real deletion leaves
+# (in-use bit clear + $Bitmap bits clear). No OS delete happens, so no trim
+# can occur and the bytes stay on disk. Clearing the $Bitmap bits matters
+# since the reference viability model (NTFSSearchDLL FUN_18001acc0 @
+# :21190-21263, worklog/REF-NTFS.md §6) destroys deleted records whose
+# every run is still claimed - leaving the bits allocated would mark the
+# surgical victim destroyed instead of deleted. The manifest then REQUIRES
 # byte-identical recovery of that record.
 $scanPre = Join-Path $ResultsDir 'scan-pre.json'
 Write-Host "phase1: scan (attached, to locate the record) $dev"
@@ -120,9 +125,12 @@ if ($LASTEXITCODE -ne 0) { throw "dw-e2e scan failed with exit code $LASTEXITCOD
 $scan1 = Get-Content -Path $scanPre -Raw | ConvertFrom-Json
 $target = @($scan1.nodes | Where-Object { $_.name -eq 'report.txt' }) | Select-Object -First 1
 if (-not $target) { throw 'report.txt not found in the pre-surgical scan' }
+$bitmapRuns = @($scan1.volume.bitmap_data)
+if ($bitmapRuns.Count -eq 0) { throw 'scan output carries no $Bitmap data locations - cannot simulate a real deletion' }
 
 Dismount-DwVhd -VhdPath $VhdPath
 $flagOffset = [long]$scan1.volume.partition_offset_bytes + [long]$scan1.volume.mft_byte_offset + [long]$target.record * [long]$scan1.volume.record_size + 22
+$partOff = [long]$scan1.volume.partition_offset_bytes
 $fs = [System.IO.FileStream]::new($VhdPath, 'Open', 'ReadWrite', 'ReadWrite')
 try {
   $null = $fs.Seek($flagOffset, 'Begin')
@@ -131,10 +139,35 @@ try {
   if (($flags -band 1) -eq 0) { throw "record $($target.record) in-use bit already clear - unexpected" }
   $null = $fs.Seek($flagOffset, 'Begin')
   $fs.WriteByte([byte]($flags -band 0xFE))
+  # Free each cluster of each run in $Bitmap: byte index = cluster / 8,
+  # located inside the $Bitmap data segments (volume-absolute offsets),
+  # bit = cluster % 8.
+  $freed = [long]0
+  foreach ($run in @($target.runs)) {
+    if ($null -eq $run.lcn) { continue }  # sparse run: nothing to free
+    for ($c = [long]$run.lcn; $c -lt ([long]$run.lcn + [long]$run.clusters); $c++) {
+      $byteIndex = [math]::Floor($c / 8)
+      $bit = [int]($c % 8)
+      $local = [long]$byteIndex
+      $abs = [long]-1
+      foreach ($b in $bitmapRuns) {
+        if ($local -lt [long]$b.bytes) { $abs = [long]$b.offset_bytes + $local; break }
+        $local -= [long]$b.bytes
+      }
+      if ($abs -lt 0) { throw "cluster $c is beyond the $Bitmap data segments" }
+      $vhdByte = $partOff + $abs
+      $null = $fs.Seek($vhdByte, 'Begin')
+      $v = $fs.ReadByte()
+      if ($v -lt 0) { throw "cannot read `$Bitmap byte at VHD offset $vhdByte" }
+      $null = $fs.Seek($vhdByte, 'Begin')
+      $fs.WriteByte([byte]($v -band ((-bnot (1 -shl $bit)) -band 0xFF)))
+      $freed++
+    }
+  }
   $fs.Flush()
 }
 finally { $fs.Dispose() }
-Write-Host ("phase1: surgical delete - report.txt (record {0}) in-use bit cleared at VHD byte offset {1}" -f $target.record, $flagOffset)
+Write-Host ("phase1: surgical delete - report.txt (record {0}) in-use bit cleared at VHD byte offset {1}; {2} clusters freed in `$Bitmap" -f $target.record, $flagOffset, $freed)
 Set-DwExpect -Entries $entries -Path 'docs/report.txt' -Expect 'deleted'
 Write-DwManifest -Entries $entries -Path $manifestPath
 

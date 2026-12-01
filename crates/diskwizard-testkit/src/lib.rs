@@ -14,12 +14,25 @@ use sha2::{Digest, Sha256};
 
 pub mod seed;
 
+/// $Bitmap state of a deleted seed's clusters: the on-disk state a real
+/// deletion leaves (freed), or a reallocated file (all clusters back in
+/// use — the reference viability model destroys the record), or partial
+/// reallocation (only the first run claimed — partially overwritten).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reclaim {
+    #[default]
+    Freed,
+    All,
+    FirstRunOnly,
+}
+
 pub struct SeedFile {
     pub name: String,
     pub size: u64,
     pub resident: bool,
     pub deleted: bool,
     pub fragments: u32,
+    pub reclaim: Reclaim,
 }
 
 impl SeedFile {
@@ -30,6 +43,7 @@ impl SeedFile {
             resident,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         }
     }
     pub fn deleted(mut self) -> Self {
@@ -38,6 +52,18 @@ impl SeedFile {
     }
     pub fn fragmented(mut self) -> Self {
         self.fragments = 2;
+        self
+    }
+    /// Every cluster reallocated: the deleted record is destroyed by the
+    /// reference viability model (FUN_18001acc0 @ :21190-21263).
+    pub fn reclaimed(mut self) -> Self {
+        self.reclaim = Reclaim::All;
+        self
+    }
+    /// Only the first run's clusters reallocated: partially overwritten —
+    /// the record stays listed.
+    pub fn reclaimed_first_run(mut self) -> Self {
+        self.reclaim = Reclaim::FirstRunOnly;
         self
     }
 }
@@ -605,10 +631,32 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage
     }
     mark(&mut bits, bitmap_lcn);
     for (i, f) in files.iter().enumerate() {
-        if f.resident || f.deleted || f.size == 0 {
+        if f.resident || f.size == 0 {
             continue;
         }
-        if let Some(runs) = &runs_per_file[i] {
+        let Some(runs) = &runs_per_file[i] else {
+            continue;
+        };
+        // Deleted seeds leave their clusters freed in $Bitmap (the state a
+        // real deletion leaves) unless the fixture asks for reallocation
+        // (the reference viability model's destroyed/partial shapes).
+        let mark_all = if f.deleted {
+            match f.reclaim {
+                Reclaim::Freed => continue,
+                Reclaim::All => true,
+                Reclaim::FirstRunOnly => {
+                    for (lcn, clusters) in runs.iter().take(1) {
+                        for c in *lcn..lcn + clusters {
+                            mark(&mut bits, c);
+                        }
+                    }
+                    continue;
+                }
+            }
+        } else {
+            true
+        };
+        if mark_all {
             for (lcn, clusters) in runs {
                 for c in *lcn..lcn + clusters {
                     mark(&mut bits, c);

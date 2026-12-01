@@ -5,7 +5,7 @@
 //! (windows-e2e/seed.ps1), which formats and seeds REAL volumes — both sides
 //! produce the same manifest shape, so `dw-e2e` validates them identically.
 
-use crate::{build, SeedFile};
+use crate::{build, Reclaim, SeedFile};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -54,6 +54,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: true,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "config.json".into(),
@@ -61,6 +62,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: true,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "tiny.dat".into(),
@@ -68,6 +70,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: true,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "notes.md".into(),
@@ -75,6 +78,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "photo.jpg".into(),
@@ -82,6 +86,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "report.pdf".into(),
@@ -89,6 +94,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "archive.zip".into(),
@@ -96,6 +102,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "video.mp4".into(),
@@ -103,6 +110,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: false,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "fragmented.bin".into(),
@@ -110,6 +118,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: false,
             fragments: 2,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "deleted_doc.docx".into(),
@@ -117,6 +126,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: false,
             deleted: true,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
         SeedFile {
             name: "deleted_note.txt".into(),
@@ -124,6 +134,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             resident: true,
             deleted: true,
             fragments: 1,
+            reclaim: Reclaim::Freed,
         },
     ]
 }

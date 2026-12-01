@@ -211,6 +211,122 @@ fn torn_record_with_broken_walk_is_rejected() {
 }
 
 #[test]
+fn fully_reallocated_deleted_record_is_destroyed_not_listed() {
+    // Reference viability model (NTFSSearchDLL FUN_18001acc0 @ decompile
+    // :21190-21263, worklog/REF-NTFS.md §6): a deleted non-directory file
+    // larger than 0x3FF bytes whose every run's first cluster is claimed
+    // (allocated in $Bitmap or by a live extent) is DESTROYED — not listed.
+    let specs = vec![
+        SeedFile::new("control.txt", 100, true).deleted(),
+        SeedFile::new("victim.bin", 2000, false)
+            .deleted()
+            .reclaimed(),
+        SeedFile::new("live.doc", 700, false),
+    ];
+    let seeded = build(&specs);
+    let img = temp_path("destroyed").join("image.raw");
+    std::fs::write(&img, &seeded.image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    assert!(
+        nodes.iter().all(|n| n.name != "victim.bin"),
+        "a fully-reallocated deleted record must not be listed"
+    );
+    assert_eq!(
+        summary.destroyed, 1,
+        "the destroyed record is counted: {summary:?}"
+    );
+    // The controls behave as before: the freed deleted file and live file
+    // are listed.
+    assert!(nodes.iter().any(|n| n.name == "control.txt"));
+    assert!(nodes.iter().any(|n| n.name == "live.doc"));
+    assert_eq!(
+        summary.deleted,
+        1,
+        "deleted nodes: {:?}",
+        nodes
+            .iter()
+            .map(|n| (n.name.as_str(), n.deleted))
+            .collect::<Vec<_>>()
+    );
+    // The volume root (".") also counts as a live node (the exempt
+    // structural root — PORT-MATRIX §5.11).
+    assert_eq!(summary.live, 2, "root + live.doc: {summary:?}");
+}
+
+#[test]
+fn partially_overwritten_deleted_record_stays_listed() {
+    // Same citation: partially-overwritten (only some runs claimed) deleted
+    // files REMAIN listed — the destroy rule fires only when
+    // 0 < total && claimed == total.
+    let specs = vec![SeedFile::new("part.bin", 4096, false)
+        .deleted()
+        .fragmented()
+        .reclaimed_first_run()];
+    let seeded = build(&specs);
+    let img = temp_path("partial").join("image.raw");
+    std::fs::write(&img, &seeded.image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    let node = nodes
+        .iter()
+        .find(|n| n.name == "part.bin")
+        .expect("partially-overwritten deleted record stays listed");
+    assert_eq!(node.runs.as_ref().unwrap().len(), 2);
+    assert_eq!(summary.destroyed, 0);
+    assert_eq!(summary.deleted, 1);
+}
+
+#[test]
+fn small_deleted_files_take_the_fast_path() {
+    // Erratum #7: the viability gate is STRICT `0x3ff < size` — files at or
+    // below 1023 bytes are listed unconditionally, even fully reallocated.
+    let specs = vec![
+        SeedFile::new("small-victim.bin", 1023, false)
+            .deleted()
+            .reclaimed(),
+        SeedFile::new("resident-victim.txt", 300, true)
+            .deleted()
+            .reclaimed(),
+    ];
+    let seeded = build(&specs);
+    let img = temp_path("fastpath").join("image.raw");
+    std::fs::write(&img, &seeded.image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    assert!(
+        nodes.iter().any(|n| n.name == "small-victim.bin"),
+        "size 1023 takes the fast path (strict 0x3ff < size)"
+    );
+    assert!(
+        nodes.iter().any(|n| n.name == "resident-victim.txt"),
+        "resident files have no runs to lose"
+    );
+    assert_eq!(summary.destroyed, 0);
+}
+
+#[test]
 fn cancellation_preserves_partial_results() {
     let seeded = build(&specs());
     let dir = temp_path("cancel");

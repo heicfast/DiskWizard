@@ -1,7 +1,10 @@
 //! $Bitmap: one bit per cluster; 1 = allocated. Used for deleted-extent
-//! viability (REF-NTFS-DEEP.md) and honest confidence grading.
+//! viability (the reference's deleted-viability model —
+//! NTFSSearchDLL FUN_18001acc0 @ decompile :21190-21263) and honest
+//! confidence grading.
 
 use super::attribute::{AttrData, ATTR_BITMAP};
+use super::runlist::DataRun;
 use super::{NtfsVolume, BITMAP_RECORD};
 use crate::error::{Error, Result};
 
@@ -9,6 +12,9 @@ const MAX_BITMAP_BYTES: u64 = 256 * 1024 * 1024;
 
 pub struct ClusterBitmap {
     bits: Vec<u8>,
+    /// Volume-absolute (offset, byte-length) of every non-sparse $Bitmap data
+    /// segment actually read (sparse segments are zero/free — no location).
+    data_locations: Vec<(u64, u64)>,
 }
 
 impl ClusterBitmap {
@@ -33,6 +39,7 @@ impl ClusterBitmap {
             return Err(Error::Limit("volume $Bitmap exceeds engine bound"));
         }
         let mut bits = vec![0u8; needed as usize];
+        let mut data_locations = Vec::new();
         for a in &attrs {
             if a.attr_type == ATTR_BITMAP && a.is_unnamed() {
                 if let AttrData::NonResident(n) = &a.data {
@@ -52,12 +59,16 @@ impl ClusterBitmap {
                                     lcn * cs,
                                     &mut bits[filled as usize..filled as usize + want],
                                 )?;
+                                data_locations.push((lcn * cs, want as u64));
                             }
                             None => { /* sparse run: bits stay zero (free) */ }
                         }
                         filled += want as u64;
                     }
-                    return Ok(Self { bits });
+                    return Ok(Self {
+                        bits,
+                        data_locations,
+                    });
                 }
             }
         }
@@ -65,6 +76,13 @@ impl ClusterBitmap {
             "record 6 has no non-resident unnamed $Bitmap",
             0,
         ))
+    }
+
+    /// Volume-absolute (offset, byte-length) of the loaded $Bitmap data
+    /// segments — where the cluster-claim bits live on disk (test tooling
+    /// uses this to simulate real deletions through the backing image).
+    pub fn data_locations(&self) -> &[(u64, u64)] {
+        &self.data_locations
     }
 
     /// `None` = beyond the loaded bitmap.
@@ -99,5 +117,54 @@ impl ClusterBitmap {
             }
         }
         Some((free, total))
+    }
+}
+
+/// Live-extent claim map: the reference's secondary claim layer
+/// (NTFSSearchDLL FUN_18001acc0 @ decompile :21224-21229 — a deleted run is
+/// claimed when the $Bitmap bit is set OR the secondary map claims it; the
+/// cross-record extent-claim checks FUN_18001bf30 @ :22233-22252 test another
+/// record's first run the same way). Built during the scan walk from live
+/// records' data runs; on a healthy volume $Bitmap already covers every live
+/// extent, so this layer only adds claims when $Bitmap is stale or damaged.
+pub struct ClaimMap {
+    bits: Vec<u8>,
+}
+
+impl ClaimMap {
+    /// `None` when the volume exceeds the engine's bitmap bound — the claim
+    /// layer is skipped and $Bitmap carries the viability decision alone.
+    pub fn new(total_clusters: u64) -> Option<Self> {
+        let needed = total_clusters.checked_add(7)? / 8;
+        if needed > MAX_BITMAP_BYTES {
+            return None;
+        }
+        Some(Self {
+            bits: vec![0u8; needed as usize],
+        })
+    }
+
+    /// Mark every cluster of the runs' extents as claimed (sparse runs have
+    /// no extent to claim).
+    pub fn mark_runs(&mut self, runs: &[DataRun]) {
+        for run in runs {
+            let Some(lcn) = run.lcn else { continue };
+            for c in 0..run.clusters {
+                self.mark_cluster(lcn + c);
+            }
+        }
+    }
+
+    fn mark_cluster(&mut self, cluster: u64) {
+        let byte = (cluster / 8) as usize;
+        if byte < self.bits.len() {
+            self.bits[byte] |= 1 << (cluster % 8);
+        }
+    }
+
+    /// True when any live record's extent claims the cluster.
+    pub fn is_claimed(&self, cluster: u64) -> bool {
+        let byte = (cluster / 8) as usize;
+        byte < self.bits.len() && self.bits[byte] & (1 << (cluster % 8)) != 0
     }
 }

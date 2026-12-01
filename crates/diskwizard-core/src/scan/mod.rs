@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::ntfs::attribute::{
     self, AttrData, ATTR_DATA, ATTR_FILE_NAME, ATTR_STANDARD_INFORMATION,
 };
-use crate::ntfs::bitmap::ClusterBitmap;
+use crate::ntfs::bitmap::{ClaimMap, ClusterBitmap};
 use crate::ntfs::filename::{self, FileName, FileTimes};
 use crate::ntfs::metafiles;
 use crate::ntfs::record;
@@ -83,6 +83,12 @@ pub struct ScanSummary {
     /// on real-device validation: every metadata record with no $DATA of
     /// its own landed in `corrupt`).
     pub skipped: u64,
+    /// Deleted non-directory records whose every data run's first cluster is
+    /// claimed (allocated in $Bitmap or by a live extent): the reference's
+    /// viability model destroys them — not listed, not corruption, the data
+    /// is fully reallocated by definition (NTFSSearchDLL FUN_18001acc0 @
+    /// decompile :21190-21263, worklog/REF-NTFS.md §6).
+    pub destroyed: u64,
     pub torn: u64,
     pub cancelled: bool,
     pub elapsed_ms: u128,
@@ -117,6 +123,11 @@ pub fn quick_scan(
 ) -> Result<ScanSummary> {
     let total = volume.mft.total_records;
     let bitmap = ClusterBitmap::load(volume).ok();
+    // Secondary live-extent claim layer (reference FUN_18001acc0 @
+    // :21224-21229 — claimed = $Bitmap bit OR secondary map): built during
+    // the walk from live records' data runs.
+    let total_clusters = volume.boot.total_sectors / volume.boot.sectors_per_cluster as u64;
+    let mut claims = ClaimMap::new(total_clusters);
     let mut summary = ScanSummary {
         total_records: total,
         ..ScanSummary::default()
@@ -159,11 +170,24 @@ pub fn quick_scan(
         match record_outcome(n, &buf, bitmap.as_ref()) {
             RecordOutcome::Node(node, live) => {
                 if live {
+                    if let Some(c) = claims.as_mut() {
+                        c.mark_runs(node.runs.as_deref().unwrap_or_default());
+                    }
                     summary.live += 1;
+                    (cb.on_node)(*node);
                 } else {
-                    summary.deleted += 1;
+                    // Reference deleted-record viability gate (NTFSSearchDLL
+                    // FUN_18001acc0 @ :21190-21263): fully-reallocated
+                    // deleted files are destroyed (not listed); partially
+                    // overwritten and small files stay listed.
+                    match viability(&node, bitmap.as_ref(), claims.as_ref()) {
+                        Viability::Listed => {
+                            summary.deleted += 1;
+                            (cb.on_node)(*node);
+                        }
+                        Viability::Destroyed => summary.destroyed += 1,
+                    }
                 }
-                (cb.on_node)(*node);
             }
             // Nothing listable/recoverable in this record on its own —
             // NOT corruption. Corruption is a parse or fixup failure,
@@ -183,6 +207,60 @@ pub fn quick_scan(
     }
     summary.elapsed_ms = started.elapsed().as_millis();
     Ok(summary)
+}
+
+/// Viability of a deleted record's data (the reference's listing gate).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Viability {
+    Listed,
+    Destroyed,
+}
+
+/// The reference deleted-record viability model (NTFSSearchDLL
+/// FUN_18001acc0 @ decompile :21190-21263; worklog/REF-NTFS.md §6; errata
+/// #1/#2/#7): applies to deleted non-directory files with non-resident data
+/// only. Files of size <= 0x3FF take the fast path (listed unconditionally —
+/// erratum #7: the gate is STRICT `0x3ff < size`; no 0xFFF resident cap
+/// exists — erratum #1). Sparse runs are excluded from BOTH counters; every
+/// remaining run counts toward `total` and toward `claimed` when its first
+/// cluster is allocated in $Bitmap or claimed by a live extent (the
+/// secondary map, FUN_18001acc0 @ :21224-21229). The record is DESTROYED
+/// (not listed) only when `0 < total && claimed == total` — partially
+/// overwritten files stay listed; a fully-reallocated file's bytes are gone
+/// by definition.
+fn viability(
+    node: &FileNode,
+    bitmap: Option<&ClusterBitmap>,
+    claims: Option<&ClaimMap>,
+) -> Viability {
+    // Directories are never viability-gated (props 0x10 = directory, from
+    // $FILE_NAME flags & 0x10000000 — REF-NTFS §6 resolves the bit's
+    // provenance). Resident files and files with no runs keep the fast
+    // path: no extents to lose.
+    if node.is_directory || node.size <= 0x3ff {
+        return Viability::Listed;
+    }
+    let Some(runs) = node.runs.as_ref() else {
+        return Viability::Listed;
+    };
+    let mut total = 0u64;
+    let mut claimed = 0u64;
+    for run in runs {
+        // Sparse runs (the reference's LCN −1) are excluded from both
+        // counters (FUN_18001acc0 @ :21220).
+        let Some(lcn) = run.lcn else { continue };
+        total += 1;
+        let bit_claimed = bitmap.is_some_and(|b| b.is_allocated(lcn) == Some(true));
+        let live_claimed = claims.is_some_and(|c| c.is_claimed(lcn));
+        if bit_claimed || live_claimed {
+            claimed += 1;
+        }
+    }
+    if 0 < total && claimed == total {
+        Viability::Destroyed
+    } else {
+        Viability::Listed
+    }
 }
 
 /// What the scanner made of one fixup-valid MFT record.
