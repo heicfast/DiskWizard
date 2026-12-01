@@ -103,3 +103,39 @@ re-discovery.** NTFS done well beats six filesystems done badly.
 - **MSIX/NSIS bundling + UI screenshot tours** — the old repo's packaging/MSIX
   workflows were removed with the superseded layout; rebuild against the new
   structure after T15.
+
+
+## Clean-room port session deferrals (Task 13, worklog/PORT-MATRIX.md P1/P2 rows)
+
+Precise scope, each port is a coherent unit for a follow-up session (every
+input is already extracted and cited in the Phase-0 sheets):
+
+1. **T14 — result groups ("Reconstructed" + "File Path Lost")**: the DRWUI
+   result-group model (type 7 "Reconstructed", type 0x18 "File Path Lost",
+   "Unimportant Files" — worklog/REF-NTFS.md §8) is documented at the
+   group-label level; the ENGINE-side semantics of which nodes land in
+   "Reconstructed" (beyond the synthetic root) are not documented. Needs the
+   deep-scan/lost-MFT walker (ROADMAP item 1) + the USN backfill chain
+   (REF-NTFS §7) first.
+2. **T15 — FilterFolder junk filter + PriorityDisplayType ordering**: the
+   verbatim lists (FolderName/FileName/FatFilterName, the 5-tier
+   Picture/Video/Document/Audio/Archive alias table) live in
+   worklog/REF-SIGNATURES.md §6/§5.4 — a data port + results-layer filter
+   integration (ipc results.rs).
+3. **T16 — FileFilter.xml category classifier**: the 1,481-extension
+   membership in 8 categories (Graphic 320, Document 432, Email 19, Audio
+   281, Video 217, Archive 219, Bookmarks 1) — verbatim in
+   worklog/REF-SIGNATURES.md §5.3; a generated data table replacing
+   classify::category's hand-rolled table.
+4. **T17 — signature registry + grammar validators**: the raw_signs.json
+   139-entry model (header/tail hex, confidence, min/max — REF-SIGNATURES
+   §1, full table), the dual magic registries (u32 4CC 70 keys + u16 LE 39
+   keys — §2/§3.2), and the 8 grammar validators (ZIP CD walk, PST, RAR4,
+   MKV EBML, HEIC, PDF, JPEG SOF, WPG — §4); entry surface classify::sniff.
+5. **T11 middle-band probes + up-only re-grade + parent propagation**: the
+   DRWUI deep-pass device/fs probes are UNRESOLVED (PORT-MATRIX §5.5); the
+   up-only re-grade + same-type-parent propagation are preview-time
+   behaviors (PARITY-DELTAS D7/D8).
+6. **USN journal backfill chain, deep scan, other filesystems, carving,
+   imaging/VSS**: unchanged ROADMAP deferrals; precise scope in
+   worklog/PORT-MATRIX.md §4.
