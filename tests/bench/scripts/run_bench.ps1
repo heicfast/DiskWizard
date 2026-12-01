@@ -211,7 +211,20 @@ function Invoke-BenchDecay {
       Remove-Item -LiteralPath $folder -Recurse -Force
     }
     'quick_format' { Format-Volume -DriveLetter $DriveLetter[0] -FileSystem NTFS -NewFileSystemLabel 'DWDATA' -Confirm:$false | Out-Null; $decayed = $Entries | ForEach-Object { $_.path } }
-    'full_format' { Format-Volume -DriveLetter $DriveLetter[0] -FileSystem NTFS -Full -NewFileSystemLabel 'DWDATA' -Confirm:$false | Out-Null; $decayed = $Entries | ForEach-Object { $_.path } }
+    'full_format' {
+      # A real full format: zero-write every sector once (format.com /P:1),
+      # not just the metadata-only quick format. Format-Volume -Full returns
+      # CIM 'Not Supported' on the runner's VHD-backed stack (run 46580923554
+      # g1), so it is tried first and format.com performs the real thing.
+      try {
+        Format-Volume -DriveLetter $DriveLetter[0] -FileSystem NTFS -Full -NewFileSystemLabel 'DWDATA' -Confirm:$false -ErrorAction Stop | Out-Null
+      } catch {
+        Write-Host "bench: Format-Volume -Full unavailable ($($_.Exception.Message.Trim())) - format.com /P:1 performs the full format"
+        $fmtOut = 'Y' | & "$env:SystemRoot\System32\format.com" "$($DriveLetter[0]):" /FS:NTFS /V:DWDATA /X /P:1 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "full_format: format.com exited $LASTEXITCODE ($($fmtOut -join ' | '))" }
+      }
+      $decayed = $Entries | ForEach-Object { $_.path }
+    }
     'delete_partition' {
       # remove the partition entry; VHD data bytes remain (probe/parse downstream)
       $decayed = $victims | ForEach-Object { $_.path }
@@ -236,16 +249,28 @@ function Invoke-BenchOverwrite {
   # realistic decay: after deleting victims, write NEW random files until the
   # volume is TargetPct% full, then delete them (users rarely notice at once).
   param([string]$Root, $Entries, $Victims, [int]$TargetPct)
+  # victims are deleted FIRST (that is the scenario: their clusters are then
+  # reused by the new fill files — realistic cluster-reuse decay); the fill
+  # loop then grows the volume to the target fullness.
+  foreach ($v in $Victims) { Remove-Item -LiteralPath (Join-Path $Root ($v.path -replace '/', '\')) -Force }
   $vol = Get-Volume -DriveLetter $Root[0]
   $freeTarget = [math]::Floor($vol.Size * (100 - $TargetPct) / 100)
   $toFill = $vol.SizeRemaining - $freeTarget
+  New-Item -ItemType Directory -Path (Join-Path $Root 'decay') -Force | Out-Null
   $i = 0; $bytes = [long]0
-  while ($bytes -lt $toFill) {
-    $sz = [math]::Min(20MB, $toFill - $bytes); if ($sz -lt 1MB) { $sz = [math]::Max(1MB, $sz) }
-    $p = Join-Path $Root "decay\fill_$('{0:d4}' -f $i).bin"
-    Write-BenchFile -Path $p -Ext '' -SizeBytes $sz -Seed (31300 + $i) -MTime ([datetime]::UtcNow)
-    $bytes += $sz; $i++
+  # A 2 GB volume with the ~1 GB corpus already sits at the 50% mark:
+  # overwrite_50 legitimately has nothing to fill — recorded honestly,
+  # never a crash (run 46580923554 g2 died on Remove-Item of a
+  # never-created decay directory).
+  if ($toFill -gt 0) {
+    while ($bytes -lt $toFill) {
+      $sz = [math]::Min(20MB, $toFill - $bytes); if ($sz -lt 1MB) { $sz = [math]::Max(1MB, $sz) }
+      $p = Join-Path $Root "decay\fill_$('{0:d4}' -f $i).bin"
+      Write-BenchFile -Path $p -Ext '' -SizeBytes $sz -Seed (31300 + $i) -MTime ([datetime]::UtcNow)
+      $bytes += $sz; $i++
+    }
   }
+  Write-Host ("bench: overwrite target={0}%: to-fill={1:N0} B, wrote {2} fill file(s) / {3:N0} B" -f $TargetPct, [math]::Max([long]0, $toFill), $i, $bytes)
   Remove-Item -LiteralPath (Join-Path $Root 'decay') -Recurse -Force
   return @($Victims | ForEach-Object { $_.path })
 }
