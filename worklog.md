@@ -274,6 +274,9 @@ Work Log (Task 13 continued):
 Stage Summary (T2+T3):
 - Phase 0 complete: six agent sheets + the consolidated PORT-MATRIX gate document pushed. Nothing in product code changed. Next: T4 (licenses + ADR 0003), then the P0 ports T5–T12 per the matrix.
 
+Work Log (Task 13 continued):
+- T4: licensing read — DiskWizard is MIT (LICENSE, cargo-deny permissive allowlist); the corpus has NO open license (no LICENSE/COPYING at its root; og-codebase/License/ is the vendor's own shipped EULA folder for its third-party components, not a grant). docs/ADR/0003-clean-room-port.md written: the corpus is ground truth for behavior only, never a build input; only algorithms/semantics/functional constants cross over (fresh idiomatic Rust, cited per commit); decompiled text and vendor-copyrightable expression never ported; divergence policy = docs/PARITY-DELTAS.md (12 initial entries: the torn-tolerance port decision, the 0x3F7-cap divergence, the preserve-where-undocumented ledger D3–D10, the data-provenance note D11, boot-geometry strictness D12). Pushed with the ADR.
+
 ---
 
 ---

@@ -1,0 +1,132 @@
+# PARITY-DELTAS — deliberate divergences from the reference
+
+> Companion to docs/ADR/0003-clean-room-port.md and worklog/PORT-MATRIX.md.
+> Every entry: the behavior, the reference's documented semantics (corpus
+> citation), the product's semantics, the rationale, and a measurement where
+> the claim is performance. Two entry kinds:
+>
+> - **DIVERGENCE** — the product's observable behavior deliberately differs
+>   from the reference's documented behavior.
+> - **PRESERVE** — the corpus does not document this surface; the product's
+>   existing behavior is kept (recorded so "silence" is never mistaken for
+>   parity).
+
+## D1 — USA fixup: torn-record tolerance (T6; DIVERGENCE, then ported to parity)
+
+- Reference: USN is compared on **only the first two sector tails**
+  (NTFSSearchDLL FUN_1800411f0 @ decompile :52129-52134); apply replaces every
+  tail; the record validator accepts the record **iff the attribute walk
+  passes** — a USN mismatch is swallowed (FUN_180041bb0 @ :52513-52543).
+  Salvage-over-purity (worklog/REF-LOADERS.md §validation philosophy).
+- Product before the port: any tail mismatch → `Error::TornRecord` (record.rs;
+  the module doc named ntfs-recover's swallowed-mismatch bug as the thing not
+  to reproduce — a *different* reference, whose bug swallowed mismatches with
+  no structural check at all).
+- Delta: ported to the reference model (first-2-tail check; on mismatch skip
+  apply but accept when the attribute walk validates). The earlier
+  strictness — based on the other reference's bug class — is superseded by
+  the corpus's documented tolerance, which is *bounded* by the attribute-walk
+  structural gate. Records whose walk fails are still rejected.
+- Rationale: PORT-MATRIX §1.2a; the reference is the standard.
+
+## D2 — Attribute-walk bound: used_size vs the 0x3F7 cap (T6; DIVERGENCE)
+
+- Reference: the attribute walk terminates at offset > 0x3F7
+  (FUN_180041370 @ :52182) — a 1-KiB-record-shaped cap.
+- Product: walks to the record's used_size bound — record-size-generic.
+- Delta: kept the product's bound. The reference's cap would truncate
+  attribute walks on 4-KiB-record volumes (allowed by its own
+  header-plausibility gate, alloc ≤ 0x1000); the product's bound carries the
+  same observable behavior on 1-KiB records and correct behavior on 4-KiB
+  records.
+- Rationale: the cap's provenance is 1-KiB-shaped; carrying it verbatim would
+  be a defect on volumes the reference itself accepts.
+
+## D3 — Chunked MFT reads (T5; PRESERVE)
+
+- Reference: batch walk reads ≤ 0x8000 units per chunk through a
+  `vt[0x28]()<<15` buffer (REF-PARAMETERS §A).
+- Product: per-record reads through the `Device` trait.
+- Delta: kept per-record reads. An unmeasured throughput change is not a
+  port; batched reads are a measured-performance candidate under the
+  ROADMAP item 4 reader work.
+
+## D4 — Sparse-hole read semantics (T10; PRESERVE)
+
+- Reference: sparse runs are skipped in every corpus-documented walk
+  (LCN −1); what the content-read path does for a hole is UNRESOLVED —
+  corpus does not document (REF-NTFS §10, gap 1).
+- Product: sparse runs read as zeros on recovery (the NTFS-correct semantic
+  for holes).
+- Delta: preserved; recorded so the silence is not misread as parity.
+
+## D5 — Compressed $DATA (T10; PRESERVE)
+
+- Reference: no decompression exists anywhere in the scan/recovery engine
+  (verified greps, REF-NTFS §10).
+- Product: raw extents copied as-is; flags surfaced at scan time.
+- Delta: preserved — reference-equal.
+
+## D6 — Tree cycles and live children of deleted parents (T13; PRESERVE)
+
+- Reference: cycle handling and live-children-of-deleted-parents handling are
+  UNRESOLVED — corpus does not document (REF-NTFS §8, gaps 3).
+- Product: cycles break at the smallest record number and count in
+  TreeStats; children of deleted parents keep their parent's path.
+- Delta: preserved.
+
+## D7 — Recovery-chance middle band (T11; PRESERVE-where-undocumented)
+
+- Reference: the DRWUI deep pass grades through device/fs probes whose
+  semantics are UNRESOLVED (REF-GRADING §2); the verified inputs are
+  size<1 → Low, size<0x400 → High on the probe-true branch, same-type-parent
+  propagation → High.
+- Product: the verified rules are ported; for the undecoded middle the
+  product's bitmap-verified band assignment (all-free → High, partial →
+  Average, else Low) is kept as the documented stand-in.
+- Delta: preserved where the corpus is silent; the verified rules are
+  layered on top.
+
+## D8 — Grading placement (T11; DIVERGENCE)
+
+- Reference: the grade is computed in the UI layer (DRWUI CRecoverability,
+  byte +0x73 on the result node, monotonic up-only setter).
+- Product: `Confidence` is computed in the engine core (diskwizard-core
+  scan) and mapped to bands at the IPC layer.
+- Delta: kept the product's placement — idiomatic to the product's
+  ADR-0001 layering (engine computes, bridge maps, shell is thin). Observable
+  behavior (band labels, monotonic re-grade semantics, session persistence)
+  is the ported surface.
+
+## D9 — Runlist sparse representation (T6; PRESERVE)
+
+- Reference: sparse run = LCN −1 sentinel in the entry table.
+- Product: sparse run = `DataRun { lcn: None }`.
+- Delta: internal representation only — observable behavior equal (sparse
+  extents read as holes in both). Kept.
+
+## D10 — FilterFolder FatFilterName matching scope (T15; PRESERVE)
+
+- Reference: the doc states name-equality matching; whether the shipped
+  matcher is equality-only beyond that is UNRESOLVED.
+- Product: equality matching (folder/file names), per the documented rule.
+- Delta: equality per the corpus's stated rule.
+
+## D11 — Signature-table data provenance (T17; note)
+
+- The 139-entry signature table, the FileFilter.xml extension membership, and
+  the FilterFolder lists are reproduced as behavioral data (magic bytes,
+  extension lists, junk-name lists) with corpus citations, per ADR 0003
+  ("functional data tables"). Not derived from any decompiled text.
+
+## D12 — Boot-geometry validation strictness (T5; DIVERGENCE)
+
+- Reference boot-math gates: sectors-per-record even, < 0x11, 0 → 1; default
+  8 sectors/cluster when 0 ([SD] :1025-1045).
+- Product: `BootSector::parse` enforces power-of-two sector sizes 256..=4096,
+  pow2 sectors-per-cluster, signed record-size decode with pow2 bounds
+  512..=65 536 (boot.rs:45-81) — stricter and geometry-correct.
+- Delta: kept the product's validation; the reference's gates are looser
+  sanity checks. Observable behavior equal on valid volumes; the product
+  rejects malformed geometry the reference would tolerate with nonsense
+  defaults.
