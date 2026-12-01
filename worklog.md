@@ -255,3 +255,16 @@ Stage Summary:
 - Session open. Phase 0 (agents A–I, nine extraction sheets) next; nothing in product code changes before worklog/PARITY-PLAN.md is pushed.
 
 ---
+
+## Task ID: 13
+Agent: main agent (Z.ai) — session "Clean-room port of reference algorithms into Rust" (prompt saved token-redacted at worklog/session-clean-room-port-prompt.md)
+Task: Port the reference product's algorithms, engines, loaders, parsers, and utility modules into DiskWizard as production Rust — clean-room re-implementations from understanding, never verbatim copies of decompiled output. Every port cites the corpus artifact (file + address). Every port is proven by a test matching the reference's observable behavior on a controlled fixture. Gate: worklog/PORT-MATRIX.md pushed before any product-code change. This session continues the Task-12 reference-alignment line; its PORT-MATRIX gate supersedes the PARITY-PLAN gate named in Task 12's open entry (that session ended at its own T1 — nothing was extracted, no PARITY-PLAN was written).
+
+Work Log:
+- T1: cloned at 30c0943 (main; clean; the Task-12 session-open commit). Reference corpus cloned read-only at be0cfe9 (easeus-drw-research: architecture/ 9 docs; re-workspace/ with reversed/ghidra-searchdll/NTFSSearchDLL_decompiled.c 62,394 lines, reversed/ghidra-mo/ NTFSLib 25,791 + NTFSFileSystemAnalyser 6,698 + NTFSUtil 132,414 lines, artifacts/ deep docs incl. SearchDLL/ NTFS deep-dives + CORRECTIONS.md 9 errata; og-codebase/ originals 660 MB). Baselines recorded; token kept in the clone's git config only — never committed, never logged.
+- Environment: fresh-recycled Linux sandbox — Rust 1.100.1 reinstalled under /home/z/my-project/.toolchain (repo pin honored); Node 24 / Python 3.12 present. Standing constraint: "real Windows" validation runs through the repo's windows-latest CI (device-e2e.yml machinery), as in Tasks 8–12.
+
+Stage Summary:
+- Session open; prompt archived; baselines recorded. Phase 0 next: agents A–F in parallel (PRODUCT-STATE, REF-INVENTORY, REF-NTFS, REF-LOADERS, REF-SIGNATURES, REF-GRADING), then the PORT-MATRIX consolidation — nothing in product code changes before worklog/PORT-MATRIX.md is pushed.
+
+---
