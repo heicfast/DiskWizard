@@ -131,10 +131,31 @@ function Invoke-BenchCorpus {
   $hl = 0
   for ($j = 0; $j -lt $entries.Count; $j++) {
     $e = $entries[$j]; $p = Join-Path $Root ($e.path -replace '/', '\')
+    # Deterministic attribute slices — the modulo classes COLLIDE by design:
+    # j=83 is BOTH %20==3 (read-only) and %19==7 (ADS); j=243 is read-only and
+    # %29==11 (sparse range); hard-link aliases share the inode of an
+    # already-flagged original. Writing an ADS or a sparse range to a
+    # READ-ONLY file fails ('Could not open the alternate data stream' —
+    # observed at media/video_084.mp4 on runs 46553481004 and 46552094854),
+    # so every write-class attribute is guarded: clear read-only if set,
+    # write, restore — the recorded attrs stay the ground truth.
     if ($j % 20 -eq 3) { Set-ItemProperty $p -Name IsReadOnly -Value $true; $e.attrs += 'R' }
     if ($j % 23 -eq 5) { $f = Get-Item $p -Force; $f.Attributes += [IO.FileAttributes]::Hidden; $e.attrs += 'H' }
-    if ($j % 19 -eq 7) { Set-Content -Path $p -Stream 'bench_ads' -Value 'ads-payload-0123456789'; $e.attrs += 'A' }
-    if ($j % 29 -eq 11) { fsutil sparse setflag $p | Out-Null; fsutil sparse setrange $p 0 4096 | Out-Null; $e.attrs += 'S' }
+    if ($j % 19 -eq 7) {
+      $ro = (Get-Item $p -Force).IsReadOnly
+      if ($ro) { Set-ItemProperty $p -Name IsReadOnly -Value $false }
+      Set-Content -Path $p -Stream 'bench_ads' -Value 'ads-payload-0123456789'
+      if ($ro) { Set-ItemProperty $p -Name IsReadOnly -Value $true }
+      $e.attrs += 'A'
+    }
+    if ($j % 29 -eq 11) {
+      $ro = (Get-Item $p -Force).IsReadOnly
+      if ($ro) { Set-ItemProperty $p -Name IsReadOnly -Value $false }
+      fsutil sparse setflag $p | Out-Null
+      fsutil sparse setrange $p 0 4096 | Out-Null
+      if ($ro) { Set-ItemProperty $p -Name IsReadOnly -Value $true }
+      $e.attrs += 'S'
+    }
     if ($j % 15 -eq 9) { compact /c /f /q $p 2>$null | Out-Null; $e.attrs += 'C' }
     if ($hl -lt 12 -and $j % 17 -eq 4 -and $e.ext -in @('jpg','png')) {
       $alias = "Backups_2026-11\alias_$hl`_$(Split-Path $p -Leaf)"
