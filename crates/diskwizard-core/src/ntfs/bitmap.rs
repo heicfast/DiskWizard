@@ -19,10 +19,34 @@ pub struct ClusterBitmap {
 
 impl ClusterBitmap {
     pub fn load(volume: &NtfsVolume) -> Result<Self> {
+        // Reference locates $Bitmap BY NAME ([SD] FUN_1800410e0 @ decompile
+        // :52049-52074 → FUN_180040d70 @ :51895-51940: hidden+system flags
+        // plus the $FILE_NAME "$Bitmap" — survives a damaged or renumbered
+        // MFT). Record 6 is the fast path on every healthy volume; when it is
+        // not $Bitmap, fall back to a bounded name scan over the MFT.
+        Self::from_record(volume, BITMAP_RECORD).or_else(|_| Self::scan_for_named_bitmap(volume))
+    }
+
+    fn scan_for_named_bitmap(volume: &NtfsVolume) -> Result<Self> {
+        for n in 0..volume.mft.total_records {
+            if n == BITMAP_RECORD {
+                continue;
+            }
+            if let Ok(b) = Self::from_record(volume, n) {
+                return Ok(b);
+            }
+        }
+        Err(Error::parse(
+            "no hidden+system $Bitmap record found in the MFT",
+            0,
+        ))
+    }
+
+    fn from_record(volume: &NtfsVolume, record_no: u64) -> Result<Self> {
         let mut buf = Vec::new();
         volume
             .mft
-            .read_record_with_mirr(&*volume.device, BITMAP_RECORD, &mut buf)?;
+            .read_record_with_mirr(&*volume.device, record_no, &mut buf)?;
         super::record::validate_and_fixup(&mut buf, volume.boot.bytes_per_sector)?;
         let hdr = super::record::parse_header(&buf)?;
         let attrs = super::attribute::iterate(
@@ -30,6 +54,9 @@ impl ClusterBitmap {
             hdr.attributes_offset as usize,
             hdr.used_size as usize,
         )?;
+        if !super::metafiles::is_named_metafile(&buf, &attrs, "$Bitmap") {
+            return Err(Error::parse("record is not the $Bitmap metafile", 0));
+        }
         let total_clusters = volume.boot.total_sectors / volume.boot.sectors_per_cluster as u64;
         let needed = total_clusters
             .checked_add(7)

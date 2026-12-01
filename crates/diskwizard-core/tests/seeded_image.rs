@@ -492,3 +492,43 @@ fn deleted_file_recovery_with_intact_extents() {
     assert!(outcome.verified);
     assert_eq!(outcome.sha256, expected.sha256);
 }
+
+#[test]
+fn bitmap_located_by_name_when_record6_is_not_bitmap() {
+    // Reference location by NAME ([SD] FUN_1800410e0 @ decompile :52049-52074,
+    // FUN_180040d70 @ :51895-51940): swap the $Bitmap record with a file
+    // record through the image bytes — record 6 is no longer $Bitmap, and the
+    // scan must still load the bitmap (deleted-file confidence keeps working)
+    // by finding the hidden+system "$Bitmap" record at its new slot.
+    let specs_local = vec![
+        SeedFile::new("photo.jpg", 2500, false),
+        SeedFile::new("gone.doc", 2000, false).deleted(),
+    ];
+    let seeded = build(&specs_local);
+    let mut image = seeded.image.clone();
+    let rs = seeded.record_size as usize;
+    let off = |rec: u64| (seeded.mft_lcn * 512) as usize + rec as usize * rs;
+    // Move $Bitmap to slot 7 (the first file slot) and the file to slot 6.
+    let mut bitmap_rec = vec![0u8; rs];
+    bitmap_rec.copy_from_slice(&image[off(6)..off(6) + rs]);
+    let mut file_rec = vec![0u8; rs];
+    file_rec.copy_from_slice(&image[off(7)..off(7) + rs]);
+    image[off(6)..off(6) + rs].copy_from_slice(&file_rec);
+    image[off(7)..off(7) + rs].copy_from_slice(&bitmap_rec);
+    let img = temp_path("bitmap-by-name").join("image.raw");
+    std::fs::write(&img, &image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    // The deleted file still gets bitmap-graded confidence (High: clusters
+    // freed) — the bitmap was found by name at slot 7.
+    let gone = nodes.iter().find(|n| n.name == "gone.doc").unwrap();
+    assert_eq!(gone.confidence, scan::Confidence::High);
+    assert!(summary.corrupt == 0, "{summary:?}");
+}
