@@ -279,6 +279,57 @@ function Invoke-GroundTruth {
   return @{ clusters = $out; trim_unmap = $trimUnmap }
 }
 
+# ---- helpers needing the detached VHD ---------------------------------------
+function diskpart-clean-partition {
+  param([string]$VhdPath)
+  Invoke-DwDiskpart @"
+select vdisk file="$VhdPath"
+attach vdisk
+select disk $script:DiskNum
+"@
+  # remove partition entry via diskpart (data bytes untouched in the file)
+  $disk = Get-DwVhdDisk -SizeMB $script:SizeMB
+  $p = Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($p) { Remove-Partition -DiskNumber $disk.Number -PartitionNumber $p.PartitionNumber -Confirm:$false }
+  Dismount-DwVhd -VhdPath $VhdPath
+}
+
+function Invoke-MftDamage {
+  # corrupt a documented record range with random bytes, through the VHD file
+  param([string]$VhdPath, [int]$FirstRecord, [int]$Count, [long]$PartOffset)
+  $fs = [System.IO.File]::Open($VhdPath, 'Open', 'ReadWrite')
+  try {
+    # NTFS boot sector at partition start; MFT cluster LCN at 0x30 (8B); record size at 0x40 (sbyte)
+    $fs.Position = $PartOffset; $boot = [byte[]]::new(512); [void]$fs.Read($boot, 0, 512)
+    $mftLcn = [BitConverter]::ToInt64($boot, 0x30)
+    $recSize = $boot[0x40]; if ($recSize -gt 0x80) { $recSize = [Math]::Pow(2, $recSize - 0x80) } else { $recSize = [Math]::Pow(2, 0x80 - $recSize) }
+    $sectorBytes = [BitConverter]::ToUInt16($boot, 0x0B)
+    $mftOff = $PartOffset + $mftLcn * $sectorBytes * 8   # cluster = 8 sectors on 4K
+    $rng = New-BenchRng 666
+    for ($r = 0; $r -lt $Count; $r++) {
+      $fs.Position = $mftOff + ($FirstRecord + $r) * $recSize
+      $b = [byte[]]::new($recSize); $rng.NextBytes($b); $fs.Write($b, 0, $b.Length)
+    }
+    Write-Host "mft-damage: records $FirstRecord..$($FirstRecord + $Count - 1) at 0x$mftOff"
+  } finally { $fs.Dispose() }
+}
+
+function Invoke-PartialOverwrite {
+  # overwrite the first N sectors of each victim's extents through the VHD
+  param([string]$VhdPath, $Entries, [long]$PartOffset, [int]$ClusterSize, [int]$Sectors)
+  $fs = [System.IO.File]::Open($VhdPath, 'Open', 'ReadWrite')
+  try {
+    $decay = Get-Content (Join-Path $scDir 'decay.json') -Raw | ConvertFrom-Json
+    foreach ($path in $decay.decayed) {
+      $e = $Entries | Where-Object { $_.path -eq $path } | Select-Object -First 1
+      if (-not $e -or $e.lcn -lt 0) { continue }
+      $fs.Position = $PartOffset + [long]$e.lcn * $ClusterSize
+      $b = [byte[]]::new($ClusterSize * [Math]::Ceiling($Sectors / 8))
+      (New-BenchRng 777).NextBytes($b); $fs.Write($b, 0, $b.Length)
+    }
+  } finally { $fs.Dispose() }
+}
+
 # ---- main -------------------------------------------------------------------
 $scDir = Join-Path $OutDir $Scenario
 New-Item -ItemType Directory -Path $scDir -Force | Out-Null
@@ -379,54 +430,3 @@ if ($KeepVhd) {
   Remove-Item $vhd -Force
 } else { Remove-Item $vhd -Force }
 Write-Host "bench: DONE $Scenario -> $scDir"
-
-# ---- helpers needing the detached VHD ---------------------------------------
-function diskpart-clean-partition {
-  param([string]$VhdPath)
-  Invoke-DwDiskpart @"
-select vdisk file="$VhdPath"
-attach vdisk
-select disk $script:DiskNum
-"@
-  # remove partition entry via diskpart (data bytes untouched in the file)
-  $disk = Get-DwVhdDisk -SizeMB $script:SizeMB
-  $p = Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($p) { Remove-Partition -DiskNumber $disk.Number -PartitionNumber $p.PartitionNumber -Confirm:$false }
-  Dismount-DwVhd -VhdPath $VhdPath
-}
-
-function Invoke-MftDamage {
-  # corrupt a documented record range with random bytes, through the VHD file
-  param([string]$VhdPath, [int]$FirstRecord, [int]$Count, [long]$PartOffset)
-  $fs = [System.IO.File]::Open($VhdPath, 'Open', 'ReadWrite')
-  try {
-    # NTFS boot sector at partition start; MFT cluster LCN at 0x30 (8B); record size at 0x40 (sbyte)
-    $fs.Position = $PartOffset; $boot = [byte[]]::new(512); [void]$fs.Read($boot, 0, 512)
-    $mftLcn = [BitConverter]::ToInt64($boot, 0x30)
-    $recSize = $boot[0x40]; if ($recSize -gt 0x80) { $recSize = [Math]::Pow(2, $recSize - 0x80) } else { $recSize = [Math]::Pow(2, 0x80 - $recSize) }
-    $sectorBytes = [BitConverter]::ToUInt16($boot, 0x0B)
-    $mftOff = $PartOffset + $mftLcn * $sectorBytes * 8   # cluster = 8 sectors on 4K
-    $rng = New-BenchRng 666
-    for ($r = 0; $r -lt $Count; $r++) {
-      $fs.Position = $mftOff + ($FirstRecord + $r) * $recSize
-      $b = [byte[]]::new($recSize); $rng.NextBytes($b); $fs.Write($b, 0, $b.Length)
-    }
-    Write-Host "mft-damage: records $FirstRecord..$($FirstRecord + $Count - 1) at 0x$mftOff"
-  } finally { $fs.Dispose() }
-}
-
-function Invoke-PartialOverwrite {
-  # overwrite the first N sectors of each victim's extents through the VHD
-  param([string]$VhdPath, $Entries, [long]$PartOffset, [int]$ClusterSize, [int]$Sectors)
-  $fs = [System.IO.File]::Open($VhdPath, 'Open', 'ReadWrite')
-  try {
-    $decay = Get-Content (Join-Path $scDir 'decay.json') -Raw | ConvertFrom-Json
-    foreach ($path in $decay.decayed) {
-      $e = $Entries | Where-Object { $_.path -eq $path } | Select-Object -First 1
-      if (-not $e -or $e.lcn -lt 0) { continue }
-      $fs.Position = $PartOffset + [long]$e.lcn * $ClusterSize
-      $b = [byte[]]::new($ClusterSize * [Math]::Ceiling($Sectors / 8))
-      (New-BenchRng 777).NextBytes($b); $fs.Write($b, 0, $b.Length)
-    }
-  } finally { $fs.Dispose() }
-}
