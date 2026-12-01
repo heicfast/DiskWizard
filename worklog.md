@@ -214,3 +214,9 @@ Work Log (Task 10 continued):
 
 Stage Summary (interim):
 - Phase 0 pushed (e3f0728); harness + workflows pushed here; next: dispatch bench-smoke, then bench-full; results -> COMPARISON.md/BENCHMARKS.md/baseline.json from artifacts only.
+
+Stage Summary (Task 10, session close):
+- DONE and pushed: Phase-0 six sheets + BENCHMARK-PLAN gate doc (e3f0728); the full benchmark harness tests/bench/ (run_bench.ps1 with 13 scenarios + engine-independent cluster-level ground truth + clean-detach contract; ipc-bench.rs IPC-path runner; run_references.sh + parse_ref.py for TSK/ntfs-recover/mft-rescue; compute_metrics.py with tolerances + asymmetric baseline gate; bootstrap baseline.json + BASELINE-CHANGELOG.md) and four workflows bench-{smoke,full,regression,release}.yml (89d930d latest; all four registered active on remote).
+- IN FLIGHT at close: bench-smoke run 46551520989 + bench-regression run 46551511652 + ci 46551511492 on 89d930d (dispatched after the final YAML fix; statuses live at github.com/heicfast/DiskWizard/actions). If red, the log is the next session's first input; the most likely first-run issues are documented as 'to verify on first CI run' in the Phase-0 sheets.
+- NOT DONE honestly: no green bench-full run yet, so baseline.json stays bootstrap (values null by design — D8), worklog/COMPARISON.md and docs/BENCHMARKS.md are committed placeholders to be filled ONLY from a real run's metrics.json artifacts; validation gates 8-14 (workflows green, results committed, comparison published) remain open for the next session — dispatch bench-full, download bench-full-metrics, populate baseline + COMPARISON + BENCHMARKS, then the release-tag leg.
+- Environment constraint recap: single Linux sandbox, Windows-only gates run via windows-latest CI; token stayed in the clone's git config only; all deliverables mirrored under download/bench-phase0/ and download/bench-harness/ for the user.
