@@ -58,6 +58,7 @@ pub struct SeededImage {
     pub total_clusters: u64,
     pub record_size: u64,
     pub mft_lcn: u64,
+    pub mirr_lcn: u64,
 }
 
 /// Deterministic content (xorshift64*) so image, manifest, and recovery
@@ -161,9 +162,15 @@ fn attr_file_name(name: &str, parent: u64, id: u16) -> Vec<u8> {
 }
 
 fn attr_resident_data(content: &[u8], id: u16) -> Vec<u8> {
+    attr_resident_typed(0x80, content, id)
+}
+
+/// Resident attribute of any type ($STANDARD_INFORMATION 0x10,
+/// $ATTRIBUTE_LIST 0x20, $DATA 0x80, ...).
+fn attr_resident_typed(attr_type: u32, content: &[u8], id: u16) -> Vec<u8> {
     let mut out = Vec::new();
     let len = 0x18 + content.len();
-    attr_header_common(&mut out, 0x80, len as u32, false, 0, id);
+    attr_header_common(&mut out, attr_type, len as u32, false, 0, id);
     out.extend_from_slice(&(content.len() as u32).to_le_bytes());
     out.extend_from_slice(&0x18u16.to_le_bytes());
     out.extend_from_slice(&[0u8; 2]); // pad: resident content begins at 0x18
@@ -171,14 +178,62 @@ fn attr_resident_data(content: &[u8], id: u16) -> Vec<u8> {
     out
 }
 
+/// $STANDARD_INFORMATION (0x10): four timestamps, DOS flags at +0x20, total
+/// 0x48 bytes of resident content. Metafiles carry hidden|system (0x06),
+/// regular files archive (0x20) — the flags the engine's metafile tests read.
+fn attr_standard_information(flags: u32, id: u16) -> Vec<u8> {
+    let mut c = vec![0u8; 0x48];
+    for i in 0..4 {
+        c[i * 8..i * 8 + 8].copy_from_slice(&1164447360000000u64.to_le_bytes());
+    }
+    c[0x20..0x24].copy_from_slice(&flags.to_le_bytes());
+    attr_resident_typed(0x10, &c, id)
+}
+
+/// $ATTRIBUTE_LIST (0x20) with resident entries — the fragmented-$MFT signal
+/// (engine port: NTFSSearchDLL FUN_18001a540 @ :20769).
+fn attr_attribute_list(entries: &[(u32, u64, u64, u16)], id: u16) -> Vec<u8> {
+    let mut c = Vec::new();
+    for (attr_type, vcn, base_reference, attr_id) in entries {
+        c.extend_from_slice(&attr_type.to_le_bytes());
+        c.extend_from_slice(&0x1Au16.to_le_bytes()); // entry length
+        c.push(0); // name length
+        c.push(0); // name offset
+        c.extend_from_slice(&vcn.to_le_bytes());
+        c.extend_from_slice(&base_reference.to_le_bytes());
+        c.extend_from_slice(&attr_id.to_le_bytes());
+        // Unnamed entries are exactly 0x1A bytes — no tail padding.
+    }
+    attr_resident_typed(0x20, &c, id)
+}
+
 fn attr_nonres_data(runs: &[(u64, u64)], allocated: u64, real: u64, init: u64, id: u16) -> Vec<u8> {
+    attr_nonres_data_at(0, runs, allocated, real, init, id)
+}
+
+/// Non-resident $DATA continuing at `start_vcn` (an MFT extension record's
+/// segment carries the VCN it continues from — absolute VCN).
+#[allow(clippy::too_many_arguments)]
+fn attr_nonres_data_at(
+    start_vcn: u64,
+    runs: &[(u64, u64)],
+    allocated: u64,
+    real: u64,
+    init: u64,
+    id: u16,
+) -> Vec<u8> {
     let runlist = encode_runs(runs);
     let total_clusters: u64 = runs.iter().map(|r| r.1).sum();
+    let last_vcn = if total_clusters > 0 {
+        start_vcn + total_clusters - 1
+    } else {
+        start_vcn
+    };
     let mut out = Vec::new();
     let len = 0x40 + runlist.len();
     attr_header_common(&mut out, 0x80, len as u32, true, 0, id);
-    out.extend_from_slice(&0u64.to_le_bytes()); // start VCN
-    out.extend_from_slice(&(total_clusters.saturating_sub(1)).to_le_bytes()); // last VCN
+    out.extend_from_slice(&start_vcn.to_le_bytes()); // start VCN
+    out.extend_from_slice(&last_vcn.to_le_bytes()); // last VCN
     out.extend_from_slice(&0x40u16.to_le_bytes()); // runlist offset
     out.extend_from_slice(&0u16.to_le_bytes()); // compression unit
     out.extend_from_slice(&0u32.to_le_bytes()); // padding
@@ -205,7 +260,17 @@ fn attr_nonres_bitmap(
 
 /// Assemble one MFT record with the given attributes, then apply the USA
 /// fixup (USN at the tail of each 512-byte sector, originals in the USA).
+/// The base-record reference defaults to 0 (a base record).
 fn build_record(sequence: u16, flags: u16, attrs: &[Vec<u8>]) -> Vec<u8> {
+    build_record_with_base(sequence, flags, 0, attrs)
+}
+
+fn build_record_with_base(
+    sequence: u16,
+    flags: u16,
+    base_record: u64,
+    attrs: &[Vec<u8>],
+) -> Vec<u8> {
     let mut b = vec![0u8; 1024];
     b[0..4].copy_from_slice(b"FILE");
     b[4..6].copy_from_slice(&48u16.to_le_bytes());
@@ -214,6 +279,7 @@ fn build_record(sequence: u16, flags: u16, attrs: &[Vec<u8>]) -> Vec<u8> {
     let mut off = 56usize;
     b[20..22].copy_from_slice(&(off as u16).to_le_bytes());
     b[22..24].copy_from_slice(&flags.to_le_bytes());
+    b[32..40].copy_from_slice(&base_record.to_le_bytes());
     for a in attrs {
         b[off..off + a.len()].copy_from_slice(a);
         off += a.len();
@@ -252,12 +318,47 @@ fn boot_sector(total_sectors: u64, mft_lcn: u64, mirr_lcn: u64) -> Vec<u8> {
 }
 
 pub fn build(files: &[SeedFile]) -> SeededImage {
+    build_impl(files, None)
+}
+
+/// Seeded image with a FRAGMENTED $MFT: records `0..fragment1_records` live
+/// in fragment 1 (the only run record 0's own $DATA describes), the rest in
+/// fragment 2 — reachable only through record 0's $ATTRIBUTE_LIST pointing
+/// at an extension record inside fragment 1. This is the fragmented-$MFT
+/// bootstrap shape the engine follows (reference NTFSSearchDLL
+/// FUN_18001a540 @ decompile :20769).
+///
+/// `fragment1_records` must be at least 8 (the seven metadata records plus
+/// the extension record must be reachable in fragment 1) and leave at least
+/// one file record in fragment 2.
+pub fn build_fragmented_mft(files: &[SeedFile], fragment1_records: u64) -> SeededImage {
+    build_impl(files, Some(fragment1_records))
+}
+
+fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage {
     const CS: u64 = 512;
     const RS: u64 = 1024;
-    let n_records = (7 + files.len()) as u64;
+    const SI_META: u32 = 0x06; // hidden|system — the metafile flag pair
+    const SI_FILE: u32 = 0x20; // archive — regular files
+    let extension_record: u64 = 7;
+    let fragmented = fragment1_records.is_some();
+    let first_file_record = if fragmented { 8 } else { 7 };
+    let n_records = (first_file_record + files.len()) as u64;
+    let frag1_records = fragment1_records.unwrap_or(n_records);
+    assert!(
+        frag1_records > extension_record,
+        "fragment 1 must hold the metadata records and the extension record"
+    );
+    if fragmented {
+        assert!(
+            frag1_records < n_records,
+            "fragment 2 must hold at least one record"
+        );
+    }
     let mft_lcn = 4u64;
-    let mft_clusters = n_records * (RS / CS);
-    let mirr_lcn = mft_lcn + mft_clusters + 1;
+    let frag1_clusters = frag1_records * (RS / CS);
+    let frag2_clusters = (n_records - frag1_records) * (RS / CS);
+    let mirr_lcn = mft_lcn + frag1_clusters + 1;
     let mirr_clusters = 4 * (RS / CS); // first four records
     let bitmap_lcn = mirr_lcn + mirr_clusters + 1;
     // 8 clusters = 4096 bytes of bitmap covers volumes up to 32768 clusters
@@ -287,17 +388,15 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         }
     }
     next2 = next1;
-    for (i, runs) in runs_per_file.iter_mut().enumerate() {
-        if let Some(r) = runs {
-            if r.len() == 2 {
-                let second = r[1].1;
-                r[1].0 = next2;
-                next2 += second;
-            }
-            let _ = i;
+    for r in runs_per_file.iter_mut().flatten() {
+        if r.len() == 2 {
+            let second = r[1].1;
+            r[1].0 = next2;
+            next2 += second;
         }
     }
-    let total_clusters = next2 + 4; // slack
+    let mft2_lcn = next2 + 4; // fragment 2 of the MFT, after the data area
+    let total_clusters = mft2_lcn + frag2_clusters + 4; // slack
     assert!(
         total_clusters <= bitmap_clusters * CS * 8,
         "image exceeds 1-cluster bitmap"
@@ -309,25 +408,42 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
     // Metadata records
     let in_use_dir = 0x0001 | 0x0002;
     let in_use = 0x0001u16;
-    let mut records: Vec<Vec<u8>> = Vec::with_capacity(7 + files.len());
-    records.push(build_record(
-        1,
-        in_use,
-        &[
-            attr_file_name("$MFT", 5, 1),
-            attr_nonres_data(
-                &[(mft_lcn, mft_clusters)],
-                mft_clusters * CS,
-                n_records * RS,
-                n_records * RS,
-                2,
-            ),
-        ],
+    let full_mft_bytes = n_records * RS;
+    let mft_runs: Vec<(u64, u64)> = if fragmented {
+        vec![(mft_lcn, frag1_clusters)] // fragment 2 lives behind the attr-list chain
+    } else {
+        vec![(mft_lcn, n_records * (RS / CS))]
+    };
+    let mut rec0_attrs = vec![
+        attr_standard_information(SI_META, 3),
+        attr_file_name("$MFT", 5, 1),
+    ];
+    if fragmented {
+        let frag2_start_vcn = frag1_records * (RS / CS);
+        rec0_attrs.push(attr_attribute_list(
+            &[
+                // the base $DATA segment (record 0's own)
+                (0x80, 0, 1u64 << 48, 2),
+                // the extension segment: record `extension_record`, seq 1
+                (0x80, frag2_start_vcn, extension_record | (1u64 << 48), 2),
+            ],
+            4,
+        ));
+    }
+    rec0_attrs.push(attr_nonres_data(
+        &mft_runs,
+        full_mft_bytes,
+        full_mft_bytes,
+        full_mft_bytes,
+        2,
     ));
+    let mut records: Vec<Vec<u8>> = Vec::with_capacity(first_file_record + files.len());
+    records.push(build_record(1, in_use, &rec0_attrs));
     records.push(build_record(
         1,
         in_use,
         &[
+            attr_standard_information(SI_META, 3),
             attr_file_name("$MFTMirr", 5, 1),
             attr_nonres_data(
                 &[(mirr_lcn, mirr_clusters)],
@@ -342,6 +458,7 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         1,
         in_use,
         &[
+            attr_standard_information(SI_META, 3),
             attr_file_name("$LogFile", 5, 1),
             attr_resident_data(&[0u8; 16], 2),
         ],
@@ -350,6 +467,7 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         1,
         in_use,
         &[
+            attr_standard_information(SI_META, 3),
             attr_file_name("$Volume", 5, 1),
             attr_resident_data(&[0u8; 8], 2),
         ],
@@ -358,16 +476,25 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         1,
         in_use,
         &[
+            attr_standard_information(SI_META, 3),
             attr_file_name("$AttrDef", 5, 1),
             attr_resident_data(&[0u8; 8], 2),
         ],
     ));
-    records.push(build_record(1, in_use_dir, &[attr_file_name(".", 5, 1)]));
+    records.push(build_record(
+        1,
+        in_use_dir,
+        &[
+            attr_standard_information(SI_META, 3),
+            attr_file_name(".", 5, 1),
+        ],
+    ));
     let bitmap_len = (total_clusters as usize).div_ceil(8);
     records.push(build_record(
         1,
         in_use,
         &[
+            attr_standard_information(SI_META, 3),
             attr_file_name("$Bitmap", 5, 1),
             attr_nonres_bitmap(
                 &[(bitmap_lcn, bitmap_clusters)],
@@ -378,13 +505,38 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
             ),
         ],
     ));
+    // The $MFT extension record (fragmented images only): nameless, base
+    // record 0, carrying fragment 2's $DATA segment continuing at the
+    // fragment-2 start VCN.
+    if fragmented {
+        let frag2_start_vcn = frag1_records * (RS / CS);
+        records.push(build_record_with_base(
+            1,
+            in_use,
+            1u64 << 48, // base = record 0, sequence 1
+            &[
+                attr_standard_information(SI_META, 3),
+                attr_nonres_data_at(
+                    frag2_start_vcn,
+                    &[(mft2_lcn, frag2_clusters)],
+                    frag2_clusters * CS,
+                    frag2_clusters * CS,
+                    frag2_clusters * CS,
+                    2,
+                ),
+            ],
+        ));
+    }
 
     // File records + data + manifest
     let mut manifest = Vec::new();
     for (i, f) in files.iter().enumerate() {
-        let record_no = (7 + i) as u64;
+        let record_no = (first_file_record + i) as u64;
         let content = content_bytes(record_no, f.size as usize);
-        let mut attrs = vec![attr_file_name(&f.name, 5, 1)];
+        let mut attrs = vec![
+            attr_standard_information(SI_FILE, 3),
+            attr_file_name(&f.name, 5, 1),
+        ];
         if f.resident {
             assert!(f.size as usize <= 400, "resident seed too large");
             attrs.push(attr_resident_data(&content, 2));
@@ -422,12 +574,16 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         }
     }
 
-    // Place MFT records
+    // Place MFT records: fragment 1 from mft_lcn, fragment 2 from mft2_lcn
     for (i, rec) in records.iter().enumerate() {
-        let off = (mft_lcn * CS + i as u64 * RS) as usize;
+        let off = if (i as u64) < frag1_records {
+            (mft_lcn * CS + i as u64 * RS) as usize
+        } else {
+            (mft2_lcn * CS + (i as u64 - frag1_records) * RS) as usize
+        };
         image[off..off + 1024].copy_from_slice(rec);
     }
-    // $MFTMirr: first four records
+    // $MFTMirr: first four records (inside fragment 1)
     for (i, rec) in records.iter().take(4).enumerate() {
         let off = (mirr_lcn * CS + i as u64 * RS) as usize;
         image[off..off + 1024].copy_from_slice(rec);
@@ -438,7 +594,10 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         bits[(lcn / 8) as usize] |= 1 << (lcn % 8);
     };
     mark(&mut bits, 0); // boot
-    for c in mft_lcn..mft_lcn + mft_clusters {
+    for c in mft_lcn..mft_lcn + frag1_clusters {
+        mark(&mut bits, c);
+    }
+    for c in mft2_lcn..mft2_lcn + frag2_clusters {
         mark(&mut bits, c);
     }
     for c in mirr_lcn..mirr_lcn + mirr_clusters {
@@ -466,6 +625,7 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         total_clusters,
         record_size: RS,
         mft_lcn,
+        mirr_lcn,
     }
 }
 

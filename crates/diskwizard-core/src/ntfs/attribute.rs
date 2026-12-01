@@ -6,6 +6,7 @@ use super::{read_u16, read_u32, read_u64};
 use crate::error::{Error, Result};
 
 pub const ATTR_STANDARD_INFORMATION: u32 = 0x10;
+pub const ATTR_ATTRIBUTE_LIST: u32 = 0x20;
 pub const ATTR_FILE_NAME: u32 = 0x30;
 pub const ATTR_DATA: u32 = 0x80;
 pub const ATTR_BITMAP: u32 = 0xB0;

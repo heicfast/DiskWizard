@@ -8,6 +8,7 @@ pub mod attribute;
 pub mod bitmap;
 pub mod boot;
 pub mod filename;
+pub mod metafiles;
 pub mod mft;
 pub mod record;
 pub mod runlist;
