@@ -267,6 +267,13 @@ Work Log:
 Stage Summary:
 - Session open; prompt archived; baselines recorded. Phase 0 next: agents A–F in parallel (PRODUCT-STATE, REF-INVENTORY, REF-NTFS, REF-LOADERS, REF-SIGNATURES, REF-GRADING), then the PORT-MATRIX consolidation — nothing in product code changes before worklog/PORT-MATRIX.md is pushed.
 
+Work Log (Task 13 continued):
+- T2: agents A–F ran in parallel; six sheets written, reviewed (structure + citation spot-checks; the only flagged strings were false positives) and pushed at 898c1bc: PRODUCT-STATE (600 ln), REF-INVENTORY (327), REF-NTFS (515 — agent C's verified findings re-verified and COMPLETED by a continuation agent: the $UsnJrnl/$Extend chain is now decoded end-to-end, USN_RECORD_V2 reason-0x200 delete filter and the name+timestamp backfill of deleted refs), REF-LOADERS (436), REF-SIGNATURES (584 — full 139-entry raw_signs.json table + the 8 grammar validators + FileFilter/FilterFolder verbatim), REF-GRADING (234 — the 3-band model with the monotonic up-only setter and every verified threshold). Rebased over the concurrent Task-14 bench session's pushes (its 4 sheets at 5ac20af + the 734b0ba engine skipped/corrupt fix adopted as the classification baseline) — never force-pushed.
+- T3: worklog/PORT-MATRIX.md consolidated by the main agent from the six sheets (agent G's role): every P0/P1/P2 row cited to corpus artifacts with the current product state and the decision (PORT/ADD/PRESERVE/DEFER), a 10-item UNRESOLVED ledger (corpus-does-not-document — never invented), dependency graph, per-port validation plan. Headline port decisions: torn-record tolerance (the reference swallows a USN mismatch when the attribute walk passes); $MFT-bootstrap $ATTRIBUTE_LIST chain following; the metafile name-table filter; the strict 0x3ff-size deleted-viability model with the destroy-only-when-fully-reclaimed rule + a live-extent claim map; name-based $Bitmap location; the 3-band recovery-chance with the verified size rules; FileFilter.xml category membership; FilterFolder junk filter + PriorityDisplayType ordering; the signature registry + 8 grammar validators. USN backfill chain, deep scan, other filesystems, full carving: P3-deferred with precise scope.
+
+Stage Summary (T2+T3):
+- Phase 0 complete: six agent sheets + the consolidated PORT-MATRIX gate document pushed. Nothing in product code changed. Next: T4 (licenses + ADR 0003), then the P0 ports T5–T12 per the matrix.
+
 ---
 
 ---
