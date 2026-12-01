@@ -394,7 +394,7 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
     let confidence = if hdr.in_use {
         Confidence::High
     } else {
-        confidence_for(runs.as_deref(), resident.is_some(), sparse, bitmap)
+        confidence_for(runs.as_deref(), resident.is_some(), sparse, bitmap, size)
     };
     let live = hdr.in_use;
     RecordOutcome::Node(
@@ -417,17 +417,32 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
     )
 }
 
-/// Deleted-file confidence (documented heuristic, REF-NTFS-DEEP.md): extent
-/// viability against $Bitmap; sparse/compressed files cannot be reconstructed
-/// from raw runs in this phase.
+/// Deleted-file confidence — the reference's verified recovery-chance inputs
+/// (DRWUI CRecoverability, FUN_14038ac90 @ decompile :605686: size < 1 → Low;
+/// the NTFS deep pass FUN_14038b0e0 @ :605920-605925: the small-file fast path
+/// size < 0x400 → High; worklog/REF-GRADING.md §2; plan: PORT-MATRIX.md §1.7b):
+/// size < 1 → Low first (nothing to recover), then resident → High (data in
+/// the record), then the < 0x400 small-file fast path → High. The middle
+/// bands ride the product's bitmap-verified heuristic (all-free → High,
+/// majority-free → Medium, else Low) — the reference's deep-pass probes
+/// behind the middle are UNRESOLVED (PORT-MATRIX §5.5; PARITY-DELTAS D7).
+/// Grade placement is engine-side here, UI-side in the reference
+/// (PARITY-DELTAS D8).
 fn confidence_for(
     runs: Option<&[DataRun]>,
     resident: bool,
     sparse: bool,
     bitmap: Option<&ClusterBitmap>,
+    size: u64,
 ) -> Confidence {
+    if size < 1 {
+        return Confidence::Low; // reference: size < 1 → Low
+    }
     if resident {
         return Confidence::High; // data is in the MFT record itself
+    }
+    if size < 0x400 {
+        return Confidence::High; // small-file fast path (verified input)
     }
     if sparse {
         return Confidence::Low;
@@ -470,7 +485,8 @@ pub struct TreeStats {
 }
 
 /// Reconstruct paths from parent chains. Orphaned chains (missing parent) go
-/// to `Lost Files`; cycles break to `Lost Files/Cycle`; recursion is bounded
+/// to `File Path Lost` (the reference engine's lost-file root — NTFSSearchDLL
+/// FUN_180037ea0 @ decompile :44708-44713); cycles break there too; recursion is bounded
 /// by MAX_DEPTH (REF-NTFS-DEEP orphan/cycle handling; BUILD-PLAN §5).
 pub fn build_paths(nodes: Vec<FileNode>) -> (Vec<PathEntry>, TreeStats) {
     const MAX_DEPTH: usize = 128;
@@ -503,7 +519,7 @@ pub fn build_paths(nodes: Vec<FileNode>) -> (Vec<PathEntry>, TreeStats) {
                 }
             }
             Err(()) => {
-                let orphan = format!("Lost Files/{}", node.name);
+                let orphan = format!("File Path Lost/{}", node.name);
                 out.push(PathEntry { path: orphan, node });
             }
         }
