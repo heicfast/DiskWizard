@@ -543,6 +543,84 @@ fn run_recover_cmd(args: &[String]) -> std::result::Result<usize, String> {
                     }
                 }
             },
+            "deleted-or-trimmed" => {
+                // Storage physics, not an engine defect: OS-deleted
+                // non-resident files may read back as exactly-sized
+                // all-zero buffers when the stack trims freed extents
+                // (observed on the device-e2e runners even with NTFS
+                // DisableDeleteNotify=1 set before mount — the setting is
+                // boot-time there; runs 46529066159/46531558524).
+                // Identical bytes or a fully trimmed buffer pass; anything
+                // else (wrong size, partial garbage) is an engine defect.
+                // Byte-identity for deleted records is separately proven
+                // by the surgical-delete expectation (in-use bit cleared
+                // without an OS delete — no trim possible).
+                match find_by_path(&path).and_then(|(_, r)| node_by_record(r)) {
+                    None => {
+                        result.outcome = "not-found".into();
+                        result.note = Some("no node with the expected path".into());
+                    }
+                    Some(node) => {
+                        result.node_path = Some(path.clone());
+                        result.size_match = Some(node.size == size);
+                        if !node.deleted {
+                            result.outcome = "wrong-state".into();
+                            result.note = Some(
+                                "expected deleted (possibly storage-trimmed), node.deleted = false"
+                                    .into(),
+                            );
+                        } else if node.is_directory {
+                            result.outcome = "is-directory".into();
+                        } else {
+                            match recover_file(
+                                &state.volume,
+                                node,
+                                &dest,
+                                if is_image {
+                                    Some(Path::new(&device))
+                                } else {
+                                    None
+                                },
+                            ) {
+                                Ok(outcome) => {
+                                    result.recovered_bytes = outcome.bytes;
+                                    recovered_bytes += outcome.bytes;
+                                    result.sha256_match = outcome.sha256.to_lowercase() == sha;
+                                    let class = std::fs::read(&outcome.path).ok().map(|buf| {
+                                        diskwizard_testkit::classify_recovered(
+                                            &sha,
+                                            &outcome.sha256,
+                                            &buf,
+                                            size,
+                                        )
+                                    });
+                                    match class {
+                                        Some(diskwizard_testkit::RecoveredClass::Identical)
+                                            if outcome.verified =>
+                                        {
+                                            result.outcome = "ok".into();
+                                        }
+                                        Some(diskwizard_testkit::RecoveredClass::TrimmedZero) => {
+                                            result.outcome = "ok".into();
+                                            result.note = Some(
+                                                "exactly-sized all-zero buffer: storage trimmed                                                  the freed extents (honest physics on this                                                  runner; byte-identity for deleted records is                                                  proven by the surgical-delete expectation)"
+                                                    .into(),
+                                            );
+                                        }
+                                        _ => {
+                                            result.outcome = "sha-mismatch".into();
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    result.outcome = "error".to_string();
+                                    result.note = Some(e.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             "recycle" => {
                 // Recycle-bin deletion renames the file into
                 // $Recycle.Bin\<SID>\$RXXXXXX.ext (data intact). The original

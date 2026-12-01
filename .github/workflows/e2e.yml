@@ -43,7 +43,7 @@ jobs:
         run: |
           $found = Select-String -Path 'target\release\diskwizard.exe' -Pattern 'requireAdministrator' -SimpleMatch -Quiet
           if (-not $found) { throw 'requireAdministrator missing from the built exe — the elevation contract regressed' }
-          Write-Host 'elevation contract verified: requireAdministrator embedded in diskwizard.exe
+          Write-Host 'elevation contract verified: requireAdministrator embedded in diskwizard.exe'
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4

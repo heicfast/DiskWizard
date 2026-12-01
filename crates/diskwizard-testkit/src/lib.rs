@@ -468,3 +468,80 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
         mft_lcn,
     }
 }
+
+/// Classification of a recovered buffer against the manifest ground truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveredClass {
+    /// Byte-identical to the seeded hash.
+    Identical,
+    /// Exactly-sized all-zero bytes: the storage stack returned trimmed
+    /// extents for the freed clusters (OS-delete on trim-enabled media —
+    /// observed on the device-e2e runners even with NTFS
+    /// DisableDeleteNotify=1 set before mount; the setting is boot-time
+    /// there. Runs 46529066159 and 46531558524: every OS-deleted
+    /// non-resident file recovered as an exactly-sized all-zero buffer
+    /// while live files were byte-identical and the resident deleted file
+    /// survived inside its MFT record).
+    TrimmedZero,
+    /// Neither — an engine defect (wrong bytes, wrong size).
+    Mismatch,
+}
+
+/// Classify recovered bytes against the measured ground-truth hash.
+pub fn classify_recovered(
+    expected_sha256: &str,
+    recovered_sha256: &str,
+    bytes: &[u8],
+    expected_size: u64,
+) -> RecoveredClass {
+    if expected_sha256.eq_ignore_ascii_case(recovered_sha256) {
+        return RecoveredClass::Identical;
+    }
+    if bytes.len() as u64 == expected_size && bytes.iter().all(|&b| b == 0) {
+        return RecoveredClass::TrimmedZero;
+    }
+    RecoveredClass::Mismatch
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+
+    const SHA_A: &str = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+    const SHA_B: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    #[test]
+    fn identical_hash_classifies_identical() {
+        assert_eq!(
+            classify_recovered(SHA_A, &SHA_A.to_uppercase(), &[1, 2, 3], 3),
+            RecoveredClass::Identical
+        );
+    }
+
+    #[test]
+    fn exactly_sized_zero_buffer_classifies_trimmed() {
+        let zeros = vec![0u8; 4096];
+        assert_eq!(
+            classify_recovered(SHA_A, SHA_B, &zeros, 4096),
+            RecoveredClass::TrimmedZero
+        );
+    }
+
+    #[test]
+    fn zero_buffer_of_wrong_size_is_a_mismatch() {
+        let zeros = vec![0u8; 2048];
+        assert_eq!(
+            classify_recovered(SHA_A, SHA_B, &zeros, 4096),
+            RecoveredClass::Mismatch
+        );
+    }
+
+    #[test]
+    fn nonzero_bytes_with_wrong_hash_is_a_mismatch() {
+        let data = vec![7u8; 4096];
+        assert_eq!(
+            classify_recovered(SHA_A, SHA_B, &data, 4096),
+            RecoveredClass::Mismatch
+        );
+    }
+}

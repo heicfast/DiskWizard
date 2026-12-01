@@ -78,12 +78,15 @@ Set-DwExpect -Entries $entries -Path 'trash/old_notes.txt' -Expect 'deleted'
 # 3) folder delete: the whole media/ tree and its children
 Remove-Item -LiteralPath (Join-Path $root 'media') -Recurse -Force
 foreach ($e in $entries) {
-  if ($e.path -like 'media/*') { $e.expect = 'deleted' }
+  # OS-deleted non-resident files: this storage may trim freed
+  # extents (see the surgical-delete section below) - identical bytes
+  # OR an exactly-sized all-zero buffer pass; anything else fails.
+  if ($e.path -like 'media/*') { $e.expect = 'deleted-or-trimmed' }
 }
 
 # 4) second permanent delete
 Remove-Item -LiteralPath (Join-Path $root 'trash/pic_005.jpg') -Force
-Set-DwExpect -Entries $entries -Path 'trash/pic_005.jpg' -Expect 'deleted'
+Set-DwExpect -Entries $entries -Path 'trash/pic_005.jpg' -Expect 'deleted-or-trimmed'
 
 Write-DwManifest -Entries $entries -Path $manifestPath
 
@@ -96,6 +99,48 @@ Write-DwManifest -Entries $entries -Path $manifestPath
 # format-time records, on a volume the seeding had just grown past 40
 # records. Write-VolumeCache flushes the cache to disk first.
 Write-VolumeCache -DriveLetter $info.Letter
+
+# --- surgical deleted-file scenario (byte-identical proof, trim-proof) ---
+# This runner's storage returns zeroed reads for freed extents even with
+# NTFS DisableDeleteNotify=1 set before the mount (the setting is boot-time
+# here - empirically proven on runs 46529066159 and 46531558524: every
+# OS-deleted non-resident file recovered as an exactly-sized all-zero
+# buffer while live files stayed byte-identical and the resident deleted
+# file survived inside its MFT record). To still PROVE byte-identical
+# deleted-record recovery on real NTFS hardware, one file is deleted
+# surgically: with the VHD detached, clear its MFT record's in-use bit
+# (flags byte at record offset 22) directly through the VHD file. No OS
+# delete happens, so no trim can occur - the clusters stay allocated in
+# $Bitmap and the bytes stay on disk. The manifest then REQUIRES
+# byte-identical recovery of that record.
+$scanPre = Join-Path $ResultsDir 'scan-pre.json'
+Write-Host "phase1: scan (attached, to locate the record) $dev"
+& $DwE2eExe 'scan' '--device' $dev '--out' $scanPre
+if ($LASTEXITCODE -ne 0) { throw "dw-e2e scan failed with exit code $LASTEXITCODE" }
+$scan1 = Get-Content -Path $scanPre -Raw | ConvertFrom-Json
+$target = @($scan1.nodes | Where-Object { $_.name -eq 'report.txt' }) | Select-Object -First 1
+if (-not $target) { throw 'report.txt not found in the pre-surgical scan' }
+
+Dismount-DwVhd -VhdPath $VhdPath
+$flagOffset = [long]$scan1.volume.partition_offset_bytes + [long]$scan1.volume.mft_byte_offset + [long]$target.record * [long]$scan1.volume.record_size + 22
+$fs = [System.IO.FileStream]::new($VhdPath, 'Open', 'ReadWrite', 'ReadWrite')
+try {
+  $null = $fs.Seek($flagOffset, 'Begin')
+  $flags = $fs.ReadByte()
+  if ($flags -lt 0) { throw 'cannot read the record flags byte' }
+  if (($flags -band 1) -eq 0) { throw "record $($target.record) in-use bit already clear - unexpected" }
+  $null = $fs.Seek($flagOffset, 'Begin')
+  $fs.WriteByte([byte]($flags -band 0xFE))
+  $fs.Flush()
+}
+finally { $fs.Dispose() }
+Write-Host ("phase1: surgical delete - report.txt (record {0}) in-use bit cleared at VHD byte offset {1}" -f $target.record, $flagOffset)
+Set-DwExpect -Entries $entries -Path 'docs/report.txt' -Expect 'deleted'
+Write-DwManifest -Entries $entries -Path $manifestPath
+
+$disk = Mount-DwVhd -VhdPath $VhdPath -SizeMB $SizeMB
+$dev = "\\.\PhysicalDrive$($disk.Number)"
+Write-Host "phase1: remounted as $dev"
 
 Write-Host "phase1: plan $dev"
 & $DwE2eExe 'plan' '--device' $dev
