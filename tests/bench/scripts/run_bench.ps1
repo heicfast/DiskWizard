@@ -296,15 +296,23 @@ select disk $script:DiskNum
 
 function Invoke-MftDamage {
   # corrupt a documented record range with random bytes, through the VHD file
-  param([string]$VhdPath, [int]$FirstRecord, [int]$Count, [long]$PartOffset)
+  param([string]$VhdPath, [int]$FirstRecord, [int]$Count, [long]$PartOffset, [int]$ClusterSize)
   $fs = [System.IO.File]::Open($VhdPath, 'Open', 'ReadWrite')
   try {
-    # NTFS boot sector at partition start; MFT cluster LCN at 0x30 (8B); record size at 0x40 (sbyte)
+    # NTFS boot sector at partition start; MFT cluster LCN at 0x30 (8B); record
+    # size at 0x40 is a SIGNED byte: values >= 0x80 are two's-complement
+    # negatives meaning 2^(-v) BYTES per record (0xF6 = -10 -> 2^10 = 1024),
+    # non-negative values mean v CLUSTERS per record. The old decode computed
+    # 2^(v - 0x80) = 2^118 for 0xF6, seeking Position to ~8E+36 ('Arithmetic
+    # operation resulted in an overflow' — run 46578209564). Cluster offset
+    # uses the measured cluster size, not a hardcoded 8-sector assumption.
     $fs.Position = $PartOffset; $boot = [byte[]]::new(512); [void]$fs.Read($boot, 0, 512)
     $mftLcn = [BitConverter]::ToInt64($boot, 0x30)
-    $recSize = $boot[0x40]; if ($recSize -gt 0x80) { $recSize = [Math]::Pow(2, $recSize - 0x80) } else { $recSize = [Math]::Pow(2, 0x80 - $recSize) }
-    $sectorBytes = [BitConverter]::ToUInt16($boot, 0x0B)
-    $mftOff = $PartOffset + $mftLcn * $sectorBytes * 8   # cluster = 8 sectors on 4K
+    $rb = $boot[0x40]
+    if ($rb -ge 0x80) { $recSize = [long][Math]::Pow(2, 256 - $rb) } else { $recSize = [long]$rb * $ClusterSize }
+    if ($recSize -le 0) { throw "mft-damage: nonsensical record size $recSize (boot byte 0x$($rb.ToString('x2')))" }
+    $mftOff = $PartOffset + $mftLcn * [long]$ClusterSize
+    if ($mftOff -lt $PartOffset -or $mftOff -gt $fs.Length) { throw "mft-damage: MFT offset $mftOff outside the VHD ($($fs.Length))" }
     $rng = New-BenchRng 666
     for ($r = 0; $r -lt $Count; $r++) {
       $fs.Position = $mftOff + ($FirstRecord + $r) * $recSize
@@ -360,7 +368,7 @@ if ($leftover.Count -gt 0) { throw "UNCLEAN DETACH: $($leftover.Count) file-back
 
 # post-detach VHD-file surgery for scenarios that need it
 if ($script:PartitionDeleted) { diskpart-clean-partition -VhdPath $vhd }
-if ($script:MftDamage) { Invoke-MftDamage -VhdPath $vhd -FirstRecord 24 -Count $CorruptRecords -PartOffset $part.Offset }
+if ($script:MftDamage) { Invoke-MftDamage -VhdPath $vhd -FirstRecord 24 -Count $CorruptRecords -PartOffset $part.Offset -ClusterSize $clusterSize }
 if ($script:PartialOverwrite) { Invoke-PartialOverwrite -VhdPath $vhd -Entries $entries -PartOffset $part.Offset -ClusterSize $clusterSize -Sectors 8 }
 
 # engine-independent ground truth + expected outcome
@@ -382,6 +390,27 @@ foreach ($e in $entries) {
   $expected.files[$e.path] = $status
 }
 $expected | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $scDir 'expected-outcome.json') -Encoding utf8
+
+# dw-e2e expectations from the ground truth: the CLI run must ATTEMPT
+# recovery of every deleted record. The manifest was written at seed time,
+# when every file was live — dw-e2e defaults a missing expect to 'live',
+# marks every deleted record wrong-state, and recovers NOTHING deleted,
+# hollowing out the whole benchmark (recall would measure live files only).
+# recycle_bin_delete moves the bytes under $RECYCLE.BIN (the 'recycle'
+# class locates the $R twin by content); intact deleted clusters require
+# byte-identical recovery; zeroed/decayed/unknown clusters are still
+# attempted via 'deleted-or-trimmed' — the metrics score every outcome
+# honestly from the recovered bytes, never from dw-e2e's exit code.
+foreach ($e in $entries) {
+  $isDecayed = $decay.decayed -contains $e.path
+  $c = $gt.clusters[$e.path]
+  $expect = if (-not $isDecayed) { 'live' }
+  elseif ($Scenario -eq 'recycle_bin_delete') { 'recycle' }
+  elseif ($c -eq 'intact') { 'deleted' }
+  else { 'deleted-or-trimmed' }
+  $e | Add-Member -NotePropertyName expect -NotePropertyValue $expect -Force
+}
+Write-DwManifest -Entries $entries -Path (Join-Path $scDir 'manifest.json')
 
 # DiskWizard CLI path: plan -> scan -> recover against the detached VHD file
 $dev = "\\?\$vhd"
