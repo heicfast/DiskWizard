@@ -16,8 +16,10 @@ param(
   [switch]$KeepVhd                              # compress+keep VHD for reference jobs
 )
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path $OutDir -Parent  # unused; keep for path sanity only
-. (Join-Path $PSScriptRoot '..\..\crates\diskwizard-testkit\windows-e2e\common.ps1')
+$repoRoot = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent  # scripts -> bench -> tests -> repo
+$common = Join-Path $repoRoot 'crates\diskwizard-testkit\windows-e2e\common.ps1'
+if (-not (Test-Path $common)) { throw "bench: common.ps1 missing at $common" }
+. $common
 
 # ---- corpus spec (SCENARIOS.md §1: 233 files / ~908 MB, 4 tiers) ----------
 $script:MAGIC = @{

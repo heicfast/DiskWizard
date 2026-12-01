@@ -5,7 +5,7 @@
 //! with a timed `ScanProgressSink` recording every streamed event. Captures:
 //! latency to first event, latency to complete, event cadence distribution,
 //! session save/load timings + resume correctness, and cancellation
- responsiveness with partial-results preservation.
+//! responsiveness with partial-results preservation.
 //!
 //! Boundary documented in worklog/BENCHMARK-PLAN.md §0.3: this exercises the
 //! library-level IPC state machine, not the Tauri webview transport (that is
