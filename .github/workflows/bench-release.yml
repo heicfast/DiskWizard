@@ -23,8 +23,16 @@ jobs:
               -DwExe "$root\target\release\dw-e2e.exe" -IpcExe "$root\target\release\ipc-bench.exe"
           }
       - uses: actions/upload-artifact@v4
-        with: { name: bench-release-${{ github.ref_name }}, path: bench-out/, retention-days: 90, if-no-files-found: error }
+        with:
+          name: "bench-release-${{ github.ref_name }}"
+          path: "bench-out/"
+          retention-days: "90"
+          if-no-files-found: "error"
       - name: Metrics for the release
         run: python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json
       - uses: actions/upload-artifact@v4
-        with: { name: bench-release-metrics-${{ github.ref_name }}, path: bench-out/metrics.json, retention-days: 90, if-no-files-found: error }
+        with:
+          name: "bench-release-metrics-${{ github.ref_name }}"
+          path: "bench-out/metrics.json"
+          retention-days: "90"
+          if-no-files-found: "error"

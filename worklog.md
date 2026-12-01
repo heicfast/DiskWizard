@@ -185,3 +185,32 @@ Work Log:
 Stage Summary:
 - Phase 0 done: six audit sheets + consolidated production plan pushed; concurrent sessions' scopes (CORE-SUPPORT-PLAN, benchmarking) adopted as parallel tracks, not overwritten.
 - Main is red at open (four root causes above, all owned by this session's plan); every execution phase pushes with its gates captured.
+
+---
+
+## Task ID: 10
+Agent: main agent (Z.ai) — session "Realistic testing & benchmarking" (continuation of Task 6's scope; prompt archived token-redacted at worklog/session-benchmarking-prompt.md, sha256 dab82e72…, re-read at open)
+Task: The evidence-grade benchmark suite: real NTFS VHD scenarios, ground-truth metrics, reference-tool comparison, four bench workflows, versioned baseline, honest published numbers.
+
+Work Log:
+- T1: continued from Task 6 (which opened the session and stalled at the Phase-0 gate). Cloned at b27fb7e; prompt file verified (hash matches the recorded dab82e72…); reference clones recorded: ntfs-recover @ 5072bbc, mft-rescue @ 9b0e5ec, sleuthkit @ 3dcb436 (shallow, read-only).
+- CI reality at b27fb7e: ci/fuzz/smoke green; e2e RED (trivial: YAML step line 46 lost its closing quote — PowerShell ParserError, fixed in this session's first push); device-e2e RED (phase1: 7/16 expectations — ALL deleted files recovered at correct size but 100% ZERO bytes; live + recycle files pass; recovered files in artifact 15431117514 are entirely zero-filled).
+- ROOT CAUSE (via Agent A + run evidence): VHD TRIM/UNMAP — Windows unmaps freed clusters in the fixed-VHD backing file; b27fb7e's `fsutil behavior set disabledeletenotify 1` did NOT prevent it (run 46531558524 on that commit still zero-fills). This is an environment-level harness defect, not (per current evidence) an engine data-path bug; the bench harness therefore self-checks victim-cluster readability post-detach and flags runs `environment: trim_unmap` instead of silently scoring zeros as engine failures (plan D4).
+- T2: agents A–F ran in parallel; six Phase-0 sheets written and committed here: worklog/PRODUCT-SURFACE.md (283 lines), REFERENCE-TOOLS.md (619), METRICS.md (585), SCENARIOS.md (770), CI-ENVIRONMENT.md (503), BASELINE.md (716) — 3,476 lines, every claim cited file:line.
+- T3: consolidated into worklog/BENCHMARK-PLAN.md (decisions D1–D10, honest-disable list, out-of-scope: engine changes belong to the production session).
+- e2e.yml line 46 quote fix included in this push (CI syntax bug, root-caused from run 46531558480 log).
+
+Stage Summary:
+- Phase 0 gate PASSED and pushed; implementation (T4+) starts from BENCHMARK-PLAN.md. Key honest constraints recorded: one scan mode only; TRIM unmap invalidates deleted-content metrics unless flagged; references run on Linux against the same image bytes; baseline bootstraps schema-only.
+
+Work Log (Task 10 continued):
+- T4-T11: tests/bench/ built and pushed — scripts/run_bench.ps1 (VHD lifecycle via the proven common.ps1 diskpart machinery + realistic corpus: 233 files/~908 MB, 4 tiers, 12 category specs, real magic bytes, fragmentation, ADS/hard-links/sparse/compressed/readonly/hidden, CJK + 8-level + >260-char paths, pinned mtimes, per-file first-LCN extents + head32 for engine-independent ground truth), all 13 scenarios (11 decay + 2 controls) incl. overwrite fill-to-50/80/100%, MFT-record corruption through the detached VHD, partition-entry removal, partial extent overwrite; expected-outcome.json built from cluster checks through the VHD file (intact/zeroed/decayed/unknown) — TRIM-UNMAP flagged honestly, never scored as engine failure; clean-detach contract enforced (fail on leftover file-backed disks).
+- ipc-bench.rs (crates/diskwizard-ipc/src/bin/): drives AppState — the same state machine behind the src-tauri commands — with a timed ScanProgressSink: first-event latency, complete latency, cadence distribution (median/p95/max), session save/load/resume-correctness, cancellation responsiveness + partial preservation.
+- CLI path: dw-e2e plan/scan/recover with per-file recovered-content hashing (engine-independent).
+- References (T10): run_references.sh + parse_ref.py on ubuntu against the SAME image bytes (qemu-img vpc->raw, mmls/fls/icat, ntfs-recover extract --include-deleted on partition-only dd, mft-rescue python -m) — every failure recorded as NOT-RUN/NOT-COMPARABLE with reason, never skipped silently.
+- Metrics + gate (T11): compute_metrics.py — recall/detection/precision/F1/per-category/name+path preservation/content-integrity with content classes (intact/zero-filled/wrong-bytes/missing), false positives, perf + session + cadence, tolerances per METRICS.md §9, asymmetric missing-metric gate (baseline metric lost = FAIL; new metric = record), bootstrap baseline.json (values null by design, D8).
+- T12-T15: bench-smoke (PR+dispatch, 3 scenarios, CLI+IPC, clean-detach contract, artifacts), bench-full (nightly+dispatch, 13 scenarios in 2 groups, VHD kept for reference comparison, metrics job), bench-regression (push to main, smoke subset vs baseline), bench-release (tag, full matrix).
+- Bootstrap honesty: COMPARISON.md and docs/BENCHMARKS.md are committed as explicit placeholders — they will be filled ONLY from a real green run's metrics.json. baseline.json is schema-only until the first green bench-full.
+
+Stage Summary (interim):
+- Phase 0 pushed (e3f0728); harness + workflows pushed here; next: dispatch bench-smoke, then bench-full; results -> COMPARISON.md/BENCHMARKS.md/baseline.json from artifacts only.

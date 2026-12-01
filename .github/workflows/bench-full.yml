@@ -35,7 +35,11 @@ jobs:
           $left = @(Get-Disk | Where-Object { $_.BusType -eq 'File Backed Virtual' })
           if ($left.Count -gt 0) { throw "UNCLEAN DETACH: $($left.Count) leftover file-backed disks" }
       - uses: actions/upload-artifact@v4
-        with: { name: bench-full-${{ matrix.group }}, path: bench-out/, retention-days: 90, if-no-files-found: error }
+        with:
+          name: "bench-full-${{ matrix.group }}"
+          path: "bench-out/"
+          retention-days: "90"
+          if-no-files-found: "error"
   linux-references:
     needs: windows-bench
     runs-on: ubuntu-latest
@@ -46,7 +50,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: bench-full-${{ matrix.group }}, path: bench-out/ }
+        with:
+          name: "bench-full-${{ matrix.group }}"
+          path: "bench-out/"
       - name: Reference tools against the same image bytes
         run: |
           set -e
@@ -55,27 +61,47 @@ jobs:
             bash tests/bench/scripts/run_references.sh "$d" || echo "refs failed for $d — recorded in ref-env.json"
           done
       - uses: actions/upload-artifact@v4
-        with: { name: bench-full-ref-${{ matrix.group }}, path: bench-out/, retention-days: 90, if-no-files-found: error }
+        with:
+          name: "bench-full-ref-${{ matrix.group }}"
+          path: "bench-out/"
+          retention-days: "90"
+          if-no-files-found: "error"
   metrics:
     needs: [windows-bench, linux-references]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: bench-full-g1, path: bench-out/ }
+        with:
+          name: "bench-full-g1"
+          path: "bench-out/"
       - uses: actions/download-artifact@v4
-        with: { name: bench-full-g2, path: bench-out/ }
+        with:
+          name: "bench-full-g2"
+          path: "bench-out/"
         continue-on-error: false
       - uses: actions/download-artifact@v4
-        with: { name: bench-full-ref-g1, path: bench-ref/ }
+        with:
+          name: "bench-full-ref-g1"
+          path: "bench-ref/"
       - uses: actions/download-artifact@v4
-        with: { name: bench-full-ref-g2, path: bench-ref/ }
+        with:
+          name: "bench-full-ref-g2"
+          path: "bench-ref/"
       - name: Merge ref outputs into scenario dirs + compute metrics + gate
         run: |
           cp -n bench-ref/*/*-results.json bench-out/ 2>/dev/null || true
           for d in bench-out/*/; do cp bench-ref/$(basename $d)/*-results.json "$d" 2>/dev/null || true; done
           python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json
       - uses: actions/upload-artifact@v4
-        with: { name: bench-full-metrics, path: bench-out/metrics.json, retention-days: 90, if-no-files-found: error }
+        with:
+          name: "bench-full-metrics"
+          path: "bench-out/metrics.json"
+          retention-days: "90"
+          if-no-files-found: "error"
       - uses: actions/upload-artifact@v4
-        with: { name: bench-full-summary, path: bench-out/summary.md, retention-days: 90, if-no-files-found: error }
+        with:
+          name: "bench-full-summary"
+          path: "bench-out/summary.md"
+          retention-days: "90"
+          if-no-files-found: "error"

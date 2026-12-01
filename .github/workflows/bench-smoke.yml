@@ -73,7 +73,7 @@ jobs:
         with:
           name: "bench-smoke-results"
           path: "bench-out/"
-      - name: Compute metrics + baseline gate (bootstrap: record, never silent-pass)
+      - name: "Compute metrics and baseline gate (bootstrap — record, never silent-pass)"
         run: python3 tests/bench/scripts/compute_metrics.py bench-out/ tests/bench/baseline.json
       - uses: actions/upload-artifact@v4
         with:
