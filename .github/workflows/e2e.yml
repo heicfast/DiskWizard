@@ -41,9 +41,20 @@ jobs:
         # (docs/ADR/0002-privilege-model.md). This assertion makes its
         # silent regression impossible: the built exe MUST carry it.
         run: |
-          $found = Select-String -Path 'target\release\diskwizard.exe' -Pattern 'requireAdministrator' -SimpleMatch -Quiet
-          if (-not $found) { throw 'requireAdministrator missing from the built exe — the elevation contract regressed' }
-          Write-Host 'elevation contract verified: requireAdministrator embedded in diskwizard.exe'
+          # The binary is the cargo bin of the diskwizard-app crate, and the
+          # embedded manifest lives in the PE resource section as UTF-16 —
+          # Select-String's text read of a binary does not reliably match
+          # UTF-16 resources (and pointed at a nonexistent exe name on runs
+          # 46549761483/46550629363). Decode BOTH encodings and search.
+          $exe = 'target\release\diskwizard-app.exe'
+          if (-not (Test-Path $exe)) { throw "built exe not found: $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $u16 = [System.Text.Encoding]::Unicode.GetString($bytes)
+          $latin1 = [System.Text.Encoding]::Latin1.GetString($bytes)
+          if (-not ($u16.Contains('requireAdministrator') -or $latin1.Contains('requireAdministrator'))) {
+            throw 'requireAdministrator missing from the built exe — the elevation contract regressed'
+          }
+          Write-Host 'elevation contract verified: requireAdministrator embedded in diskwizard-app.exe'
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
