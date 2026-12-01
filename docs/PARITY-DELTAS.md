@@ -130,3 +130,26 @@
   sanity checks. Observable behavior equal on valid volumes; the product
   rejects malformed geometry the reference would tolerate with nonsense
   defaults.
+
+## D13 — The volume-root record in the result stream (T7; PRESERVE)
+
+- Reference listing filters ([SD] FUN_18001acc0 @ :21186: props flags & 4,
+  name NULL, name[0] == '$') would drop the volume-root record — it carries
+  hidden+system $STANDARD_INFORMATION flags on every real volume. The corpus
+  documents no root special-case; the root record's fate in the reference's
+  result stream is UNRESOLVED (PORT-MATRIX §5.11).
+- Product: the root record (5, ".") is exempt from the system-flag filter —
+  it is the results tree's structural root directory node (the IPC surface
+  and UI depend on it). Every other metafile/$-prefixed/system-flagged record
+  is filtered per the reference.
+- Delta: preserved the product's structural root; recorded so the corpus's
+  silence is not misread as the root being filtered.
+
+## D14 — $FILE_NAME gate strictness inside the attribute walk (T7; note)
+
+- The reference gates every $FILE_NAME attribute inside the walk
+  (FUN_1800434f0 @ :53397-53423): a name that fails to parse or carries any
+  of `" * / : < > ? \ |` fails the whole record. Ported as-is into
+  attribute::iterate — a record with a corrupt name is rejected (torn),
+  not listed under a garbage name. Previously the product silently skipped
+  unparseable names and listed the record under the remaining ones.

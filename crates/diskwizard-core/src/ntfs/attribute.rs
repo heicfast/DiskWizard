@@ -156,6 +156,31 @@ pub fn iterate(buf: &[u8], start: usize, end: usize) -> Result<Vec<Attribute>> {
                 sparse: flags & ATTR_FLAG_SPARSE != 0,
             })
         };
+        // $FILE_NAME gate (reference FUN_1800434f0 @ decompile :53397-53423,
+        // gated into every attribute walk by FUN_180041370 @ :52190-52192):
+        // each resident $FILE_NAME must parse and carry none of the invalid
+        // filename characters — the whole walk fails otherwise, taking the
+        // record with it (the record is rejected as invalid, not listed
+        // under a corrupt name).
+        if attr_type == ATTR_FILE_NAME {
+            if let AttrData::Resident(r) = &data {
+                let end = r
+                    .content_offset
+                    .checked_add(r.content_len as usize)
+                    .ok_or_else(|| Error::parse("file name content overflow", off))?;
+                let content = buf
+                    .get(r.content_offset..end)
+                    .ok_or_else(|| Error::parse("file name content beyond record", off))?;
+                let f = super::filename::parse(content)
+                    .map_err(|_| Error::parse("file name attribute failed the gate", off))?;
+                if super::filename::has_invalid_name_char(&f.name) {
+                    return Err(Error::parse(
+                        "file name carries an invalid filename character",
+                        off,
+                    ));
+                }
+            }
+        }
         out.push(Attribute {
             attr_type,
             id,
@@ -188,6 +213,65 @@ mod tests {
         b[0x18..0x18 + content.len()].copy_from_slice(content);
         b[total..total + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
         b
+    }
+
+    /// $FILE_NAME content: 0x42-byte header + UTF-16LE name (namespace 1).
+    fn file_name_content(name: &str) -> Vec<u8> {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let mut c = vec![0u8; 0x42 + units.len() * 2];
+        c[0x40] = units.len() as u8;
+        c[0x41] = 1; // namespace WIN32
+        for (i, u) in units.iter().enumerate() {
+            c[0x42 + 2 * i..0x44 + 2 * i].copy_from_slice(&u.to_le_bytes());
+        }
+        c
+    }
+
+    /// A resident $FILE_NAME attribute (type 0x30) with an end marker.
+    fn file_name_record(name: &str) -> Vec<u8> {
+        let content = file_name_content(name);
+        let mut b = resident_record(&content);
+        b[0..4].copy_from_slice(&ATTR_FILE_NAME.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn file_name_gate_accepts_valid_names() {
+        let b = file_name_record("photo.jpg");
+        let attrs = iterate(&b, 0, b.len() - 4).unwrap();
+        assert_eq!(attrs.len(), 1);
+        assert_eq!(attrs[0].attr_type, ATTR_FILE_NAME);
+    }
+
+    #[test]
+    fn file_name_gate_rejects_invalid_characters() {
+        // Reference FUN_1800434f0 @ :53397-53423: a $FILE_NAME carrying any
+        // of " * / : < > ? \ | fails the walk, taking the record with it.
+        for bad in [
+            "quo\"ted",
+            "star*name",
+            "sla/sh",
+            "co:lon",
+            "<lt>",
+            ">gt>",
+            "q?",
+            "back\\slash",
+            "pi|pe",
+        ] {
+            let b = file_name_record(bad);
+            assert!(
+                iterate(&b, 0, b.len() - 4).is_err(),
+                "invalid name must fail the walk: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_name_gate_rejects_unparsable_content() {
+        // A $FILE_NAME shorter than the 0x42-byte layout fails the gate.
+        let mut b = resident_record(&[0u8; 8]);
+        b[0..4].copy_from_slice(&ATTR_FILE_NAME.to_le_bytes());
+        assert!(iterate(&b, 0, b.len() - 4).is_err());
     }
 
     #[test]

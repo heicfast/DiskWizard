@@ -71,23 +71,50 @@ pub fn parse(content: &[u8]) -> Result<FileName> {
     })
 }
 
-/// Display-name preference: Win32 long name first, then POSIX, then the
-/// Win32+DOS alias, then DOS (see REF-NTFS-DEEP.md for the alternative
-/// mft-rescue ordering — this engine documents its choice).
-pub fn namespace_rank(namespace: u8) -> u8 {
-    match namespace {
-        NAMESPACE_WIN32 => 0,
-        NAMESPACE_POSIX => 1,
-        NAMESPACE_WIN32_AND_DOS => 2,
-        NAMESPACE_DOS => 3,
-        _ => 4,
-    }
+/// Display-name choice — clean-room port of the reference picker
+/// (NTFSSearchDLL FUN_1800448b0 @ decompile :54124-54162, worklog/REF-NTFS.md
+/// §4): only the FIRST TWO $FILE_NAME attributes are considered; a WIN32
+/// second name wins outright; with two POSIX names the longer name wins; a
+/// DOS first with a POSIX second picks the second; everything else keeps the
+/// first. A single candidate is returned as-is. The namespace byte is clamped
+/// to 4 when >= 4 (invalid — reference FUN_180043330 @ :53338-53350).
+pub fn choose(candidates: &[FileName]) -> Option<&FileName> {
+    let first = candidates.first()?;
+    let Some(second) = candidates.get(1) else {
+        return Some(first);
+    };
+    let ns = |f: &FileName| f.namespace.min(4);
+    Some(match ns(second) {
+        NAMESPACE_WIN32 => second,
+        _ if ns(first) == NAMESPACE_POSIX && ns(second) == NAMESPACE_POSIX => {
+            // Both POSIX: the longer name wins (reference :54148-54153).
+            if second.name.chars().count() <= first.name.chars().count() {
+                first
+            } else {
+                second
+            }
+        }
+        // First POSIX, second neither WIN32 nor DOS: keep the first.
+        _ if ns(first) == NAMESPACE_POSIX
+            && ns(second) != NAMESPACE_WIN32
+            && ns(second) != NAMESPACE_DOS =>
+        {
+            first
+        }
+        // First DOS, second POSIX: the POSIX name carries the real identity.
+        _ if ns(first) == NAMESPACE_DOS && ns(second) == NAMESPACE_POSIX => second,
+        _ => first,
+    })
 }
 
-pub fn choose(candidates: &[FileName]) -> Option<&FileName> {
-    candidates
-        .iter()
-        .min_by_key(|f| (namespace_rank(f.namespace), f.name.is_empty()))
+/// The invalid filename characters the reference's $FILE_NAME gate rejects
+/// (validator FUN_1800433a0 @ :53355-53381, gated per attribute by
+/// FUN_1800434f0 @ :53397-53423): `" * / : < > ? \ |`.
+pub const INVALID_NAME_CHARS: [char; 9] = ['"', '*', '/', ':', '<', '>', '?', '\\', '|'];
+
+/// True when the name contains any character the reference gate rejects.
+pub fn has_invalid_name_char(name: &str) -> bool {
+    name.chars().any(|c| INVALID_NAME_CHARS.contains(&c))
 }
 
 #[cfg(test)]
@@ -127,6 +154,59 @@ mod tests {
         let candidates = [a, b];
         let chosen = choose(&candidates).unwrap();
         assert_eq!(chosen.name, "photo.jpg");
+    }
+
+    #[test]
+    fn picker_ports_the_reference_rules() {
+        // Reference FUN_1800448b0 @ :54124-54162 (worklog/REF-NTFS.md §4):
+        // only the first two candidates are considered.
+        let short = parse(&content("short", 5, NAMESPACE_POSIX)).unwrap();
+        let long = parse(&content("a-much-longer-name", 5, NAMESPACE_POSIX)).unwrap();
+        let dos = parse(&content("SHORT~1", 5, NAMESPACE_DOS)).unwrap();
+        let win32 = parse(&content("short", 5, NAMESPACE_WIN32)).unwrap();
+        // Both POSIX: the longer name wins.
+        let candidates = [short.clone(), long.clone()];
+        assert_eq!(choose(&candidates).unwrap().name, "a-much-longer-name");
+        // ... and in the other order too (first when not longer).
+        let candidates = [long.clone(), short.clone()];
+        assert_eq!(choose(&candidates).unwrap().name, "a-much-longer-name");
+        // DOS first + POSIX second: the POSIX name wins.
+        let candidates = [dos.clone(), short.clone()];
+        assert_eq!(choose(&candidates).unwrap().name, "short");
+        // DOS first + Win32+DOS second: the FIRST (DOS) name stays — the
+        // reference keeps the first unless a documented rule overrides.
+        let both = parse(&content("ALIAS~1", 5, NAMESPACE_WIN32_AND_DOS)).unwrap();
+        let candidates = [dos, both];
+        assert_eq!(choose(&candidates).unwrap().name, "SHORT~1");
+        // A single candidate is returned as-is; nothing is invented.
+        let candidates = [win32];
+        assert_eq!(choose(&candidates).unwrap().name, "short");
+        assert!(choose(&[]).is_none());
+        // The third and later names never influence the choice: a WIN32
+        // third cannot beat the first-two POSIX pair.
+        let third = parse(&content("win32-third", 5, NAMESPACE_WIN32)).unwrap();
+        let candidates = [short, long, third];
+        assert_eq!(choose(&candidates).unwrap().name, "a-much-longer-name");
+    }
+
+    #[test]
+    fn invalid_name_char_detector_matches_the_reference_gate() {
+        for bad in [
+            "\"quoted\"",
+            "a*b",
+            "sl/ash",
+            "co:lon",
+            "<lt>",
+            ">gt>",
+            "q?",
+            "back\\slash",
+            "p|pe",
+        ] {
+            assert!(has_invalid_name_char(bad), "must detect: {bad}");
+        }
+        for good in ["photo.jpg", "report (2).pdf", "naïve.txt", "a;b=c,d"] {
+            assert!(!has_invalid_name_char(good), "must accept: {good}");
+        }
     }
 
     #[test]

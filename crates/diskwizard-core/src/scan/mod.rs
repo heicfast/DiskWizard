@@ -12,6 +12,7 @@ use crate::ntfs::attribute::{
 };
 use crate::ntfs::bitmap::ClusterBitmap;
 use crate::ntfs::filename::{self, FileName, FileTimes};
+use crate::ntfs::metafiles;
 use crate::ntfs::record;
 use crate::ntfs::runlist::DataRun;
 use crate::ntfs::{NtfsVolume, ROOT_RECORD};
@@ -281,6 +282,26 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
         Some(b) => b,
         None => return RecordOutcome::Contentless,
     };
+    // Reference listing filters (NTFSSearchDLL FUN_18001acc0 @ decompile
+    // :21186: props flags & 4, NULL name, name[0] == '$'; metafile name-table
+    // test FUN_180040ea0 → FUN_180040f20 @ :51960-52014 — name-in-table AND
+    // $STANDARD_INFORMATION flags 4|2): metafiles, system-flagged records,
+    // and nameless records never appear in results. Contentless (skipped), not
+    // corrupt — these records are valid, just not listable.
+    // The volume-root record (5, ".") is exempt from the system-flag filter:
+    // it IS hidden+system on every real volume, and the corpus does not
+    // document the root record's fate in the reference's result stream
+    // (UNRESOLVED — worklog/PORT-MATRIX.md §5.11) — the product's existing
+    // surface keeps it as the tree's structural root.
+    let si_flags = metafiles::standard_information_flags(buf, &attrs);
+    let filtered = best.name.starts_with('$')
+        || (metafiles::is_metafile_name(&best.name)
+            && si_flags
+                .is_some_and(|f| f & metafiles::SI_FLAG_METAFILE == metafiles::SI_FLAG_METAFILE))
+        || (n != ROOT_RECORD && si_flags.is_some_and(|f| f & metafiles::SI_FLAG_SYSTEM != 0));
+    if filtered {
+        return RecordOutcome::Contentless;
+    }
     // Recoverable-via-MFT means data to show: a directory (tree structure) or a
     // file with a $DATA description. Metadata records like $Bitmap keep their
     // data in typed attributes (0xB0) — no $DATA, nothing to list or recover.

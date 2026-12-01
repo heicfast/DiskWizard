@@ -84,6 +84,23 @@ fn quick_scan_finds_live_and_deleted_files() {
         let _ = i;
     }
     assert!(!summary.cancelled);
+    // Reference listing filters ([SD] FUN_18001acc0 @ decompile :21186:
+    // name[0] == '$', props flags & 4; name-table test FUN_180040f20 @
+    // :52006-52011): metafiles never appear in results — the seeded
+    // $LogFile/$Volume/$AttrDef carry resident $DATA and valid names, yet
+    // must be filtered (skipped), not listed and not corrupt.
+    assert!(
+        !nodes.iter().any(|n| n.name.starts_with('$')),
+        "metafiles must never appear in results: {:?}",
+        nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>()
+    );
+    // The volume root (".", hidden+system flagged on every real volume) is
+    // the tree's structural root: kept (corpus silent on its fate —
+    // worklog/PORT-MATRIX.md §5.11).
+    assert!(
+        nodes.iter().any(|n| n.is_directory && n.name == "."),
+        "the volume root stays as the structural root"
+    );
     // Healthy-volume honesty (real-device validation finding): records that
     // carry nothing listable on their own ($Bitmap-style metadata, extension
     // records, nameless records) are `skipped`, NOT `corrupt` — corruption

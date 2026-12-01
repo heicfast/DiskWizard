@@ -198,6 +198,7 @@ REF-NTFS §8 / REF-SCAN is UNRESOLVED and not invented. Decision: **PORT what §
 8. Numeric confidence→grade bridge from raw_signs.json (REF-GRADING §6) — none documented; the registry's confidence ranks candidates only.
 9. FilterFolder FatFilterName matching scope (exact vs substring) beyond name equality — ported as equality per the doc's stated rule.
 10. 0x3F7 attribute-walk cap on >1-KiB records — treated as 1-KiB-shaped; product keeps used_size bound (PARITY-DELTAS).
+11. The volume-root record's (5, ".") fate in the reference's result stream — the props filters ([SD] :21186: flags & 4, name[0]=='$') would drop it (it is hidden+system on every real volume), but the corpus documents no root special-case and the reference UI obviously has a tree root. Product: the root record is exempt from the system-flag filter (PRESERVE — structural root), recorded in PARITY-DELTAS D13.
 
 ## 6. Ordering and dependencies
 
