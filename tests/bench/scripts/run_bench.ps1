@@ -212,17 +212,29 @@ function Invoke-BenchDecay {
     }
     'quick_format' { Format-Volume -DriveLetter $DriveLetter[0] -FileSystem NTFS -NewFileSystemLabel 'DWDATA' -Confirm:$false | Out-Null; $decayed = $Entries | ForEach-Object { $_.path } }
     'full_format' {
-      # A real full format: zero-write every sector once (format.com /P:1),
-      # not just the metadata-only quick format. Format-Volume -Full returns
-      # CIM 'Not Supported' on the runner's VHD-backed stack (run 46580923554
-      # g1), so it is tried first and format.com performs the real thing.
+      # A true full format is BLOCKED on the runner's VHD stack both ways:
+      # Format-Volume -Full -> CIM 'Not Supported', and format.com /P:1 ->
+      # 'Formatting thinly provisioned volume Y: without quick format is
+      # not allowed' (runs 46580923554 and 46582857972 g1). The equivalent
+      # decay is performed honestly instead: a quick format (fresh
+      # filesystem, old MFT gone) followed by a zero-fill of every free
+      # cluster — the /P:1 semantics: nothing of the old content survives.
+      Format-Volume -DriveLetter $DriveLetter[0] -FileSystem NTFS -NewFileSystemLabel 'DWDATA' -Confirm:$false | Out-Null
+      $vol = Get-Volume -DriveLetter $DriveLetter[0]
+      $zpath = Join-Path $Root 'dw_zero_fill.tmp'
+      $zfs = [System.IO.FileStream]::new($zpath, 'Create', 'Write', 'None')
       try {
-        Format-Volume -DriveLetter $DriveLetter[0] -FileSystem NTFS -Full -NewFileSystemLabel 'DWDATA' -Confirm:$false -ErrorAction Stop | Out-Null
-      } catch {
-        Write-Host "bench: Format-Volume -Full unavailable ($($_.Exception.Message.Trim())) - format.com /P:1 performs the full format"
-        $fmtOut = 'Y' | & "$env:SystemRoot\System32\format.com" "$($DriveLetter[0]):" /FS:NTFS /V:DWDATA /X /P:1 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "full_format: format.com exited $LASTEXITCODE ($($fmtOut -join ' | '))" }
-      }
+        $zero = [byte[]]::new(4MB); [long]$written = 0
+        [long]$target = [math]::Max([long]0, $vol.SizeRemaining - 1MB)   # 1 MB slack for FS metadata growth
+        while ($written -lt $target) {
+          $n = [int][Math]::Min([long]$zero.Length, $target - $written)
+          $zfs.Write($zero, 0, $n); $written += $n
+        }
+        Write-Host ("bench: full_format zero-fill wrote {0:N0} B over the quick-formatted free space" -f $written)
+      } catch [System.IO.IOException] {
+        Write-Host "bench: full_format zero-fill stopped on volume-full (target reached)"
+      } finally { $zfs.Dispose() }
+      Remove-Item -LiteralPath $zpath -Force
       $decayed = $Entries | ForEach-Object { $_.path }
     }
     'delete_partition' {
@@ -266,7 +278,16 @@ function Invoke-BenchOverwrite {
     while ($bytes -lt $toFill) {
       $sz = [math]::Min(20MB, $toFill - $bytes); if ($sz -lt 1MB) { $sz = [math]::Max(1MB, $sz) }
       $p = Join-Path $Root "decay\fill_$('{0:d4}' -f $i).bin"
-      Write-BenchFile -Path $p -Ext '' -SizeBytes $sz -Seed (31300 + $i) -MTime ([datetime]::UtcNow)
+      try {
+        Write-BenchFile -Path $p -Ext '' -SizeBytes $sz -Seed (31300 + $i) -MTime ([datetime]::UtcNow)
+      } catch [System.IO.IOException] {
+        # the fill files' own metadata (MFT records, $LogFile growth)
+        # consumes space while filling: hitting volume-full means the
+        # target fullness is REACHED — recorded, never a crash (run
+        # 46582857972 g2 overwrite_100: 'There is not enough space on
+        # the disk').
+        break
+      }
       $bytes += $sz; $i++
     }
   }
