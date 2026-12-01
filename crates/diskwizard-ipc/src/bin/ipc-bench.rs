@@ -106,16 +106,23 @@ fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
     Some(sorted[idx.min(sorted.len() - 1)])
 }
 
-fn wait_terminal(state: &AppState, scan_id: &str, sink_first: &AtomicBool) -> (String, u64, Option<String>, f64) {
+fn wait_terminal(
+    state: &AppState,
+    scan_id: &str,
+    sink_first: &AtomicBool,
+) -> (String, u64, Option<String>, f64) {
     let t0 = Instant::now();
     loop {
         if let Ok(s) = state.get_scan_state(scan_id) {
             let st = s.status.clone();
             let files = s.progress.files_found;
-            let fail = s.failure.as_ref().map(|f| {
-                format!("{}: {}", f.code, f.message.clone().unwrap_or_default())
-            });
-            if st != "running" && st != "queued" && st != "paused" || sink_first.load(Ordering::SeqCst) && st == "completed" {
+            let fail = s
+                .failure
+                .as_ref()
+                .map(|f| format!("{}: {}", f.code, f.message.clone().unwrap_or_default()));
+            if st != "running" && st != "queued" && st != "paused"
+                || sink_first.load(Ordering::SeqCst) && st == "completed"
+            {
                 if st == "running" {
                     continue;
                 }
@@ -126,11 +133,21 @@ fn wait_terminal(state: &AppState, scan_id: &str, sink_first: &AtomicBool) -> (S
             }
         } else {
             // job gone from registry — treat as terminal
-            return ("gone".into(), 0, Some("scan job vanished".into()), t0.elapsed().as_secs_f64() * 1000.0);
+            return (
+                "gone".into(),
+                0,
+                Some("scan job vanished".into()),
+                t0.elapsed().as_secs_f64() * 1000.0,
+            );
         }
         std::thread::sleep(Duration::from_millis(5));
         if t0.elapsed() > Duration::from_secs(600) {
-            return ("timeout".into(), 0, Some("bench: scan > 600 s".into()), t0.elapsed().as_secs_f64() * 1000.0);
+            return (
+                "timeout".into(),
+                0,
+                Some("bench: scan > 600 s".into()),
+                t0.elapsed().as_secs_f64() * 1000.0,
+            );
         }
     }
 }
@@ -159,7 +176,10 @@ fn main() {
     let scan_start = Instant::now();
     let scan_id = state
         .start_scan(
-            ScanParams { target_id: device_id.clone(), path_scope: None },
+            ScanParams {
+                target_id: device_id.clone(),
+                path_scope: None,
+            },
             Some(sink.clone() as Arc<dyn ScanProgressSink>),
         )
         .unwrap_or_else(|e| panic!("start_scan failed: {}", e.message));
@@ -189,17 +209,23 @@ fn main() {
     gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
     // ---- session save / load / resume correctness --------------------------
-    let session_path: PathBuf = std::env::temp_dir().join(format!("ipc-bench-{}.rsf", std::process::id()));
+    let session_path: PathBuf =
+        std::env::temp_dir().join(format!("ipc-bench-{}.rsf", std::process::id()));
     let t = Instant::now();
-    let meta = state.save_session(&scan_id, Some(session_path.to_string_lossy().into_owned()))
+    let meta = state
+        .save_session(&scan_id, Some(session_path.to_string_lossy().into_owned()))
         .unwrap_or_else(|e| panic!("save_session failed: {}", e.message));
     let save_ms = t.elapsed().as_secs_f64() * 1000.0;
     let t = Instant::now();
-    let loaded = state.load_session(session_path.to_string_lossy().as_ref())
+    let loaded = state
+        .load_session(session_path.to_string_lossy().as_ref())
         .unwrap_or_else(|e| panic!("load_session failed: {}", e.message));
     let load_ms = t.elapsed().as_secs_f64() * 1000.0;
     let loaded_state = state.get_scan_state(&loaded).ok();
-    let loaded_files = loaded_state.as_ref().map(|s| s.progress.files_found).unwrap_or(0);
+    let loaded_files = loaded_state
+        .as_ref()
+        .map(|s| s.progress.files_found)
+        .unwrap_or(0);
     let session_block = SessionBlock {
         save_ms,
         load_ms,
@@ -210,9 +236,19 @@ fn main() {
     };
 
     // ---- cancellation responsiveness ---------------------------------------
-    let sink2 = Arc::new(TimedScanSink { start: Instant::now(), events: Mutex::new(Vec::new()), first_seen: AtomicBool::new(false) });
+    let sink2 = Arc::new(TimedScanSink {
+        start: Instant::now(),
+        events: Mutex::new(Vec::new()),
+        first_seen: AtomicBool::new(false),
+    });
     let cancel_scan = state
-        .start_scan(ScanParams { target_id: device_id, path_scope: None }, Some(sink2 as Arc<dyn ScanProgressSink>))
+        .start_scan(
+            ScanParams {
+                target_id: device_id,
+                path_scope: None,
+            },
+            Some(sink2 as Arc<dyn ScanProgressSink>),
+        )
         .expect("second scan (cancel test) failed to start");
     std::thread::sleep(Duration::from_millis(30));
     let requested_at = Instant::now();
@@ -230,7 +266,9 @@ fn main() {
             }
         }
         std::thread::sleep(Duration::from_millis(5));
-        if requested_at.elapsed() > Duration::from_secs(30) { break; }
+        if requested_at.elapsed() > Duration::from_secs(30) {
+            break;
+        }
     }
     let cancel_block = CancelBlock {
         requested_after_ms: 30.0,
@@ -244,13 +282,20 @@ fn main() {
     let report = IpcBenchReport {
         tool: "diskwizard-ipc".into(),
         device: dev.clone(),
-        started_at_unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
+        started_at_unix_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0),
         scan: scan_block,
         events: EventBlock {
             count,
             first_event_ms: first_ms,
             complete_ms,
-            events_per_second: if complete_ms > 0.0 { count as f64 / (complete_ms / 1000.0) } else { 0.0 },
+            events_per_second: if complete_ms > 0.0 {
+                count as f64 / (complete_ms / 1000.0)
+            } else {
+                0.0
+            },
             inter_event_ms_median: percentile(&gaps, 0.5),
             inter_event_ms_p95: percentile(&gaps, 0.95),
             inter_event_ms_max: gaps.last().copied(),
@@ -266,5 +311,8 @@ fn main() {
 }
 
 fn arg(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
