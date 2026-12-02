@@ -12,8 +12,8 @@
 use diskwizard_ipc::dto::*;
 use diskwizard_ipc::results;
 use diskwizard_ipc::{
-    AppState, BusType, HealthStatus, IpcError, IpcResult, RecoveryProgressSink, ScanProgressSink,
-    SmartData,
+    AppState, BusType, HealthDeviceDto, HealthStatus, IpcError, IpcResult, RecoveryProgressSink,
+    ScanProgressSink, SmartData,
 };
 use std::sync::Arc;
 use tauri::ipc::Channel;
