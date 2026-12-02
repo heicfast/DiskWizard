@@ -272,3 +272,40 @@ the RSTR-anchored MFT locator (FUN_18000c890 @ :9452-9880), the
 candidate-run orphan sweep (FUN_18001a980 @ :20957-21046), and the
 $MFTMirr cross-reference; the FILE+fixup stride walk is external OSS prior
 art only (ntfs-recover scanner.rs:314-358, mft-rescue). -->
+## 8. Port-surface extension — continuation session 2026-12-02 (opened on 7228d75, rebased onto the sibling sessions' chain)
+
+> Rebase context: while this session's six agents extracted, parallel sibling
+> sessions closed the SMART line (T10 IPC 215a589, T11 UI 9d11a54, T12-T17
+> evidence/matrix/release bbedee5 + CI fixes 0c0ea50/c565875) and ported the
+> recycle flow (f0ac815, PARITY-DELTAS D26), and published PORT-MATRIX-2.md
+> claiming the queue: USN journal, $ATTRIBUTE_LIST, 'FILE0', hex-datarun,
+> RawConfig gates/stats, FAT, exFAT. This §8 is therefore the COMPLEMENT —
+> the rows only this session's six sheets cover. Six new sheets (2,772 lines,
+> all corpus-cited at FUN-address level): SMART-REMAINING.md, REF-RECYCLE.md,
+> REF-NTFSLIB.md, REF-VOLUME-CHECK.md, REF-DEEP-SCAN.md, REF-PARTITION-EXT.md.
+
+| # | Module / algorithm | Evidence sheet | Integration point | Priority / state |
+|---|---|---|---|---|
+| 8.1 | SMART line completion (providers + IPC + UI + evidence + release) | SMART-REMAINING.md + SMART-PLAN.md | src-tauri commands, dto, contract.ts, health-page.tsx, smart-e2e.yml | **DONE by sibling sessions** (215a589, 9d11a54, bbedee5, 0c0ea50, c565875) — this session's sheet becomes the audit record |
+| 8.2 | Recycle-bin flow ($I parser, twin pairer, partitioner, name restoration) | REF-RECYCLE.md ([SD] FUN_1800365f0 @ :43318, FUN_1800362f0, FUN_1800369e0, FUN_18003a2b0) | scan/recycle.rs + bridge tree-build | **DONE by sibling session** (f0ac815; D26) — REF-RECYCLE.md adds the $I +0x08/+0x10 UNRESOLVED confirmation and the group-marker −20210705 evidence |
+| 8.3 | $ATTRIBUTE_LIST following | PORT-MATRIX-2 row 8.2 | ntfs | **CLAIMED by sibling queue** — not this session |
+| 8.4 | USN journal chain | PORT-MATRIX-2 row 8.1 (REF-USN-JOURNAL.md) + REF-DEEP-SCAN Part 2 (independent confirmation: field set + framing rules agree) | ntfs/usn.rs | **CLAIMED by sibling queue** — REF-DEEP-SCAN Part 2 stands as the cross-check evidence |
+| 8.5 | **NTFS attribute decompression — LZNT1 only** (chunk total (h&0xFFF)+3, bit15 raw/split, 1 flag byte / 8 tokens LSB-first, len=(t&(0xFFF>>n))+3, disp=t>>(12−n), n=halvings(out_pos−1), disp−1 stored, zero-header unit = stored raw; NO XPRESS/LZX — zero grep hits corpus-wide; encoder mirror FUN_1800012b0 for round-trip proof) | REF-NTFSLIB.md §1 ([NU] FUN_1800213e0 @ :25865, FUN_180020e90 @ :25644; [NL] encoder FUN_1800012b0) | ntfs/lznt1.rs + recover reader compressed-$DATA read-through | **P1 — this session** (resolves §5 item 3: the corpus DOES document decompression, in the .mo line; deliberate improvement over the reference engine copy — PARITY-DELTA to record) |
+| 8.6 | **EBR chain walk** (types {0x05,0x0F,0x85}, first-hop absolute then EBR-relative, self-loop guard, 49-EBR cap, ≥2-entry invalid-EBR stop, bad signature → empty table) + **GPT hardening** (CRC32 poly 0xEDB88320 header+entries, entry size == 0x80, 128 clamp, backup GPT, 9-entry GUID→name, LDM PRIVHEAD detection) | REF-PARTITION-EXT.md (Partition_decompiled.c FUN_18002de80 @ :32060, FUN_1800078d0) | partitions.rs | **P1 — this session** |
+| 8.7 | **NTFS volume validation** (6-step CCheckNTFSVolume with error codes 0x1001/0x1008/0x1009/0x100a; strict DBR validator: OEM 8B, reserved=0, spc∈{1..0x80} powers of 2, 0x55AA) + **RawFixer NTFSFixer** (CheckMFT $MFT-run walk re-derived from record 0's $DATA; IsValidRootDir; FixFromDBR backup-at-last-sector + mirror-rebuild-from-primary; UpdateDBR template + 13-entry spc table + dual-sector write; 3-target Undo; FixByScanSector 4-state protocol; writability test gating) | REF-VOLUME-CHECK.md (RawFixer FUN_180062bd0 @ :67742, FUN_18005f890, FUN_1800616d0, FUN_180061170; FileSystemCheck 6-step) | partitions/scan validation gate; the connector's dryRunRepair/applyRepair deferred surface | **P2 — this session** |
+| 8.8 | Deep scan (engine complete pass) | REF-DEEP-SCAN.md Part 1 + DEEPSCAN-SEMANTICS.md (sibling evidence — scope corrected: RSTR-anchored MFT locator + candidate-run orphan sweep + $MFTMirr cross-ref; no FILE-stride vendor scan) | scan second pass | **P2/P3 — evidence now double-pinned; the port itself stays deferred unless the session's back half allows** |
+| 8.9 | **Lost-partition scan scaffold** (OneByOne / WithinSingleCylinder / DependOnGeometry generators, 4-level registry) + **partition-layer FS recognizers** (exFAT full-BPB probe, ReFS, BitLocker "-FVE-FS-", LDM PRIVHEAD) | REF-PARTITION-EXT.md §10-11 | partitions.rs / device layer | **P2/P3 — this session's back half** |
+
+UNRESOLVED ledger additions (from the six sheets):
+- $I header +0x08 size / +0x10 FILETIME: corpus code never reads them — the
+  landed recycle port's choice stands (REF-RECYCLE §3 confirms the D26 record).
+- $LogFile transaction backfill: anchors only — stays UNRESOLVED.
+- $EFS decryption: absent — stays UNRESOLVED.
+- USN "$Max": zero corpus hits — not ported.
+- XPRESS/LZX: zero grep hits corpus-wide — LZNT1 is the entire documented
+  surface; the decompression port covers LZNT1 only.
+
+This session's ordering: 8.5 → 8.6 → 8.7 → 8.9 (8.8's evidence contributions
+already landed via DEEPSCAN-SEMANTICS; the walk itself is re-scoped P3).
+Every port: corpus citation in the commit, behavioral test, integration point,
+validation sheet under worklog/VALIDATION/.
