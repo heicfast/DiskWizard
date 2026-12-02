@@ -39,7 +39,10 @@ export default defineConfig({
     // beforeBuildCommand the desktop bundle uses). The suite refuses to run
     // against a stale/mock bundle: the boot specs assert the simulator stub
     // is what's in the bundle.
-    command: 'pnpm exec vite preview --port 4174 --strictPort',
+    // `npx` is on PATH everywhere pnpm's shim isn't (the CI runner invokes
+    // this webServer through the OS shell, where the pnpm shim may be absent
+    // — v1.1.1 run failed with exit 127 'pnpm: not found').
+    command: 'npx vite preview --port 4174 --strictPort',
     url: 'http://localhost:4174',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

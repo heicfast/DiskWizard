@@ -31,7 +31,7 @@ export default defineConfig({
         // mock mode); the build must explicitly include it (production builds
         // exclude the simulator — vite.config.ts mock-exclusion).
         // build:mock = `vite build --mode mock` (.env.mock) — cross-platform.
-        command: 'pnpm build:mock && pnpm preview --port 4173 --strictPort',
+        command: 'npx vite build --mode mock && npx vite preview --port 4173 --strictPort',
         url: 'http://localhost:4173',
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,
