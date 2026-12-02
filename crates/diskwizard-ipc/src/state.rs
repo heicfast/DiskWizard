@@ -358,6 +358,13 @@ impl AppState {
 
     pub fn list_devices(&self) -> IpcResult<Vec<Device>> {
         self.refresh_devices_if_needed()?;
+        // The REAL hardware serial per device: the SMART identify
+        // descriptor's serial (WMI MSStorageDriver_FDAP ::serial — query.rs
+        // marks its provenance). No SMART row on this platform (or the
+        // drive vanished between queries): the truthful empty string, not
+        // a fabricated one. (T15 defect #10: serial was ALWAYS empty.)
+        let smart_serials: std::collections::HashMap<String, String> =
+            crate::health::device_serials();
         let inner = lock(&self.inner)?;
         Ok(inner
             .devices
@@ -372,7 +379,7 @@ impl AppState {
                 .into(),
                 model: d.model.clone(),
                 label: d.label.clone(),
-                serial: String::new(),
+                serial: smart_serials.get(&d.id).cloned().unwrap_or_default(),
                 capacity: {
                     let used: u64 = d.volumes.iter().filter_map(|v| v.used).sum();
                     let total = d.open.size();

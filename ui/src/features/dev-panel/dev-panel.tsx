@@ -27,6 +27,10 @@ const SCENARIOS: readonly MockScenarioId[] = [
   'bad-sectors',
   'out-of-space',
   'corrupt-session',
+  // T15 defect #8: the mock connector implements 'failing-disk' (the
+  // SMART health surface's failing state) but the dev panel never offered
+  // it — the panel now exposes every implemented scenario.
+  'failing-disk',
 ];
 
 export function DevPanel(): React.JSX.Element {

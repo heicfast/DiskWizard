@@ -117,6 +117,20 @@ mod imp {
     }
 }
 
+/// The REAL hardware serial per device id: the SMART identify descriptor's
+/// serial (WMI MSStorageDriver_FDAP ::serial — query.rs marks its
+/// provenance per field). Empty map when the platform has no SMART surface
+/// (non-Windows) — the caller then keeps the truthful empty serial.
+pub fn device_serials() -> std::collections::HashMap<String, String> {
+    match imp::run() {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|r| r.serial.map(|s| (r.device_id, s)))
+            .collect(),
+        Err(_) => std::collections::HashMap::new(),
+    }
+}
+
 /// Every physical disk with its current SMART data: the one call the
 /// Health page needs (list + detail in a single round trip).
 pub fn list_health_devices(state: &Arc<AppState>) -> IpcResult<Vec<HealthDeviceDto>> {
