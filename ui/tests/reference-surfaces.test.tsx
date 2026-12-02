@@ -73,10 +73,18 @@ describe('reference UI surfaces and sidebar', () => {
     expect(screen.getByRole('button', { name: /search for lost data/i })).toBeVisible();
   });
 
-  it('renders the redesigned Disk Health page directly', async () => {
+  it('renders the real-data Disk Health page (unified SMART surface)', async () => {
     wrap(<HealthPage />, '/health');
     expect(await screen.findByRole('heading', { name: /disk health/i })).toBeVisible();
-    expect(await screen.findByText(/s\.m\.a\.r\.t\. attributes/i)).toBeVisible();
+    // The disk list renders every device with its truthful status badge
+    // (mock connector: WMI-sourced synthetic data, clearly labeled).
+    expect(
+      await screen.findAllByText(/healthy|warning|critical|unknown/i),
+    ).not.toHaveLength(0);
+    // Data-source labeling is part of the surface (provenance rule).
+    expect(
+      await screen.findAllByText(/data source|combined sources/i),
+    ).not.toHaveLength(0);
   });
 
   it('renders File Repair directly on Add Files Dropzone -> Queue & Repair All', () => {

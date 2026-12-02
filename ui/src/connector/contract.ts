@@ -523,8 +523,122 @@ export interface DiskHealth {
   readonly attributes: readonly SmartAttribute[];
 }
 
+/**
+ * The unified SMART model (worklog/SMART-PLAN.md §5). Every field is
+ * nullable: a null is a truthful "not available from any provider",
+ * never zero, never fabricated. `provenance` maps wire field names to
+ * the provider that produced them so the UI can label sources
+ * truthfully.
+ */
+export type SmartBusType =
+  | 'nvme'
+  | 'sata'
+  | 'sas'
+  | 'ata'
+  | 'usb'
+  | 'sd'
+  | 'raid'
+  | 'virtual'
+  | 'unknown';
+
+export type SmartHealthStatus = 'healthy' | 'warning' | 'critical' | 'unknown';
+
+export type SmartSourceKind = 'ioctlNvme' | 'ioctlAta' | 'wmi' | 'composite';
+
+export interface SmartProvenance {
+  readonly [field: string]: SmartSourceKind;
+}
+
+export interface SmartAtaAttribute {
+  readonly id: number;
+  readonly flags: number;
+  readonly current: number | null;
+  readonly worst: number | null;
+  readonly threshold: number | null;
+  readonly raw: number;
+  readonly rawBytes: readonly number[];
+  readonly name: string | null;
+}
+
+export interface SmartNvmeHealthLog {
+  readonly criticalWarning: number;
+  readonly temperatureKelvin: number;
+  readonly availableSparePercent: number;
+  readonly availableSpareThresholdPercent: number;
+  readonly percentageUsed: number;
+  readonly dataUnitsRead: number;
+  readonly dataUnitsWritten: number;
+  readonly hostReadCommands: number;
+  readonly hostWriteCommands: number;
+  readonly controllerBusyTimeMinutes: number;
+  readonly powerCycles: number;
+  readonly powerOnHours: number;
+  readonly unsafeShutdowns: number;
+  readonly mediaErrors: number;
+  readonly errorInfoLogEntryCount: number;
+  readonly warningCompositeTemperatureTimeMinutes: number;
+  readonly criticalCompositeTemperatureTimeMinutes: number;
+  readonly temperatureSensorsKelvin: readonly (number | null)[];
+}
+
+export interface SmartWmiCounters {
+  readonly temperatureMaxC: number | null;
+  readonly startStopCycleCount: number | null;
+  readonly startStopCycleCountMax: number | null;
+  readonly loadUnloadCycleCount: number | null;
+  readonly loadUnloadCycleCountMax: number | null;
+  readonly readErrorsTotal: number | null;
+  readonly readErrorsCorrected: number | null;
+  readonly readErrorsUncorrected: number | null;
+  readonly writeErrorsTotal: number | null;
+  readonly writeErrorsCorrected: number | null;
+  readonly writeErrorsUncorrected: number | null;
+  readonly readLatencyMaxMs: number | null;
+  readonly writeLatencyMaxMs: number | null;
+  readonly flushLatencyMaxMs: number | null;
+  readonly manufactureDate: string | null;
+}
+
+export interface SmartData {
+  readonly deviceId: string;
+  readonly model: string | null;
+  readonly serial: string | null;
+  readonly firmware: string | null;
+  readonly busType: SmartBusType | null;
+  readonly temperatureC: number | null;
+  readonly temperatureMaxC: number | null;
+  readonly wearPercent: number | null;
+  readonly powerOnHours: number | null;
+  readonly powerCycles: number | null;
+  readonly healthStatus: SmartHealthStatus | null;
+  readonly mediaErrors: number | null;
+  readonly readErrorsUncorrected: number | null;
+  readonly writeErrorsUncorrected: number | null;
+  readonly criticalWarning: number | null;
+  readonly availableSparePercent: number | null;
+  readonly dataUnitsRead: number | null;
+  readonly dataUnitsWritten: number | null;
+  readonly unsafeShutdowns: number | null;
+  readonly ataAttributes: readonly SmartAtaAttribute[] | null;
+  readonly nvmeHealthLog: SmartNvmeHealthLog | null;
+  readonly wmiCounters: SmartWmiCounters | null;
+  readonly source: SmartSourceKind;
+  readonly provenance: SmartProvenance;
+  readonly unsupportedReason: string | null;
+}
+
+/** One physical disk with its current SMART data (fields may be null). */
+export interface HealthDevice {
+  readonly device: Device;
+  readonly smart: SmartData;
+}
+
 export interface HealthDomain {
   getHealth(deviceId: string): Promise<DiskHealth>;
+  /** Every physical disk with its current SMART data — the unified
+   *  surface the Disk Health page renders. */
+  listHealthDevices(): Promise<readonly HealthDevice[]>;
+  getSmartData(deviceId: string): Promise<SmartData>;
 }
 
 // ---------------------------------------------------------------------------

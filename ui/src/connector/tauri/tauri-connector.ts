@@ -20,6 +20,7 @@ import type {
   Device,
   DiskHealth,
   DriverStatus,
+  HealthDevice,
   MountPoint,
   NodeDetail,
   PreviewPayload,
@@ -38,6 +39,7 @@ import type {
   ScanProgressEvent,
   ScanState,
   SessionMeta,
+  SmartData,
   SortDirection,
   SortField,
   TreePage,
@@ -314,6 +316,10 @@ export function createTauriConnector(): RecoveryConnector {
     },
     health: {
       getHealth: (deviceId) => call<DiskHealth>('get_health', { deviceId }),
+      listHealthDevices: async () => [
+        ...(await call<readonly HealthDevice[]>('list_health_devices')),
+      ],
+      getSmartData: (deviceId) => call<SmartData>('get_smart_data', { deviceId }),
     },
     repair: {
       dryRunRepair: (deviceId) => call<RepairDryRun>('dry_run_repair', { deviceId }),

@@ -40,9 +40,13 @@ import type {
   ScanState,
   SessionMeta,
   SmartAttribute,
+  SmartData,
+  SmartHealthStatus,
+  SmartSourceKind,
   SortDirection,
   SortField,
   SystemDomain,
+  HealthDevice,
   TreeNode,
   TreePage,
   Volume,
@@ -1225,6 +1229,75 @@ ${lines.join('')}
 
   // ------------------------------------------------------------ health
 
+  /** Deterministic synthetic SmartData for the mock connector (dev/test
+   *  only). Mirrors the unified model's shape with truthful-looking
+   *  nulls where the mock has no data; provenance points at 'wmi' so
+   *  the source chips render — clearly synthetic, never shipped. */
+  private mockSmartData(deviceId: string): SmartData {
+    const device = this.deviceList.find((d) => d.id === deviceId);
+    const rng = mulberry32(this.seed ^ (device?.serial.length ?? 3) ^ 0xea17);
+    const failing = this.scenario === 'failing-disk';
+    const caution = deviceId === 'dev-data' || this.scenario === 'bad-sectors';
+    const temp = Math.round(randBell(rng, 38, 10));
+    const hours = Math.round(randBell(rng, 6400, 5200));
+    const wear = Math.min(99, Math.max(2, Math.round(randBell(rng, 24, 20))));
+    const status: SmartHealthStatus = failing
+      ? 'critical'
+      : caution
+        ? 'warning'
+        : 'healthy';
+    const provenance: Record<string, SmartSourceKind> = {
+      temperatureC: 'wmi',
+      powerOnHours: 'wmi',
+      wearPercent: 'wmi',
+      healthStatus: 'wmi',
+      busType: 'wmi',
+    };
+    return {
+      deviceId,
+      model: device?.model ?? null,
+      serial: device?.serial ?? null,
+      firmware: null,
+      busType: device?.kind === 'usb' ? 'usb' : 'sata',
+      temperatureC: temp,
+      temperatureMaxC: 70,
+      wearPercent: wear,
+      powerOnHours: hours,
+      powerCycles: Math.round(hours / 42),
+      healthStatus: status,
+      mediaErrors: failing ? randInt(rng, 1200, 6400) : caution ? randInt(rng, 12, 480) : 0,
+      readErrorsUncorrected: 0,
+      writeErrorsUncorrected: 0,
+      criticalWarning: null,
+      availableSparePercent: null,
+      dataUnitsRead: null,
+      dataUnitsWritten: null,
+      unsafeShutdowns: null,
+      ataAttributes: null,
+      nvmeHealthLog: null,
+      wmiCounters: {
+        temperatureMaxC: 70,
+        startStopCycleCount: Math.round(hours / 42),
+        startStopCycleCountMax: 50000,
+        loadUnloadCycleCount: null,
+        loadUnloadCycleCountMax: null,
+        readErrorsTotal: randInt(rng, 0, 40),
+        readErrorsCorrected: null,
+        readErrorsUncorrected: 0,
+        writeErrorsTotal: randInt(rng, 0, 60),
+        writeErrorsCorrected: null,
+        writeErrorsUncorrected: 0,
+        readLatencyMaxMs: null,
+        writeLatencyMaxMs: null,
+        flushLatencyMaxMs: null,
+        manufactureDate: null,
+      },
+      source: 'wmi',
+      provenance,
+      unsupportedReason: null,
+    };
+  }
+
   readonly health = {
     getHealth: async (deviceId: string): Promise<DiskHealth> => {
       await latency(280, 120);
@@ -1353,6 +1426,28 @@ ${lines.join('')}
         pendingSectors: pending,
         attributes,
       };
+    },
+
+    /**
+     * Mock unified SMART surface (dev/test only — never in release
+     * builds). Deterministic per device + scenario; labeled
+     * `source: 'wmi'` purely so the provenance UI has something to
+     * render — the mock never pretends to be real hardware data.
+     */
+    listHealthDevices: async (): Promise<readonly HealthDevice[]> => {
+      await latency(320, 140);
+      return this.deviceList.map((device) => ({
+        device,
+        smart: this.mockSmartData(device.id),
+      }));
+    },
+
+    getSmartData: async (deviceId: string): Promise<SmartData> => {
+      await latency(280, 120);
+      if (!this.deviceList.some((d) => d.id === deviceId)) {
+        throw connError('device-gone', 'device not found', 'errors.deviceGone');
+      }
+      return this.mockSmartData(deviceId);
     },
   };
 
