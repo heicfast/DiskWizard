@@ -152,8 +152,10 @@ pub fn query_bus_type(path: &str) -> Result<Option<BusType>> {
         IOCTL_STORAGE_QUERY_PROPERTY,
         // SAFETY: query is a POD struct; passing its full sizeof.
         Some(unsafe {
+            // addr_of!: no intermediate reference (misaligned-deref abort
+            // on MSVC debug — CI run 46830505716, raw.rs:257 lesson).
             std::slice::from_raw_parts(
-                &query as *const STORAGE_PROPERTY_QUERY as *const u8,
+                std::ptr::addr_of!(query) as *const u8,
                 std::mem::size_of::<STORAGE_PROPERTY_QUERY>(),
             )
         }),
@@ -212,7 +214,12 @@ pub fn query_device_number(path: &str) -> Result<u32> {
     }
     // STORAGE_DEVICE_NUMBER is a plain repr(C) POD {DeviceType,
     // DeviceNumber, PartitionNumber} — copy it (no packing hazard).
-    let n: STORAGE_DEVICE_NUMBER = unsafe { *(out.as_ptr() as *const STORAGE_DEVICE_NUMBER) };
+    // read_unaligned: the buffer is a byte array with no alignment guarantee.
+    let n: STORAGE_DEVICE_NUMBER = unsafe {
+        out.as_ptr()
+            .cast::<STORAGE_DEVICE_NUMBER>()
+            .read_unaligned()
+    };
     Ok(n.DeviceNumber)
 }
 
@@ -232,8 +239,10 @@ pub fn query_device_descriptor(
         h.0,
         IOCTL_STORAGE_QUERY_PROPERTY,
         Some(unsafe {
+            // addr_of!: no intermediate reference (misaligned-deref abort
+            // on MSVC debug — CI run 46830505716, raw.rs:257 lesson).
             std::slice::from_raw_parts(
-                &query as *const STORAGE_PROPERTY_QUERY as *const u8,
+                std::ptr::addr_of!(query) as *const u8,
                 std::mem::size_of::<STORAGE_PROPERTY_QUERY>(),
             )
         }),
@@ -294,7 +303,7 @@ pub fn query_nvme_health_log(path: &str) -> Result<super::NvmeHealthLog> {
     };
     buf[8..48].copy_from_slice(unsafe {
         std::slice::from_raw_parts(
-            &pd as *const STORAGE_PROTOCOL_SPECIFIC_DATA as *const u8,
+            std::ptr::addr_of!(pd) as *const u8,
             std::mem::size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>(),
         )
     });

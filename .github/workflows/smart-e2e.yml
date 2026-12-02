@@ -24,6 +24,7 @@ jobs:
         run: cargo build --release -p diskwizard-ipc -p diskwizard-core
       - name: Enumerate runner disks (ground truth from Windows itself)
         run: |
+          New-Item -ItemType Directory -Force -Path dw-smart-results | Out-Null
           Get-Disk | Select-Object Number,FriendlyName,SerialNumber,BusType,HealthStatus | Format-Table -AutoSize | Out-String | Tee-Object -FilePath dw-smart-results\ground-truth-disks.txt
           Get-PhysicalDisk | Select-Object DeviceId,FriendlyName,BusType,MediaType,HealthStatus,Size | Format-Table -AutoSize | Out-String | Tee-Object -FilePath dw-smart-results\ground-truth-physicaldisks.txt
           Get-PhysicalDisk | Get-StorageReliabilityCounter | Select-Object DeviceId,Temperature,TemperatureMax,Wear,PowerOnHours,ReadErrorsUncorrected,WriteErrorsUncorrected | Format-Table -AutoSize | Out-String | Tee-Object -FilePath dw-smart-results\ground-truth-counters.txt

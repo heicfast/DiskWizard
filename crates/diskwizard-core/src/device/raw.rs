@@ -272,7 +272,10 @@ fn query_geometry(
         DeviceIoControl(
             handle,
             IOCTL_STORAGE_QUERY_PROPERTY,
-            Some(&query as *const STORAGE_PROPERTY_QUERY as *const core::ffi::c_void),
+            // ptr::addr_of!: never materialize a reference to the struct
+            // (its trailing [u8;1] tail makes &-taking trip the misaligned-
+            // deref lint on MSVC debug builds — CI run 46830505716).
+            Some(std::ptr::addr_of!(query) as *const core::ffi::c_void),
             std::mem::size_of::<STORAGE_PROPERTY_QUERY>() as u32,
             Some(out.as_mut_ptr() as *mut core::ffi::c_void),
             out.len() as u32,
