@@ -26,6 +26,7 @@
  * Components and views import from src/queries — never from here directly
  * (enforced by eslint boundaries + scripts/arch-lint.mjs).
  */
+
 import type { MockScenarioId, RecoveryConnector, ScenarioControl } from './contract';
 import { MockConnector } from './mock/mock-connector';
 import { createTauriConnector } from './tauri/tauri-connector';
@@ -35,6 +36,23 @@ export type ConnectorMode = 'mock' | 'tauri';
 
 export function connectorMode(): ConnectorMode {
   const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
+  // Inside the Tauri shell the real engine is UNCONDITIONAL — no override
+  // can swap a simulator in (v1.1.0 rule, kept).
+  if (isTauriRuntime()) return 'tauri';
+  // Explicit build-time opt-in only (build:mock / vitest / the e2e preview
+  // build — all browser contexts, never the shell, never a shipped default).
+  if (v === 'mock') return 'mock';
+  if (v === 'tauri') return 'tauri';
+  // A shipped build talks the real engine, unconditionally. NOT a throw:
+  // v1.1.0 hard-stopped here, which reintroduced the v1.0.1 failure mode —
+  // when the webview's marker arrives late, a module-load throw is exactly
+  // the blank window users reported. With this branch the shipped mode is
+  // fixed at BUILD time; if the runtime is somehow missing, the bridge's
+  // typed not-implemented errors surface in the UI instead (visible error
+  // card — verified by the shell-boot gate in both directions).
+  if (import.meta.env.PROD) return 'tauri';
+  // Dev in a plain browser: the labeled simulator (the dev panel marks it).
+  return 'mock';
 }
 
 /**

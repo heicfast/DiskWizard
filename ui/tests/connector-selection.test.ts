@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * T9 + v1.1.0 + v1.0.2 connector-selection semantics (merged):
+/**
+ * T9 regression: the backend-selection semantics in src/connector/index.ts.
  *
  * Real engine inside the Tauri shell — unconditional (the shell never
  * simulates; no override swaps a simulator in). The simulator is reachable
@@ -85,12 +85,17 @@ describe('connector selection — real engine inside the Tauri shell (T9)', () =
   describe('shipped builds — the mode is fixed at build time (v1.0.0/v1.0.1 regression)', () => {
     it('PROD selects the real engine even when the runtime marker is ABSENT (late/missing init script)', async () => {
       delete (window as WindowWithInternals).__TAURI_INTERNALS__;
+      // Clear the vitest-wide opt-in (vite.config test.env) — this branch is
+      // the shipped no-override reality.
+      vi.stubEnv('VITE_CONNECTOR', '');
       const mode = await importMode();
       withProd(true, () => {
         expect(mode()).toBe('tauri');
       });
     });
 
+    it('PROD + explicit VITE_CONNECTOR=mock keeps the simulator (the build:mock opt-in)', async () => {
+      vi.stubEnv('VITE_CONNECTOR', 'mock');
       const mode = await importMode();
       withProd(true, () => {
         expect(mode()).toBe('mock');
