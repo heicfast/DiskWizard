@@ -116,7 +116,13 @@ pub trait RecoveryProgressSink: Send + Sync {
 pub struct RecordingScanSink(pub std::sync::Mutex<Vec<ScanProgressEvent>>);
 impl ScanProgressSink for RecordingScanSink {
     fn send(&self, event: &ScanProgressEvent) {
-        self.0.lock().unwrap().push(event.clone());
+        // Poison-recovering: this sink is test/diagnostic tooling that must
+        // never panic a caller (a poisoned recorder is a lost log, not a
+        // failed operation — AUDIT-QUALITY class 10).
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(event.clone());
     }
 }
 
@@ -124,7 +130,11 @@ impl ScanProgressSink for RecordingScanSink {
 pub struct RecordingRecoverySink(pub std::sync::Mutex<Vec<RecoveryProgressEvent>>);
 impl RecoveryProgressSink for RecordingRecoverySink {
     fn send(&self, event: &RecoveryProgressEvent) {
-        self.0.lock().unwrap().push(event.clone());
+        // Same poison-recovering discipline as RecordingScanSink.
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(event.clone());
     }
 }
 

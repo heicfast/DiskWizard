@@ -205,6 +205,61 @@ fn read_compressed(
     Ok((emit as u64, hex::encode(hasher.finalize())))
 }
 
+/// Real recovery phases, reported while they happen — never estimated.
+/// `Reading` covers the extent-reader extraction into the destination
+/// (bytes written so far of the real_size budget); `Verifying` the
+/// post-write re-read + hash. A monitor returning `false` aborts: the
+/// in-flight temp file is removed and the call fails with
+/// `Error::Cancelled` (the abort path that constructs it — error.rs:18 was
+/// previously dead on this route). An abort during `Verifying` leaves the
+/// already-written file in place (deleting recovered data would be worse)
+/// and still reports `Cancelled`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryPhase {
+    Reading { bytes: u64, total: u64 },
+    Verifying { bytes: u64, total: u64 },
+}
+
+/// Phase monitor: receives real phases; return `false` to abort.
+pub type RecoveryMonitor<'a> = &'a mut dyn FnMut(RecoveryPhase) -> bool;
+
+/// `Write` wrapper over the destination temp file: counts bytes, reports
+/// `Reading` phases. A monitor abort becomes `ErrorKind::Interrupted` plus
+/// the `cancelled` flag, which `recover_file_monitored` maps to
+/// `Error::Cancelled` — the abort is never a silent partial write.
+struct CountingSink<'w, 'm> {
+    // Two independent lifetimes: the destination-file borrow ('w) must not
+    // outlive the sink; the monitor reborrow ('m) moves back out at the end.
+    inner: &'w mut dyn Write,
+    written: u64,
+    total: u64,
+    monitor: Option<RecoveryMonitor<'m>>,
+    cancelled: bool,
+}
+
+impl Write for CountingSink<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(cb) = self.monitor.as_mut() {
+            if !cb(RecoveryPhase::Reading {
+                bytes: self.written + buf.len() as u64,
+                total: self.total,
+            }) {
+                self.cancelled = true;
+                // NOT ErrorKind::Interrupted: write_all treats Interrupted
+                // as retryable and would loop forever on the abort.
+                return Err(std::io::Error::other("recovery cancelled by monitor"));
+            }
+        }
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Recover one file to `dest_dir`. Writes to a temp file, renames atomically,
 /// then re-reads the written file and verifies SHA-256 against the source hash.
 pub fn recover_file(
@@ -212,6 +267,18 @@ pub fn recover_file(
     node: &FileNode,
     dest_dir: &Path,
     source: Option<&Path>,
+) -> Result<RecoveryOutcome> {
+    recover_file_monitored(volume, node, dest_dir, source, None)
+}
+
+/// `recover_file` with real phase reporting and mid-file cancellation.
+/// See [`RecoveryPhase`] and [`RecoveryMonitor`].
+pub fn recover_file_monitored(
+    volume: &NtfsVolume,
+    node: &FileNode,
+    dest_dir: &Path,
+    source: Option<&Path>,
+    monitor: Option<RecoveryMonitor<'_>>,
 ) -> Result<RecoveryOutcome> {
     if node.is_directory {
         return Err(Error::Limit("cannot recover a directory as data"));
@@ -221,11 +288,34 @@ pub fn recover_file(
         .map_err(|e| Error::Io(std::io::Error::other(format!("create dest dir: {e}"))))?;
     let final_path = collision_free_path(dest_dir, &sanitize_name(&node.name))?;
     let tmp_path = dest_dir.join(format!(".dwtmp-{}-{}", ROOT_RECORD, node.record));
-    let (bytes, sha) = {
+    let (bytes, sha, mut monitor) = {
         let mut tmp = std::fs::File::create(&tmp_path)?;
-        let (b, s) = read_data(volume, node, &mut tmp)?;
-        tmp.flush()?;
-        (b, s)
+        let mut sink = CountingSink {
+            inner: &mut tmp,
+            written: 0,
+            total: node.size,
+            monitor,
+            cancelled: false,
+        };
+        let r = read_data(volume, node, &mut sink);
+        // Destructure (moves the monitor back out; drops the &mut file borrow).
+        let CountingSink {
+            monitor, cancelled, ..
+        } = sink;
+        if r.is_err() && cancelled {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(Error::Cancelled);
+        }
+        match r {
+            Ok((b, s)) => {
+                tmp.flush()?;
+                (b, s, monitor)
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(e);
+            }
+        }
     };
     std::fs::rename(&tmp_path, &final_path)?;
     // Post-write verification: re-read what we wrote and hash it.
@@ -238,8 +328,16 @@ pub fn recover_file(
         if n == 0 {
             break;
         }
-        verifier.update(&buf[..n]);
         read_total += n as u64;
+        if let Some(cb) = monitor.as_mut() {
+            if !cb(RecoveryPhase::Verifying {
+                bytes: read_total,
+                total: bytes,
+            }) {
+                return Err(Error::Cancelled);
+            }
+        }
+        verifier.update(&buf[..n]);
     }
     let written_sha = hex::encode(verifier.finalize());
     let verified = written_sha == sha && read_total == bytes;

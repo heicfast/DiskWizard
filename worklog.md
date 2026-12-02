@@ -736,3 +736,28 @@ Stage Summary:
   sibling session also records run IDs in its close-outs).
 - **User-facing handoff snapshot saved** at my-project download/
   (SESSION-HANDOFF-wiring-stable-release.md + worklog-snapshot.md + WIRING-PLAN.md copy).
+
+## Session wiring-stable-release (2026-12-02) — Batch A (T12 Rust + T10 currentPath + stats) complete
+
+- **T12 recovery batch, engine side:** `recover_file_monitored` + `RecoveryPhase` (Reading/Verifying
+  with real byte totals) + a counting sink — the bridge's `RecoveryProgressEvent` now carries REAL
+  `currentFile`, `currentFileProgress`, `verifying`, `failedCount`, `skippedCount`, `throughput`,
+  and measured `etaSeconds` (previously None/0 placeholders, CORE-SURFACE gap 4). Mid-file
+  cancellation is honored via the monitor (cancel flag bridged) and constructs `Error::Cancelled`
+  (error.rs:18 was dead on this path — D2/D3 closed; the abort error is ErrorKind::Other, NOT
+  Interrupted — write_all would retry Interrupted forever, caught by the hang in the first test
+  run). Aborted attempts clean their temp file; directory rows in a selection are honestly
+  skipped+counted (processed/total never desync).
+- **unsubscribe_recovery_progress** — the missing unsubscribe half (channel sinks were retained
+  for the job's lifetime); `get_recovery_state` now reports the job's real `options`
+  (RecoveryJobInfo.options, D4 closed). **get_results_stats** — new IPC: exact count + byte total
+  over the real node index, both selection modes (the neededBytes/selected-bytes source — no
+  client estimates). Commands: 41 → 43.
+- **T10:** scan `currentPath` is now a resolved real path (incremental parent-dir cache; MFT
+  streams parents before children; unknown parents report None — was always the bare name).
+- **T15:** Recording sinks' `lock().unwrap()` → poison-recovering (D7 root cause). Node-id
+  contract test pinned (mft-<record> / cat:<label> / image:<path>).
+- **Tests:** +2 core (phases observed; abort → Error::Cancelled, no litter), +6 bridge (real
+  progress fields incl. verifying; unsubscribe receives nothing; stats exact in all 3 modes;
+  options round-trip; node-id contract; currentPath resolved). 153+4+20 core, 1+24 ipc green;
+  fmt + clippy -D warnings clean; check-windows.sh OK.

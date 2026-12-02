@@ -82,6 +82,8 @@ pub fn run() {
             commands::get_recovery_state,
             commands::get_recovery_items,
             commands::subscribe_recovery_progress,
+            commands::unsubscribe_recovery_progress,
+            commands::get_results_stats,
             commands::get_recovery_report,
             commands::get_health,
             commands::get_smart_data,

@@ -5,7 +5,7 @@ use crate::dto::*;
 use crate::state::{AppState, ScanJobHandle};
 use crate::{now_iso8601, IpcError, IpcResult, RecoveryProgressSink, SharedRecoverySink};
 use diskwizard_core::ntfs::NtfsVolume;
-use diskwizard_core::recover::recover_file;
+
 use diskwizard_core::scan::{Confidence, FileNode};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -325,6 +325,57 @@ pub fn count_results(job: &ScanJobHandle, filter: &ResultsFilter) -> IpcResult<u
         .count() as u64)
 }
 
+/// Engine-computed selection statistics — exact count + byte total over the
+/// real node index, with `start_recovery`'s exact selection semantics
+/// (Nodes = the listed ids; All = the filter over file nodes). The source
+/// for the UI's neededBytes / selected-bytes sums (never an estimate over
+/// loaded pages).
+pub fn results_stats(
+    job: &ScanJobHandle,
+    selection: &RecoverySelection,
+) -> IpcResult<ResultsStats> {
+    match selection {
+        RecoverySelection::Nodes { node_ids } => {
+            let index = job
+                .index
+                .lock()
+                .map_err(|_| IpcError::new("unknown", "job lock poisoned"))?;
+            let nodes = job
+                .nodes
+                .lock()
+                .map_err(|_| IpcError::new("unknown", "job lock poisoned"))?;
+            let mut count = 0u64;
+            let mut total_bytes = 0u64;
+            for id in node_ids {
+                if let Some(&i) = index.get(id) {
+                    if let Some(n) = nodes.get(i) {
+                        if !n.is_directory {
+                            count += 1;
+                            total_bytes += n.size;
+                        }
+                    }
+                }
+            }
+            Ok(ResultsStats { count, total_bytes })
+        }
+        RecoverySelection::All { filter } => {
+            let dtos = job
+                .dtos
+                .lock()
+                .map_err(|_| IpcError::new("unknown", "job lock poisoned"))?;
+            let mut count = 0u64;
+            let mut total_bytes = 0u64;
+            for n in dtos.iter() {
+                if n.kind == "file" && filter_matches(filter, n) {
+                    count += 1;
+                    total_bytes += n.size_bytes;
+                }
+            }
+            Ok(ResultsStats { count, total_bytes })
+        }
+    }
+}
+
 pub fn get_node_detail(job: &ScanJobHandle, node_id: &str) -> IpcResult<NodeDetail> {
     let idx = job_node_index(job, node_id)?;
     let dtos = job
@@ -573,6 +624,8 @@ pub struct RecoveryJobHandle {
     pub destination: String,
     status: Mutex<String>,
     started_at: String,
+    /// Monotonic start for elapsed/ETA math (measured, not estimated).
+    started: Instant,
     finished_at: Mutex<Option<String>>,
     pub items: Mutex<Vec<RecoveryItem>>,
     pub report: Mutex<Option<RecoveryReport>>,
@@ -580,7 +633,15 @@ pub struct RecoveryJobHandle {
     sinks: Mutex<Vec<Arc<dyn RecoveryProgressSink>>>,
     pub bytes_written: std::sync::atomic::AtomicU64,
     pub processed: std::sync::atomic::AtomicU64,
+    /// Real failure/skip counters (progress events and report totals share them).
+    pub failed: std::sync::atomic::AtomicU64,
+    pub skipped: std::sync::atomic::AtomicU64,
+    /// Live current-file state: (name, fraction, verifying) — written from
+    /// the engine's real recovery phases.
+    pub current: Mutex<(String, f64, bool)>,
     pub total: u64,
+    /// The options this job runs with (the get_recovery_state contract).
+    pub options: RecoveryOptions,
     // Resolved selection (bounded at the report cap for recover-all).
     pub node_ids: Vec<String>,
 }
@@ -633,6 +694,7 @@ pub fn start_recovery(
         destination: destination.clone(),
         status: Mutex::new("validating".into()),
         started_at: now_iso8601(),
+        started: Instant::now(),
         finished_at: Mutex::new(None),
         items: Mutex::new(Vec::new()),
         report: Mutex::new(None),
@@ -640,6 +702,10 @@ pub fn start_recovery(
         sinks: Mutex::new(sink.into_iter().collect::<Vec<_>>()),
         bytes_written: std::sync::atomic::AtomicU64::new(0),
         processed: std::sync::atomic::AtomicU64::new(0),
+        failed: std::sync::atomic::AtomicU64::new(0),
+        skipped: std::sync::atomic::AtomicU64::new(0),
+        current: Mutex::new((String::new(), 0.0, false)),
+        options: options.clone(),
         total,
         node_ids: selected.iter().take(REPORT_ITEM_CAP).cloned().collect(),
     });
@@ -683,7 +749,6 @@ fn run_recovery(
 ) {
     let collision = options.collision.as_deref().unwrap_or("rename");
     let rebuild_folders = options.rebuild_folders.unwrap_or(true);
-    let started = Instant::now();
     *handle.status.lock().unwrap_or_else(|e| e.into_inner()) = "running".into();
     let mut succeeded: Vec<RecoveryItem> = Vec::new();
     let mut failed: Vec<RecoveryItem> = Vec::new();
@@ -710,6 +775,7 @@ fn run_recovery(
                     saved_as: None,
                 };
                 push_item(&handle, item.clone());
+                handle.failed.fetch_add(1, Ordering::Relaxed);
                 failed.push(item);
                 continue;
             }
@@ -725,6 +791,22 @@ fn run_recovery(
             (node, paths.get(&record).cloned())
         };
         if node.is_directory {
+            // A selection may contain directory rows (the UI selects rows);
+            // recovering a directory as data is an engine Limit — skipped
+            // honestly and counted so progress and report totals stay real
+            // (processed/total must never desync).
+            let item = RecoveryItem {
+                node_id: node_id.clone(),
+                name: node.name.clone(),
+                size_bytes: 0,
+                state: "skipped".into(),
+                error: None,
+                saved_as: None,
+            };
+            push_item(&handle, item);
+            handle.skipped.fetch_add(1, Ordering::Relaxed);
+            handle.processed.fetch_add(1, Ordering::Relaxed);
+            broadcast_recovery(&handle, "running");
             continue;
         }
         let dest_dir = destination_target(&destination, &path, rebuild_folders);
@@ -742,6 +824,7 @@ fn run_recovery(
                         saved_as: Some(target.display().to_string()),
                     };
                     push_item(&handle, item.clone());
+                    handle.skipped.fetch_add(1, Ordering::Relaxed);
                     skipped.push(item);
                     continue;
                 }
@@ -751,11 +834,47 @@ fn run_recovery(
                 _ => {} // rename: the engine's collision-free naming applies
             }
         }
-        let outcome = recover_file(
+        // Live current-file state: the engine reports real phases; the
+        // monitor bridges them onto the job AND checks the cancel flag —
+        // mid-file cancellation is honored (the abort surfaces as
+        // Error::Cancelled → "engine-cancelled" on the item).
+        {
+            let mut c = handle.current.lock().unwrap_or_else(|e| e.into_inner());
+            c.0 = node.name.clone();
+            c.1 = 0.0;
+            c.2 = false;
+        }
+        let handle_m = handle.clone();
+        let mut monitor = |phase: diskwizard_core::recover::RecoveryPhase| -> bool {
+            if handle_m.cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            let (bytes, total, verifying) = match phase {
+                diskwizard_core::recover::RecoveryPhase::Reading { bytes, total } => {
+                    (bytes, total, false)
+                }
+                diskwizard_core::recover::RecoveryPhase::Verifying { bytes, total } => {
+                    (bytes, total, true)
+                }
+            };
+            {
+                let mut c = handle_m.current.lock().unwrap_or_else(|e| e.into_inner());
+                c.1 = if total > 0 {
+                    (bytes as f64 / total as f64).min(1.0)
+                } else {
+                    1.0
+                };
+                c.2 = verifying;
+            }
+            handle_m.broadcast(&handle_m.snapshot_event("running"));
+            true
+        };
+        let outcome = diskwizard_core::recover::recover_file_monitored(
             &volume,
             &node,
             &dest_dir,
             source_hint.as_deref().map(std::path::Path::new),
+            Some(&mut monitor),
         );
         let mut handle_item = |item: RecoveryItem| {
             push_item(&handle, item.clone());
@@ -766,8 +885,10 @@ fn run_recovery(
                     truncated = true;
                 }
             } else if failed.len() < REPORT_ITEM_CAP {
+                handle.failed.fetch_add(1, Ordering::Relaxed);
                 failed.push(item);
             } else {
+                handle.failed.fetch_add(1, Ordering::Relaxed);
                 truncated = true;
             }
         };
@@ -800,8 +921,7 @@ fn run_recovery(
             }
         }
         handle.processed.fetch_add(1, Ordering::Relaxed);
-        let bytes = handle.bytes_written.load(Ordering::Relaxed);
-        broadcast_recovery(&handle, "running", bytes, started.elapsed().as_secs_f64());
+        broadcast_recovery(&handle, "running");
     }
     let status = if handle.cancel.load(Ordering::Relaxed) {
         if handle.bytes_written.load(Ordering::Relaxed) > 0 {
@@ -831,8 +951,7 @@ fn run_recovery(
         truncated_item_lists: truncated,
     };
     *handle.report.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
-    let bytes = handle.bytes_written.load(Ordering::Relaxed);
-    broadcast_recovery(&handle, status, bytes, started.elapsed().as_secs_f64());
+    broadcast_recovery(&handle, status);
 }
 
 fn destination_target(destination: &str, path: &Option<String>, rebuild: bool) -> PathBuf {
@@ -868,6 +987,7 @@ impl RecoveryJobHandle {
             node_ids: self.node_ids.clone(),
             destination: self.destination.clone(),
             status: self.status(),
+            options: self.options.clone(),
         }
     }
 
@@ -891,26 +1011,55 @@ impl RecoveryJobHandle {
             .ok_or_else(|| IpcError::new("unknown", "recovery job has not finished yet"))
     }
 
-    pub fn snapshot_progress(&self) -> RecoveryProgressEvent {
+    /// The real progress event: every field measured (current file from
+    /// the engine's phases, failure/skip counters, throughput from written
+    /// bytes / elapsed, ETA from the measured per-item rate).
+    pub fn snapshot_event(&self, status: &str) -> RecoveryProgressEvent {
         let processed = self.processed.load(Ordering::Relaxed);
+        let bytes = self.bytes_written.load(Ordering::Relaxed);
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let (current_file, current_file_progress, verifying) = self
+            .current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let remaining = self.total.saturating_sub(processed);
         RecoveryProgressEvent {
             job_id: self.job_id.clone(),
-            status: self.status(),
+            status: status.to_string(),
             overall_progress: if self.total > 0 {
                 processed as f64 / self.total as f64
             } else {
                 1.0
             },
-            current_file: None,
-            current_file_progress: 0.0,
+            current_file: if current_file.is_empty() {
+                None
+            } else {
+                Some(current_file)
+            },
+            current_file_progress,
             completed_count: processed,
-            failed_count: 0,
-            skipped_count: 0,
+            failed_count: self.failed.load(Ordering::Relaxed),
+            skipped_count: self.skipped.load(Ordering::Relaxed),
             total_count: self.total,
-            throughput_bytes_per_second: 0.0,
-            verifying: false,
-            eta_seconds: None,
+            throughput_bytes_per_second: if elapsed > 0.0 {
+                bytes as f64 / elapsed
+            } else {
+                0.0
+            },
+            verifying,
+            eta_seconds: if remaining == 0 {
+                Some(0.0)
+            } else if processed > 0 {
+                Some(elapsed / processed as f64 * remaining as f64)
+            } else {
+                None
+            },
         }
+    }
+
+    pub fn snapshot_progress(&self) -> RecoveryProgressEvent {
+        self.snapshot_event(&self.status())
     }
 
     pub fn add_sink(&self, sink: SharedRecoverySink) {
@@ -918,6 +1067,12 @@ impl RecoveryJobHandle {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(sink);
+    }
+
+    /// Drop every progress sink (unsubscribe_recovery_progress). The
+    /// recovery worker keeps running — only the subscription ends.
+    pub fn clear_sinks(&self) {
+        self.sinks.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     pub fn broadcast(&self, event: &RecoveryProgressEvent) {
@@ -932,30 +1087,8 @@ impl RecoveryJobHandle {
     }
 }
 
-fn broadcast_recovery(handle: &RecoveryJobHandle, status: &str, bytes: u64, elapsed: f64) {
-    let processed = handle.processed.load(Ordering::Relaxed);
-    let event = RecoveryProgressEvent {
-        job_id: handle.job_id.clone(),
-        status: status.to_string(),
-        overall_progress: if handle.total > 0 {
-            processed as f64 / handle.total as f64
-        } else {
-            1.0
-        },
-        current_file: None,
-        current_file_progress: 0.0,
-        completed_count: processed,
-        failed_count: 0,
-        skipped_count: 0,
-        total_count: handle.total,
-        throughput_bytes_per_second: if elapsed > 0.0 {
-            bytes as f64 / elapsed
-        } else {
-            0.0
-        },
-        verifying: false,
-        eta_seconds: None,
-    };
+fn broadcast_recovery(handle: &RecoveryJobHandle, status: &str) {
+    let event = handle.snapshot_event(status);
     handle.broadcast(&event);
 }
 

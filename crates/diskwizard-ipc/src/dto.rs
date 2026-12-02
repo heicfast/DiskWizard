@@ -241,7 +241,7 @@ pub struct SessionMeta {
 
 // ---- recovery -----------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryOptions {
     pub collision: Option<String>, // 'rename' | 'overwrite' | 'skip'
@@ -249,6 +249,17 @@ pub struct RecoveryOptions {
     pub keep_empty_folders: Option<bool>,
     pub file_repair: Option<bool>,
     pub verify_on_write: Option<bool>,
+}
+
+/// Engine-computed selection statistics: exact file count + exact byte
+/// total over the real node index — the source for the UI's neededBytes
+/// and selected-bytes sums (never a client-side estimate over loaded
+/// pages). Selection semantics match `start_recovery` exactly.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultsStats {
+    pub count: u64,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -423,4 +434,7 @@ pub struct RecoveryJobInfo {
     pub node_ids: Vec<String>,
     pub destination: String,
     pub status: String,
+    /// The options this job actually runs with — the get_recovery_state
+    /// contract (the UI previously showed its own defaults).
+    pub options: RecoveryOptions,
 }

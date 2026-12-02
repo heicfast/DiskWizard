@@ -816,3 +816,73 @@ fn recycle_flow_restores_original_names_and_consumes_the_i_twin() {
     assert!(outcome.verified);
     assert_eq!(outcome.sha256, hex::encode(Sha256::digest(&expected)));
 }
+
+#[test]
+fn monitored_recovery_reports_real_phases() {
+    // The real phases the bridge's RecoveryProgressEvent fields are built
+    // from: Reading (extraction) then Verifying (post-write hash).
+    let (volume, nodes, _summary, _progress) = scan_image("recover-phases");
+    let target = nodes.iter().find(|n| n.name == "fragmented.bin").unwrap();
+    let dest = temp_path("recover-phases");
+    std::fs::create_dir_all(&dest).unwrap();
+    let mut phases = Vec::new();
+    let mut monitor = |p: recover::RecoveryPhase| {
+        phases.push(p);
+        true
+    };
+    let outcome =
+        recover::recover_file_monitored(&volume, target, &dest, None, Some(&mut monitor)).unwrap();
+    assert!(outcome.verified);
+    assert!(
+        phases
+            .iter()
+            .any(|p| matches!(p, recover::RecoveryPhase::Reading { .. })),
+        "reading phases: {phases:?}"
+    );
+    assert!(
+        phases
+            .iter()
+            .any(|p| matches!(p, recover::RecoveryPhase::Verifying { total, .. } if *total == outcome.bytes)),
+        "verifying totals match the outcome: {phases:?}"
+    );
+    let last_read = phases
+        .iter()
+        .rev()
+        .find(|p| matches!(p, recover::RecoveryPhase::Reading { .. }));
+    assert!(
+        matches!(last_read, Some(recover::RecoveryPhase::Reading { bytes, .. }) if *bytes == outcome.bytes),
+        "the last Reading phase carries the full byte count: {phases:?}"
+    );
+}
+
+#[test]
+fn monitored_recovery_aborts_mid_file_as_cancelled() {
+    // Regression (archived CORE-STATE G-series / WIRING-PLAN D2+D3):
+    // BEFORE, read_data's run loop had no cancel hook and Error::Cancelled
+    // was never constructed anywhere; a mid-file abort did not exist.
+    let (volume, nodes, _summary, _progress) = scan_image("abort-mid-file");
+    let target = nodes.iter().find(|n| n.name == "fragmented.bin").unwrap();
+    let dest = temp_path("abort-mid-file-out");
+    std::fs::create_dir_all(&dest).unwrap();
+    let mut seen = 0u32;
+    let mut monitor = |_p: recover::RecoveryPhase| -> bool {
+        seen += 1;
+        false // abort on the first phase — mid-file
+    };
+    let err = recover::recover_file_monitored(&volume, target, &dest, None, Some(&mut monitor))
+        .unwrap_err();
+    assert!(
+        matches!(err, diskwizard_core::Error::Cancelled),
+        "a monitor abort must surface as Error::Cancelled, got {err:?}"
+    );
+    assert!(seen >= 1);
+    // No temp litter, no output from the aborted attempt.
+    let leftovers: Vec<_> = std::fs::read_dir(&dest)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(
+        leftovers.is_empty(),
+        "aborted attempt leaves nothing: {leftovers:?}"
+    );
+}

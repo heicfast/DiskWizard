@@ -296,6 +296,27 @@ pub fn subscribe_recovery_progress(
 }
 
 #[tauri::command]
+pub fn unsubscribe_recovery_progress(
+    state: State<'_, Arc<AppState>>,
+    job_id: String,
+) -> Result<(), AppError> {
+    // The unsubscribe half of the recovery progress pair — drops the
+    // channel sink so a closed page stops holding one.
+    ipr(state.unsubscribe_recovery(&job_id))
+}
+
+#[tauri::command]
+pub fn get_results_stats(
+    state: State<'_, Arc<AppState>>,
+    scan_id: String,
+    selection: RecoverySelection,
+) -> Result<ResultsStats, AppError> {
+    // Engine-computed selection statistics: exact count + bytes (the
+    // neededBytes / selected-bytes source — never a client estimate).
+    Ok(ipr(state.get_results_stats(&scan_id, selection))?)
+}
+
+#[tauri::command]
 pub fn get_recovery_report(
     state: State<'_, Arc<AppState>>,
     job_id: String,

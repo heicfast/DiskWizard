@@ -1149,3 +1149,345 @@ fn list_volume_directories_reads_real_tree() {
         .unwrap_err();
     assert_eq!(err.code, "scan-scope-invalid", "{err:?}");
 }
+
+// ---- T12/T10 wiring regressions (wiring session) -----------------------------
+
+/// RecoveryProgressEvent now carries real fields: the current file from the
+/// engine's phases, verifying observed, failure/skip counters, ETA — the
+/// DTO previously promised them as None/0 placeholders.
+#[test]
+fn recovery_progress_events_carry_real_fields() {
+    let (state, img, _m) = setup("recovery-progress");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let ids: Vec<String> = all
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "file")
+        .map(|n| n.id.clone())
+        .collect();
+    assert!(ids.len() >= 8, "seeded files: {}", ids.len());
+    let sink = Arc::new(RecordingRecoverySink::default());
+    let dest = state
+        .sessions_dir
+        .parent()
+        .unwrap()
+        .join("recover-out")
+        .display()
+        .to_string();
+    let job_id = results::start_recovery(
+        &state,
+        &scan_id,
+        RecoverySelection::Nodes {
+            node_ids: ids.clone(),
+        },
+        dest,
+        RecoveryOptions::default(),
+        Some(sink.clone()),
+    )
+    .unwrap();
+    wait_report(&state, &job_id);
+
+    let events = sink.0.lock().unwrap().clone();
+    assert!(events.len() >= 2, "events: {}", events.len());
+    assert!(
+        events.iter().any(|e| e.current_file.is_some()),
+        "the current file must be reported: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e.verifying),
+        "the verify phase must be reported (per-file events): {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e.current_file_progress > 0.0),
+        "in-file byte progress must be reported: {events:?}"
+    );
+    let last = events.last().unwrap();
+    assert_eq!(last.status, "completed");
+    assert_eq!(last.total_count, ids.len() as u64);
+    assert_eq!(last.failed_count, 0);
+    assert_eq!(last.skipped_count, 0);
+    assert!(
+        last.eta_seconds.is_some(),
+        "a finished job reports a (zero) ETA, not a placeholder: {last:?}"
+    );
+}
+
+/// unsubscribe_recovery_progress (the previously missing unsubscribe half):
+/// a dropped subscription receives nothing from later broadcasts.
+#[test]
+fn unsubscribed_recovery_sink_receives_nothing() {
+    let (state, img, _m) = setup("recovery-unsub");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let ids: Vec<String> = all
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "file")
+        .take(2)
+        .map(|n| n.id.clone())
+        .collect();
+    let dest = state
+        .sessions_dir
+        .parent()
+        .unwrap()
+        .join("recover-out")
+        .display()
+        .to_string();
+    let job_id = results::start_recovery(
+        &state,
+        &scan_id,
+        RecoverySelection::Nodes { node_ids: ids },
+        dest,
+        RecoveryOptions::default(),
+        None,
+    )
+    .unwrap();
+    let handle = state.get_recovery_job(&job_id).unwrap();
+    let sink = Arc::new(RecordingRecoverySink::default());
+    handle.add_sink(sink.clone());
+    state.unsubscribe_recovery(&job_id).unwrap();
+    // A later broadcast (exactly what the worker would send) must not reach
+    // the dropped subscription.
+    handle.broadcast(&handle.snapshot_event("running"));
+    assert!(
+        sink.0.lock().unwrap().is_empty(),
+        "a dropped subscription receives nothing"
+    );
+    wait_report(&state, &job_id);
+}
+
+/// get_results_stats: exact count + bytes over the real node index, both
+/// selection modes, matching start_recovery's selection semantics.
+#[test]
+fn results_stats_counts_selection_exactly() {
+    let (state, img, _m) = setup("stats");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let files: Vec<&ResultNode> = all.nodes.iter().filter(|n| n.kind == "file").collect();
+    let ids: Vec<String> = files.iter().map(|n| n.id.clone()).collect();
+    let expected_bytes: u64 = files.iter().map(|n| n.size_bytes).sum();
+    assert!(ids.len() >= 8);
+
+    // Nodes mode: exactly the listed files.
+    let s = state
+        .get_results_stats(
+            &scan_id,
+            RecoverySelection::Nodes {
+                node_ids: ids.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(s.count, ids.len() as u64);
+    assert_eq!(s.total_bytes, expected_bytes);
+
+    // All mode: the full file set (dirs are not recoverable bytes).
+    let s2 = state
+        .get_results_stats(
+            &scan_id,
+            RecoverySelection::All {
+                filter: Box::new(ResultsFilter::default()),
+            },
+        )
+        .unwrap();
+    assert_eq!(s2.count, files.len() as u64);
+    assert_eq!(s2.total_bytes, expected_bytes);
+
+    // All mode with a filter: matches the same filter's query page.
+    let f = ResultsFilter {
+        origins: Some(vec!["deleted".to_string()]),
+        ..Default::default()
+    };
+    let deleted = results::query_results(
+        &job,
+        &f,
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let deleted_files = deleted.nodes.iter().filter(|n| n.kind == "file").count() as u64;
+    let deleted_bytes: u64 = deleted
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "file")
+        .map(|n| n.size_bytes)
+        .sum();
+    let s3 = state
+        .get_results_stats(
+            &scan_id,
+            RecoverySelection::All {
+                filter: Box::new(f),
+            },
+        )
+        .unwrap();
+    assert_eq!(s3.count, deleted_files);
+    assert_eq!(s3.total_bytes, deleted_bytes);
+    assert!(s3.count > 0, "the seed carries deleted files");
+}
+
+/// get_recovery_state now reports the options the job actually runs with
+/// (the UI previously fell back to its own DEFAULT_RECOVERY_OPTIONS).
+#[test]
+fn get_recovery_state_reports_the_real_options() {
+    let (state, img, _m) = setup("recovery-options");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let ids: Vec<String> = all
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "file")
+        .take(1)
+        .map(|n| n.id.clone())
+        .collect();
+    let dest = state
+        .sessions_dir
+        .parent()
+        .unwrap()
+        .join("recover-out")
+        .display()
+        .to_string();
+    let opts = RecoveryOptions {
+        collision: Some("skip".to_string()),
+        rebuild_folders: Some(false),
+        keep_empty_folders: None,
+        file_repair: None,
+        verify_on_write: None,
+    };
+    let job_id = results::start_recovery(
+        &state,
+        &scan_id,
+        RecoverySelection::Nodes { node_ids: ids },
+        dest,
+        opts,
+        None,
+    )
+    .unwrap();
+    let info = state.get_recovery_job(&job_id).unwrap().snapshot_job();
+    assert_eq!(info.options.collision, Some("skip".to_string()));
+    assert_eq!(info.options.rebuild_folders, Some(false));
+    wait_report(&state, &job_id);
+}
+
+/// The node-id contract, pinned (docs/IPC-CONTRACT.md): scan node ids are
+/// `mft-<record>`, type-tree roots `cat:<label>`, device ids
+/// `disk-<n>:volume-<n>` on Windows / `image:<path>` for registered images.
+/// The UI treats ids as opaque; the bridge owns these formats.
+#[test]
+fn node_id_formats_are_the_documented_contract() {
+    let (state, img, _m) = setup("node-ids");
+    let target = state.register_image(&img).unwrap();
+    assert!(target.starts_with("image:"));
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    let all = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    assert!(all.nodes.iter().all(|n| n
+        .id
+        .strip_prefix("mft-")
+        .is_some_and(|r| r.parse::<u64>().is_ok())));
+    let type_root = results::get_result_tree(&job, None, "type").unwrap();
+    assert!(type_root.nodes.iter().any(|n| n.id.starts_with("cat:")));
+}
+
+/// The scan HUD's currentPath is a resolved real path (parents are streamed
+/// before children in MFT order) — previously it was always the bare node
+/// NAME. The recycle subtree proves multi-segment resolution.
+#[test]
+fn scan_current_path_is_a_resolved_real_path() {
+    let (state, img, _m) = setup("current-path");
+    let sink = Arc::new(RecordingScanSink::default());
+    let target = state.register_image(&img).unwrap();
+    let scan_id = state
+        .start_scan(
+            ScanParams {
+                target_id: target,
+                path_scope: None,
+            },
+            Some(sink.clone()),
+        )
+        .unwrap();
+    let s = wait_scan_done(&state, &scan_id);
+    assert_eq!(s.status, "completed");
+    let events = sink.0.lock().unwrap().clone();
+    let sample: Vec<String> = events
+        .iter()
+        .filter_map(|e| e.current_path.clone())
+        .take(8)
+        .collect();
+    assert!(
+        events.iter().any(|e| e
+            .current_path
+            .as_deref()
+            .is_some_and(|p| p.contains('/') && !p.starts_with('/'))),
+        "at least one resolved multi-segment path (recycle subtree): {sample:?}"
+    );
+}
