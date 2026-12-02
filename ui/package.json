@@ -1,7 +1,7 @@
 {
   "name": "recovery-wizard-ui",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Recovery Wizard UI \u2014 Tauri 2 + React 19 + TypeScript (mock-connector driven, clean-room re-implementation)",
   "type": "module",
   "packageManager": "pnpm@12.15.0",

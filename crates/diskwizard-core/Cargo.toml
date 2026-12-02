@@ -36,6 +36,6 @@ windows = { version = "0.62.2", features = [
 wmi = "0.18.4"
 
 [dev-dependencies]
-diskwizard-testkit = { path = "../diskwizard-testkit", version = "1.0.0" }
+diskwizard-testkit = { path = "../diskwizard-testkit", version = "1.1.0" }
 # smart:: DTO wire-shape tests (camelCase pinning, CONTRIBUTING rule 10)
 serde_json = { workspace = true }

@@ -1,4 +1,17 @@
-# Open items — precise scope (v1.0.0 truthfulness)
+# Open items — precise scope (v1.1.0 truthfulness)
+
+## v1.1.0 — the simulator hardening (closed)
+
+The silent simulator fallback (`connectorMode() → 'mock'` for any
+non-Tauri runtime) is DELETED (commit 1143c53). The simulator is now
+reachable ONLY by explicit build-time opt-in (VITE_CONNECTOR=mock:
+vitest, Playwright, `build:mock`); inside the shell the real engine is
+unconditional; browser + no opt-in hard-errors at module load. The
+shipped bundle contains zero simulator code (bundle-check verified).
+Tests pin the semantics: import rejection without opt-in, real-engine
+override inside the shell.
+
+## v1.0.0 truthfulness (prior scope)
 
 Deferred capabilities (each disabled TRUTHFULLY in the product — no fake):
 
