@@ -352,12 +352,79 @@ impl AppState {
 
     // ---- scan domain ----------------------------------------------------
 
+    /// Real directory listing for the folder picker: every directory
+    /// directly under `parent_rel` (volume-relative, `/`-separated; "" = the
+    /// volume root). Read live from the MFT directory tree — junk folders
+    /// ($RECYCLE.BIN's internals, System Volume Information) stay listed:
+    /// this is a path BROWSER, not the result stream's filtered view.
+    /// Unknown/invalid parent → scan-scope-invalid (the same contract the
+    /// scoped scan rejects with).
+    pub fn list_volume_directories(
+        &self,
+        target_id: &str,
+        parent_rel: &str,
+    ) -> IpcResult<Vec<String>> {
+        let (dev, volume, _, _) = self.find_volume(target_id)?;
+        let parent = scope_rel(parent_rel);
+        let tree = mft_directory_tree(&dev, volume.offset).ok_or_else(|| {
+            IpcError::with_reason_key(
+                "scan-scope-invalid",
+                format!("cannot read the volume's directory tree on {}", volume.label),
+                "errors.scanScopeInvalid",
+            )
+        })?;
+        // Resolve the parent's record: root (5) for "".
+        let parent_rec = if parent.is_empty() {
+            5
+        } else {
+            tree.iter()
+                .find(|(_rec, (p, name))| {
+                    // cheap name filter first; full chain check on survivors
+                    name.eq_ignore_ascii_case(parent.rsplit('/').next().unwrap_or(""))
+                        && chain_matches(&tree, &parent, *p, name)
+                })
+                .map(|(rec, _)| *rec)
+                .ok_or_else(|| {
+                    IpcError::with_reason_key(
+                        "scan-scope-invalid",
+                        format!("folder {parent_rel} not found on {}", volume.label),
+                        "errors.scanScopeInvalid",
+                    )
+                })?
+        };
+        // Children: parent_reference == parent_rec, name not junk-hidden
+        // for browsing ($Recycle.Bin IS a browseable folder).
+        let mut names: Vec<String> = tree
+            .iter()
+            .filter(|(_rec, (p, _name))| *p == parent_rec)
+            .map(|(_rec, (_p, name))| name.clone())
+            .collect();
+        names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        Ok(names)
+    }
+
     pub fn start_scan(
         self: &Arc<Self>,
         params: ScanParams,
         extra_sink: Option<SharedScanSink>,
     ) -> IpcResult<String> {
         let (dev, volume, target_label, source_path) = self.find_volume(&params.target_id)?;
+        // Folder-scoped scans: validate the scope against the volume's real
+        // directory tree BEFORE spawning the walk — an unknown folder is the
+        // contract's scan-scope-invalid error, not a silent full-volume scan
+        // or an empty result that hides the mistake. Windows drive-letter
+        // prefixes (C:\Users\...) are stripped to the volume-relative path
+        // the tree keys on.
+        if let Some(scope) = params.path_scope.as_deref().filter(|s| !s.is_empty()) {
+            let rel = scope_rel(scope);
+            if !directory_exists(&dev, volume.offset, &rel) {
+                return Err(IpcError::with_reason_key(
+                    "scan-scope-invalid",
+                    format!("folder {scope} not found on {}", volume.label),
+                    "errors.scanScopeInvalid",
+                ));
+            }
+        }
         let scan_id = format!("scan-{}", uuid::Uuid::new_v4());
         let job = Arc::new(ScanJobHandle::new(&scan_id, params.clone(), target_label));
         {
@@ -808,6 +875,166 @@ impl ScanProgressEvent {
 
 // ---- scan thread ----------------------------------------------------------
 
+/// Normalize a user-supplied path scope to the volume-relative, `/`-separated
+/// form the tree keys on: strip a Windows drive-letter prefix (`C:`), leading
+/// separators, and trailing separators; unify slashes. Shared by the
+/// start_scan validator and the run_scan tree filter so both compare the
+/// same string.
+fn scope_rel(scope: &str) -> String {
+    let s = scope.trim_start_matches(['/', '\\']);
+    let s = s
+        .split_once(':')
+        .map(|(_, rest)| rest.trim_start_matches(['/', '\\']))
+        .unwrap_or(s);
+    s.replace('\\', "/").trim_end_matches('/').to_string()
+}
+
+/// Does `rel` (a `/`-separated, volume-relative directory path like
+/// `Users/Documents`) name a real directory on the NTFS volume at
+/// `offset`? Resolves through the real MFT: walk every record, keep
+/// directory nodes, index record → (parent, name), then resolve the chain
+/// from the root and compare. Deleted directories count — a scoped scan
+/// of a deleted tree is a legitimate recovery target. Errors reading the
+/// volume structure mean "cannot verify" → not found (the caller surfaces
+/// scan-scope-invalid; never a silent full-volume fallback).
+fn directory_exists(
+    dev: &Arc<dyn diskwizard_core::device::Device>,
+    offset: u64,
+    rel: &str,
+) -> bool {
+    mft_directory_tree(dev, offset)
+        .map(|tree| tree_contains(&tree, rel))
+        .unwrap_or(false)
+}
+
+/// The volume's directory index from the real MFT: record → (parent
+/// record, display name) for every parseable directory node (live and
+/// deleted). One walk serves both the scope validator and the folder
+/// picker's directory listing.
+fn mft_directory_tree(
+    dev: &Arc<dyn diskwizard_core::device::Device>,
+    offset: u64,
+) -> Option<BTreeMap<u64, (u64, String)>> {
+    use diskwizard_core::ntfs::attribute;
+    use diskwizard_core::ntfs::filename;
+    use diskwizard_core::ntfs::record;
+    use diskwizard_core::ntfs::NtfsVolume;
+
+    let volume_dev: Arc<dyn diskwizard_core::device::Device> =
+        Arc::new(OffsetDevice::new(dev.clone(), offset, u64::MAX));
+    let ntfs = NtfsVolume::open(volume_dev).ok()?;
+    let mut dirs: BTreeMap<u64, (u64, String)> = BTreeMap::new();
+    let mut buf: Vec<u8> = Vec::new();
+    for n in 0..ntfs.mft.total_records {
+        if ntfs
+            .mft
+            .read_record_with_mirr(&*ntfs.device, n, &mut buf)
+            .is_err()
+        {
+            continue;
+        }
+        if buf.len() >= 16 && buf[..16].iter().all(|&b| b == 0) {
+            continue; // unused slot
+        }
+        if record::validate_and_fixup(&mut buf, ntfs.boot.bytes_per_sector).is_err() {
+            continue; // torn/corrupt — not a usable directory
+        }
+        let hdr = match record::parse_header(&buf) {
+            Ok(h) => h,
+            Err(_) => continue,
+        };
+        if !hdr.is_directory {
+            continue;
+        }
+        let attrs = match attribute::iterate(
+            &buf,
+            hdr.attributes_offset as usize,
+            hdr.used_size as usize,
+        ) {
+            Ok(a) => a,
+            Err(_) => continue,
+        };
+        let mut names: Vec<filename::FileName> = Vec::new();
+        for a in &attrs {
+            if a.attr_type == attribute::ATTR_FILE_NAME {
+                if let attribute::AttrData::Resident(r) = &a.data {
+                    if let Ok(f) = filename::parse(
+                        &buf[r.content_offset..r.content_offset + r.content_len as usize],
+                    ) {
+                        names.push(f);
+                    }
+                }
+            }
+        }
+        let best = match filename::choose(&names) {
+            Some(b) => b,
+            None => continue,
+        };
+        let parent = diskwizard_core::ntfs::record_number(best.parent_reference);
+        dirs.insert(n, (parent, best.name.clone()));
+    }
+    Some(dirs)
+}
+
+/// Does the directory `tree` (record → (parent, name)) contain a node whose
+/// volume-relative path equals `rel` (case-insensitive, `/`-separated)?
+fn tree_contains(tree: &BTreeMap<u64, (u64, String)>, rel: &str) -> bool {
+    let wanted: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    let [.., last] = wanted.as_slice() else {
+        return false;
+    };
+    let last = *last;
+    for (_rec, (parent, name)) in tree {
+        if !name.eq_ignore_ascii_case(last) {
+            continue;
+        }
+        if chain_matches(tree, &rel_join(&wanted), *parent, name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The full chain check: does the node (parent record + name) sit at
+/// `path` (case-insensitive, `/`-separated, volume-relative)? The node's
+/// own name matches `wanted[last]`; each remaining segment is matched
+/// walking parent records upward; the topmost parent must be ROOT (5).
+fn chain_matches(
+    tree: &BTreeMap<u64, (u64, String)>,
+    path: &str,
+    parent: u64,
+    name: &str,
+) -> bool {
+    let wanted: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if wanted.is_empty() {
+        return false;
+    }
+    if !name.eq_ignore_ascii_case(wanted[wanted.len() - 1]) {
+        return false;
+    }
+    let mut cursor_parent = parent;
+    // Walk the segments ABOVE the node's own, from nearest ancestor up.
+    for seg in wanted[..wanted.len() - 1].iter().rev() {
+        let Some((gp, pname)) = tree.get(&cursor_parent) else {
+            return false;
+        };
+        if !pname.eq_ignore_ascii_case(seg) {
+            return false;
+        }
+        cursor_parent = *gp;
+    }
+    cursor_parent == 5
+}
+
+fn rel_join(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn run_scan(
     state: Weak<AppState>,
     job: Arc<ScanJobHandle>,
@@ -913,6 +1140,29 @@ fn run_scan(
         let nodes = lock_writer(&job.nodes).clone();
         build_paths(nodes)
     };
+    // Path scope (the UI's folder-scoped scans — choose-folder, Desktop,
+    // Documents shortcuts): keep only entries at/under the scope prefix so
+    // results + totals reflect the scanned folder, not the whole volume.
+    // The scope is validated against the real tree BEFORE the scan starts
+    // (start_scan → validate_path_scope) — a scope that survives here but
+    // matches nothing yields the honest empty result, not an error.
+    // scope_rel: same normalization as the validator (drive-letter prefix
+    // stripped, backslashes → /, no trailing /) so both compare on the
+    // volume-relative path form the tree keys on.
+    let scoped = matches!(&job.params.path_scope, Some(s) if !s.is_empty());
+    let entries = match &job.params.path_scope {
+        Some(scope) if !scope.is_empty() => {
+            let scope = scope_rel(scope);
+            entries
+                .into_iter()
+                .filter(|e| {
+                    let p = e.path.trim_start_matches('/');
+                    p == scope || p.starts_with(&format!("{scope}/"))
+                })
+                .collect::<Vec<_>>()
+        }
+        _ => entries,
+    };
     // The dedicated recycle flow (scan/recycle.rs — the D19 follow-up):
     // restore the original name onto each `$R` twin from its paired `$I`
     // stream, then drop the consumed `$I` records (the reference's
@@ -958,6 +1208,25 @@ fn run_scan(
                 }
                 i += 1;
             }
+        }
+        if scoped {
+            // Folder-scoped scan: drop dtos outside the scope (they kept no
+            // path — the scope filter ran over tree entries only). Totals
+            // and counts must reflect the scanned folder, not the volume.
+            let mut i = 0;
+            while i < dtos.len() {
+                if nodes
+                    .get(i)
+                    .is_none_or(|n| !map.contains_key(&n.record))
+                {
+                    dtos.remove(i);
+                    nodes.remove(i);
+                    continue;
+                }
+                i += 1;
+            }
+        }
+        if !consumed.is_empty() || scoped {
             let mut index = lock_writer(&job.index);
             index.clear();
             for (i, d) in dtos.iter().enumerate() {
@@ -1050,6 +1319,17 @@ pub fn system_free_bytes(path: &str) -> Option<u64> {
         let _ = path;
         None
     }
+}
+
+/// Folder-picker backend: real directory listing over a registered device's
+/// volume (state.list_volume_directories wrapped for the free-function style
+/// the shell commands use).
+pub fn list_volume_directories(
+    state: &AppState,
+    target_id: &str,
+    parent_rel: &str,
+) -> IpcResult<Vec<String>> {
+    state.list_volume_directories(target_id, parent_rel)
 }
 
 /// Real mount points (Windows drive letters + real free/total bytes);

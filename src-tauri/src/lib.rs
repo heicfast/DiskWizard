@@ -95,6 +95,7 @@ pub fn run() {
             commands::validate_destination,
             commands::pick_directory,
             commands::list_mount_points,
+            commands::list_volume_directories,
             commands::open_path,
         ])
         .run(tauri::generate_context!())

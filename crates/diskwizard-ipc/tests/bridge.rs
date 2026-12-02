@@ -772,3 +772,163 @@ fn repair_dry_run_is_reference_derived_on_healthy_and_damaged_volumes() {
         report2.findings
     );
 }
+
+/// T9-2: folder-scoped scans are real — the scope is validated against the
+/// volume's actual MFT directory tree (scan-scope-invalid on unknown folder),
+/// and a valid scope narrows the result stream to entries at/under it.
+/// Fixture: the recycle seed's real directory chain — the volume's `$RECYCLE.BIN`
+/// holding the `S-1-5-21-100-200-300-1000` SID subfolder (build_with_recycle_bin).
+#[test]
+fn path_scope_validates_against_real_tree_and_narrows_results() {
+    let dir = std::env::temp_dir().join(format!("dw-ipc-{}-scope", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // The recycle seed: top-level files + $RECYCLE.BIN/S-…/ directory chain.
+    let specs = vec![
+        diskwizard_testkit::SeedFile::new("readme.txt", 24, true),
+        diskwizard_testkit::SeedFile::new("photo.jpg", 2500, false),
+    ];
+    let seeded = diskwizard_testkit::build_with_recycle_bin(&specs);
+    let image = diskwizard_testkit::seed::wrap_mbr(seeded.image);
+    let img = dir.join("recycle.raw");
+    std::fs::write(&img, &image).unwrap();
+
+    let state = Arc::new(AppState::new(dir.join("sessions")));
+    let target = state.register_image(&img).unwrap();
+
+    // 1) Unknown folder → the typed scan-scope-invalid error (validated
+    //    against the real tree — never a silent full-volume fallback).
+    let err = state
+        .start_scan(
+            ScanParams {
+                target_id: target.clone(),
+                path_scope: Some("No/Such/Directory".into()),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "scan-scope-invalid", "{err:?}");
+    assert_eq!(err.reason_key.as_deref(), Some("errors.scanScopeInvalid"));
+
+    // 2) Windows-lettered scope (C:\$RECYCLE.BIN) is normalized and valid.
+    let scan_id = state
+        .start_scan(
+            ScanParams {
+                target_id: target.clone(),
+                path_scope: Some("C:\\$RECYCLE.BIN".into()),
+            },
+            None,
+        )
+        .unwrap();
+    let s = wait_scan_done(&state, &scan_id);
+    assert_eq!(s.status, "completed", "scoped scan must complete: {s:?}");
+    // Scoped: only entries under $RECYCLE.BIN (the $R twin + desktop.ini),
+    // not the top-level readme/photo.
+    let filter = ResultsFilter::default();
+    let page = results::query_results(
+        &state.get_scan_job(&scan_id).unwrap(),
+        &filter,
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 10_000,
+        },
+    )
+    .unwrap();
+    // The scope's tree: $RECYCLE.BIN itself, the SID subfolder, and the
+    // $R twin (renamed to its original name by the recycle flow).
+    // desktop.ini is a junk file the listing filter drops. The consumed
+    // $I twin is removed by the recycle flow.
+    assert_eq!(page.total, 3, "scoped results: {page:?}");
+    for n in &page.nodes {
+        assert!(
+            n.path.as_deref().unwrap_or("").starts_with("$RECYCLE.BIN"),
+            "every scoped entry must live under the scope: {:?}",
+            n.path
+        );
+    }
+
+    // 3) Unscoped control: the full volume (top-level files included).
+    let full_id = state
+        .start_scan(
+            ScanParams {
+                target_id: target,
+                path_scope: None,
+            },
+            None,
+        )
+        .unwrap();
+    wait_scan_done(&state, &full_id);
+    let full_page = results::query_results(
+        &state.get_scan_job(&full_id).unwrap(),
+        &filter,
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 10_000,
+        },
+    )
+    .unwrap();
+    assert!(
+        full_page.total > page.total,
+        "unscoped scan must see more than the scoped one: {} vs {}",
+        full_page.total,
+        page.total
+    );
+    assert!(
+        full_page.nodes.iter().any(|n| n.name == "readme.txt"),
+        "unscoped scan must see top-level files: {:?}",
+        full_page.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>()
+    );
+}
+
+/// T9-2: the folder picker's directory listing is real — children read
+/// from the MFT directory tree (the recycle seed's root listing contains
+/// $RECYCLE.BIN; the SID subfolder lists under it; unknown paths reject
+/// with the typed scan-scope-invalid).
+#[test]
+fn list_volume_directories_reads_real_tree() {
+    let dir = std::env::temp_dir().join(format!("dw-ipc-{}-dirlist", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let specs = vec![diskwizard_testkit::SeedFile::new("readme.txt", 24, true)];
+    let seeded = diskwizard_testkit::build_with_recycle_bin(&specs);
+    let image = diskwizard_testkit::seed::wrap_mbr(seeded.image);
+    let img = dir.join("recycle.raw");
+    std::fs::write(&img, &image).unwrap();
+
+    let state = Arc::new(AppState::new(dir.join("sessions")));
+    let target = state.register_image(&img).unwrap();
+
+    // Root listing: $RECYCLE.BIN is there (System Volume Information too —
+    // a browser shows the real tree; junk filtering belongs to results).
+    let root = state.list_volume_directories(&target, "").unwrap();
+    assert!(
+        root.iter().any(|n| n.eq_ignore_ascii_case("$RECYCLE.BIN")),
+        "root listing must contain $RECYCLE.BIN: {root:?}"
+    );
+
+    // Children of $RECYCLE.BIN: the SID subfolder.
+    let sid = state.list_volume_directories(&target, "$RECYCLE.BIN").unwrap();
+    assert_eq!(sid.len(), 1, "SID folder only: {sid:?}");
+    assert!(sid[0].starts_with("S-1-5-"), "SID name: {sid:?}");
+
+    // Children of the SID folder: none (files only — the $R/$I twins are
+    // files, not directories).
+    let leaf = state
+        .list_volume_directories(&target, &format!("$RECYCLE.BIN/{}", sid[0]))
+        .unwrap();
+    assert!(leaf.is_empty(), "SID folder has no subdirectories: {leaf:?}");
+
+    // Unknown parent: the typed scan-scope-invalid error.
+    let err = state.list_volume_directories(&target, "No/Such").unwrap_err();
+    assert_eq!(err.code, "scan-scope-invalid", "{err:?}");
+}

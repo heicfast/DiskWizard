@@ -533,6 +533,19 @@ pub fn list_mount_points() -> Vec<MountPoint> {
 }
 
 #[tauri::command]
+pub fn list_volume_directories(
+    state: State<'_, Arc<AppState>>,
+    target_id: String,
+    parent_rel: String,
+) -> Result<Vec<String>, AppError> {
+    ipr(diskwizard_ipc::list_volume_directories(
+        state.inner(),
+        &target_id,
+        &parent_rel,
+    ))
+}
+
+#[tauri::command]
 pub fn open_path(path: String) -> Result<(), AppError> {
     ipr(diskwizard_ipc::open_path(&path))
 }

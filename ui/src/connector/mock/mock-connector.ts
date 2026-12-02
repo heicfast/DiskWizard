@@ -1661,6 +1661,18 @@ ${lines.join('')}
       return this.mountPoints();
     },
 
+    listVolumeDirectories: async (targetId: string, parentRel: string): Promise<string[]> => {
+      await latency(80, 30);
+      // Simulator parity for the folder picker (dev/test scope only — the
+      // real connector reads the volume's MFT). The simulator's folder model
+      // is single-level: the volume root's fixture folders; scoped parents
+      // list empty.
+      void targetId;
+      return parentRel.trim() === ''
+        ? ['Users/Documents', 'Users/Downloads', 'Users/Pictures', 'Projects', 'Backups']
+        : [];
+    },
+
     openPath: async (path: string): Promise<void> => {
       await latency(30);
       void path;

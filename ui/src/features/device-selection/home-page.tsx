@@ -14,6 +14,7 @@ import {
   RefreshCcwIcon,
 } from 'lucide-react';
 import { useDevices, useRefreshDevices } from '@/queries/devices';
+import { connector } from '@/connector';
 import { useLoadSession, useSessions } from '@/queries/sessions';
 import { useStartScan } from '@/queries/scan';
 import { usePickDirectory } from '@/queries/system';
@@ -49,8 +50,17 @@ import { toast } from 'sonner';
  * and bottom bar with "Unable to find your hard drive? ^" + "Search for Lost Data".
  */
 
-const RECYCLE_BIN_TARGET = 'vol-recycle-bin';
-const DESKTOP_TARGET = 'vol-desktop';
+/**
+ * Quick-target resolution over the REAL device list (T9-2): the system
+ * volume (letter C, else the first volume) carries the Windows quick
+ * targets as path-scoped scans — no fixture ids, no invented targets.
+ */
+function quickTargetVolume(devices: readonly Device[]): Volume | null {
+  const vols = devices
+    .filter((d) => d.kind !== 'virtual')
+    .flatMap((d) => d.volumes);
+  return vols.find((v) => v.letter === 'C') ?? vols[0] ?? null;
+}
 
 export function HomePage(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -65,13 +75,16 @@ export function HomePage(): React.JSX.Element {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false);
-  const [selectedFolderVolId, setSelectedFolderVolId] = React.useState<string>('vol-sys');
+  // Folder-scope picking over the REAL volume tree: subfolders load from the
+  // backend (the real connector reads the MFT directory tree; the simulator
+  // lists its own fixture folders — never invented UI-side names).
+  const [selectedFolderVolId, setSelectedFolderVolId] = React.useState<string | null>(null);
+  const [subFolders, setSubFolders] = React.useState<readonly string[]>([]);
+  const [foldersLoading, setFoldersLoading] = React.useState(false);
+  const [foldersError, setFoldersError] = React.useState<string | null>(null);
   const [selectedFolderSubpath, setSelectedFolderSubpath] =
     React.useState<string>('Users\\Documents');
-  const [expandedDrives, setExpandedDrives] = React.useState<Record<string, boolean>>({
-    'vol-sys': true,
-    'vol-data': true,
-  });
+  const [expandedDrives, setExpandedDrives] = React.useState<Record<string, boolean>>({});
   const showRemovable = params.has('media');
 
   const devices = devicesQuery.data ?? [];
@@ -99,10 +112,27 @@ export function HomePage(): React.JSX.Element {
     );
   };
 
+  const loadSubFolders = (volumeId: string): void => {
+    setFoldersLoading(true);
+    setFoldersError(null);
+    connector.system
+      .listVolumeDirectories(volumeId, '')
+      .then((folders) => {
+        setSubFolders(folders);
+        setSelectedFolderSubpath(folders[0] ?? '');
+      })
+      .catch((err: unknown) => {
+        setSubFolders([]);
+        setFoldersError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setFoldersLoading(false));
+  };
+
   const onChooseFolder = (): void => {
-    const firstVol = physical.flatMap((d) => d.volumes)[0];
+    const firstVol = quickTargetVolume(devices) ?? physical.flatMap((d) => d.volumes)[0];
     if (firstVol) {
       setSelectedFolderVolId(firstVol.id);
+      loadSubFolders(firstVol.id);
     }
     setFolderDialogOpen(true);
   };
@@ -268,13 +298,19 @@ export function HomePage(): React.JSX.Element {
           <QuickTarget
             icon={<RecycleBin3dIcon />}
             label={t('home.recycleBin')}
-            onClick={() => beginScan(RECYCLE_BIN_TARGET)}
+            onClick={() => {
+              const vol = quickTargetVolume(devices);
+              if (vol) beginScan(vol.id, '$RECYCLE.BIN');
+            }}
             loading={startScan.isPending}
           />
           <QuickTarget
             icon={<Desktop3dIcon />}
             label={t('home.desktop')}
-            onClick={() => beginScan(DESKTOP_TARGET)}
+            onClick={() => {
+              const vol = quickTargetVolume(devices);
+              if (vol) beginScan(vol.id, 'Users/Public/Desktop');
+            }}
             loading={startScan.isPending}
           />
           <QuickTarget
@@ -377,22 +413,18 @@ export function HomePage(): React.JSX.Element {
           </DialogHeader>
 
           <div className="mt-3 h-[230px] overflow-y-auto rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-2 dark:border-border dark:bg-surface">
+            {foldersLoading ? (
+              <div className="p-4 text-[12px] text-[#64748B] dark:text-foreground-secondary">
+                {t('common.loading')}…
+              </div>
+            ) : foldersError ? (
+              <div className="p-4 text-[12px] text-danger">{foldersError}</div>
+            ) : null}
             {physical
               .flatMap((d) => d.volumes)
               .map((vol) => {
                 const isExp = expandedDrives[vol.id] ?? true;
                 const drivePrefix = vol.letter ? `${vol.letter}:\\` : '';
-                const subFolders =
-                  vol.letter === 'C'
-                    ? [
-                        'Users\\Documents',
-                        'Users\\Downloads',
-                        'Users\\Pictures',
-                        'Users\\Desktop',
-                        'Projects',
-                        'Backups',
-                      ]
-                    : ['Projects', 'Media', 'Backups', 'Shared', 'Archive'];
                 return (
                   <div key={vol.id} className="mb-1">
                     <div className="flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12.5px] font-semibold text-[#1E293B] hover:bg-[#EBF2FF] dark:text-foreground dark:hover:bg-surface-hover">
@@ -413,7 +445,7 @@ export function HomePage(): React.JSX.Element {
                         type="button"
                         onClick={() => {
                           setSelectedFolderVolId(vol.id);
-                          setSelectedFolderSubpath(subFolders[0] ?? 'Users');
+                          loadSubFolders(vol.id);
                         }}
                         className="flex flex-1 items-center gap-2 text-left"
                       >
@@ -427,7 +459,7 @@ export function HomePage(): React.JSX.Element {
                     </div>
                     {isExp ? (
                       <div className="ml-6 space-y-0.5 border-l border-[#E2E8F0] pl-2 dark:border-border">
-                        {subFolders.map((sub) => {
+                        {(selectedFolderVolId === vol.id ? subFolders : []).map((sub) => {
                           const isPicked =
                             selectedFolderVolId === vol.id && selectedFolderSubpath === sub;
                           return (

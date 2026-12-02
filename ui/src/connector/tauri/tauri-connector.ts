@@ -361,6 +361,12 @@ export function createTauriConnector(): RecoveryConnector {
       listMountPoints: async () => [
         ...(await call<readonly MountPoint[]>('list_mount_points')),
       ],
+      listVolumeDirectories: async (targetId: string, parentRel: string): Promise<string[]> => [
+        ...(await call<readonly string[]>('list_volume_directories', {
+          targetId,
+          parentRel,
+        })),
+      ],
       openPath: (path) => call<void>('open_path', { path }),
     },
   };

@@ -741,6 +741,12 @@ export interface SystemDomain {
     readonly excludeDeviceId?: string | null;
   }): Promise<string | null>;
   listMountPoints(): Promise<readonly MountPoint[]>;
+  /**
+   * Real directory listing for the folder picker: children of `parentRel`
+   * (volume-relative, '/'-separated; '' = volume root) on the target
+   * device/volume, read from the real MFT directory tree.
+   */
+  listVolumeDirectories(targetId: string, parentRel: string): Promise<readonly string[]>;
   openPath(path: string): Promise<void>;
 }
 
