@@ -645,3 +645,34 @@ Stage Summary:
 - **Known follow-ups recorded:** commands.rs:1-2 header comment still says "36 ops, 37
   commands" (39 today — to fix in T16), connector/index.ts:5 "loud stub" wording (T9),
   state.rs:1086 undocumented unsafe (T15 candidate).
+
+## Session wiring-stable-release (2026-12-02) — continuation: T9 wired, pushed
+
+- **T9-1 (cfa54f6):** connector default flipped — Tauri runtime ⇒ real engine
+  unconditionally; simulator demoted to labeled dev-only escape hatch
+  (VITE_CONNECTOR=mock) / browser-test backend. Settings euphemism
+  ("Standard recovery engine") → truthful "Simulator (dev)". Regression test
+  tests/connector-selection.test.ts pins all three selection semantics.
+- **T9-2 (bb40532):** the real folder-scope chain end to end — Rust:
+  scope normalization (scope_rel), MFT directory tree + chain resolver,
+  pre-scan scope validation (typed scan-scope-invalid + reasonKey), tree+DTO
+  narrowing (totals reflect the scope), list_volume_directories folder-picker
+  backend, new IPC command (40 total). UI: quick targets resolve the real
+  system volume ($RECYCLE.BIN / Users/Public/Desktop path scopes — fixture
+  ids gone); choose-folder dialog lists REAL subfolders with loading/error
+  states (invented Users\Documents list gone); contract + mock parity.
+- **Defects found & fixed at root during T9-2 (Phase-5 style):** (1) scope
+  filter didn't strip drive-letter prefixes → scope_rel shared; (2) DTO store
+  wasn't narrowed by scope → scoped totals leaked unscoped nodes → fixed +
+  tested; (3) 2-segment chain validation never ran → chain_matches rewritten.
+- **Verification this turn:** Rust 192 tests green (bridge 14/14 incl. 2 new);
+  vitest 148/148; tsc clean; eslint 0. Pushes: cfa54f6, bb40532 (rebased
+  onto d36a844 — a parallel session advanced docs/T4 in between; no conflict).
+- **Toolchain note:** Rust 1.100.1 + pnpm 12.15 installed under
+  /home/z/my-project/toolchains (persistent). src-tauri cannot compile in this
+  Linux sandbox (no webkit2gtk system libs, no root) — Windows CI owns it.
+- **Honest stop:** step budget ended mid-turn after T9-2 push. REMAINING (next
+  session, from WIRING-PLAN.md): T10–T14 mock surfaces (repair page fake
+  'repaired', lost-partition canned scan, dev-panel parity, results local
+  math, preview truthful disable), T15 defect list, T16 IPC-CONTRACT.md,
+  T17–T18 CI sweep + release, T19–T20 OPEN-ITEMS + handoff.
