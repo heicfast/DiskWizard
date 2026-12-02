@@ -267,3 +267,130 @@
   product's recycle recovery surface. A dedicated recycle-flow port ($I
   parsing, original-path restoration, the reference's recycle result group)
   is a separate roadmap item.
+
+## D20 — raw_signs match semantics: tail placement, confidence combination, ranking (T17; INTERPRETATION of UNRESOLVED surfaces)
+
+- Reference: the LOADER is fully documented (FUN_18001ea40 @ :23765-24108:
+  whole-file read, per-extension min/max @ :23987/:24040 with int-or-double
+  forms :24070-24095, header/tail blocks via FUN_18001f460 @
+  :24106/:24108, sign strings "off,HEXBYTES,confidence" split on ',' by
+  FUN_18001e510 @ :23522 — fewer than 2 fields rejected, decimal offset
+  digit loop :23625-23645, hex decode FUN_18001d930 @ :23675), and the
+  shipped data is the ground truth (139 entries, 199 header signs, 62 tail
+  signs, 46 tails, md5 bd6aef646edff8eadd62397f5e794c29). But the
+  SCAN-TIME consumer is UNRESOLVED (REF-SIGNATURES §9.1/§9.2: the function
+  that walks the maps during carving is not pinned; the confidence's
+  parse/application site is not pinned) — only the doc-level claims exist:
+  "header/tail signature scanning with Header+tail+size-gate confidence
+  combination ranking overlapping candidates" and "size bounds (min/max)
+  prune absurd candidates".
+- Product: `signatures::raw_signs` ports the loader + data + a match
+  surface whose UNDOCUMENTED corners are resolved as follows, each recorded
+  here: (1) tail placement — the sign's offset counts from the candidate
+  END to the magic's FIRST byte (the sheet §1.2 reading "offset from the
+  end"), chosen over the alternative (last-byte) reading because it is
+  structurally corroborated by the apk row: tail `28,504b050600000000`
+  places the EOCD signature + the two disk-number u32s starting 28 bytes
+  before EOF = a 22-byte EOCD + a 6-byte comment, exactly the shape an
+  APK carries; (2) confidence combination — the match reports the MAXIMUM
+  confidence among its hit signs (header and tail hits both carry one;
+  no sum/product formula is invented); (3) ranking ties — confidence
+  descending, then extension ascending (deterministic); (4) match
+  criterion — at least one header sign hits (139/139 entries have header
+  signs); a tail hit is reported and feeds the confidence but is not
+  required (the exact AND/OR between blocks is undocumented).
+- Delta: interpretation of an UNRESOLVED surface, recorded with the
+  corroborating evidence; the loader's documented behavior (field counts,
+  offset grammar, hex decode, size gates) is ported exactly, and the full
+  139-entry table is machine-generated from the shipped JSON (the
+  generator re-verifies the Phase-0 sheet row-for-row before emitting).
+- The sheet's §1.2 generalization "longer/more specific signs carry
+  higher confidence" is contradicted by the shipped data itself (ifo:
+  4-byte "DVDV" 0.96 > 9-byte "DVDVIDEO-" 0.90) and is not relied on by
+  the port; per-sign confidences are data, not derived.
+
+## D21 — The u16 registry's internal count inconsistency (T17; doc-internal)
+
+- Reference: `raw-dual-registry--u16-magic-keys.md` §2 header claims "39
+  entries, decoded" and annotates the 0xFFF2..0xFFFF row "(12 MPEG audio
+  syncs)" — but the same doc's enumerated rows expand to 10 singles +
+  0xFFF1 + 14 (FFF2..FFFF) + 6 (FFE2..FFE7) + 0xF9FF + 0x0100 + 0x0000 =
+  34 keys, and the "(12 syncs)" annotation does not match the 14-key
+  range it sits on.
+- Product: the ENUMERATION is ported (the per-row decodings are the
+  [CODE] artifacts); the count claim is not reconcilable with it and is
+  recorded here rather than silently rounded to 39. The two [INFERRED]
+  -partial decodings (0x4449 "ID" and 0x0100 structure-code) port with
+  their doc labels and no invented semantics.
+- Delta: doc-internal inconsistency recorded; enumeration wins.
+
+## D22 — The u32 registry: count reconciliation, consult order, and the sniff surface (T17; doc-internal + DIVERGENCE)
+
+- Reference: the census §3 header claims "70 unique keys". Its enumerated
+  rows fully spell 65 attributed keys; the trailing numeric row
+  ("0x81, 0x1cd, 0x11c, 0x10000, 0x35f3f, 0xfe12adcf …" — semantics
+  unattributed) adds 4 new values (the last two repeat rows above) and
+  closes with an ellipsis that cannot be enumerated. 65 + 4 = 69 ported.
+- Doc slips found and resolved by the port's round-trip test (every key
+  must equal the LE u32 of its own magic bytes): the census's CUR row
+  pairs key 0x20000 with a bytes column that does not round-trip it — the
+  KEY is ported as the registry value and the bytes as its LE image
+  (real CUR files start 00 00 02 00, which matches the ported key; the
+  ICO row's 0x100 binding is ported as-is, and the census's own numeric
+  row carries 0x10000 — the real-ICO-file key — as an unattributed
+  structural key). Three transcription scrambles (BOM key, both
+  WordPerfect keys, the MRM key) were caught by the same test at port
+  time — the round-trip check stays in the suite as the table's guard.
+- Consult order: "tries the u16 magic-key first (cheap) then falls
+  through to the 4CC table and signature DB" — the two tables are [CODE];
+  the ORDER is marked [INFERRED] in the dual-registry doc §1. The port
+  composes identify() as u16 → u32 → raw_signs and records that order
+  here as inferred-then-followed. The registry-first-overall consult
+  (census §5) is [CODE]-backed.
+- Sniff surface change: `classify::sniff` — the pre-port 4-magic surface
+  (PNG 8-byte signature, JPEG 3-byte prefix, PDF, ZIP) — is now resolved
+  through the ported u32 registry dispatch, which reads exactly the
+  first FOUR bytes. Observable deltas: PNG matches on the 4-byte key
+  alone (widened from the 8-byte signature); JPEG narrows to the four
+  enumerated keys (0xFFD8FF + E0/E1/DB/EE — variants like E2 now answer
+  None); a 3-byte head answers None (the registry needs 4). The four
+  labels and the None-for-unknown contract are unchanged; `magic_sniff`
+  pins both the preserved cases and each delta.
+- Delta: count/derivation slips recorded, not silently corrected in the
+  data; sniff's surface change is the registry-equivalent replacement
+  PORT-MATRIX §3a sanctioned ("as the engine's format-identification
+  surface").
+
+## D23 — The validators' documented-vs-derivable boundary (T17; INTERPRETATION notes)
+
+- ZIP (§4.1): the doc's sanity table names "version_needed ≤ 10 at offset
+  +8" and "extradata/flags field at +0x1a in [1, 0x102]" — in the real
+  LFH layout +8 is the compression method and +0x1A is the name length.
+  The port applies the CHECKS at the documented offsets (the values and
+  offsets are [CODE]; the field NAMES are the doc's labels). The walk's
+  LFH advance reads csize@+0x12 ("sizes and offsets" are the documented
+  field reads) to skip file data — the doc spells the CD-entry advance
+  (46 + nl + el + cl) but not the LFH's; the csize completion is the
+  natural reading without which no LFH-anchored walk could reach the CD.
+  The padding extension follows the §3 prose (last 16 bytes of each
+  sector, cap 0x500001) rather than the garbled pseudocode.
+- PDF (§4.6): `(*param_2 == 0x46445025) && (param_2[1] == '-')` is ported
+  as bytes 0..4 == "%PDF" AND byte 4 == '-' (the decompile's pointer
+  arithmetic rendering is ambiguous; the `%PDF-x.y` form is the
+  observable contract). The version parse is best-effort after the
+  anchor — the doc shows the x.y shape, not the grammar.
+- HEIC (§4.5): the HEIF-family list is enumerated as "mif1/heif etc."
+  — only mif1 and heif port; brands beyond them (avif rides the
+  raw_signs table, not this validator) are not invented.
+- EBML (§4.4): the second DocType constant 0x67805318 is carried as a
+  named constant with a presence probe; the corpus does not decode it —
+  the value equals the EBML Segment element ID 0x18538067 read as a LE
+  u32, recorded in the code as an observation, not ported semantics. The
+  webm brand constant 0x6D626577 decodes to "webm" and drives the
+  discrimination.
+- WPG (§4.8): the on-disk form of key 0x677077 is "wpg\x00" (a 4-byte
+  u32 read); the FileInfo's canonical size 0x45 ports as the result.
+- Delta: every note above is an interpretation boundary between the
+  corpus's documented constants/offsets and the real-format layouts they
+  describe; the observable checks match the documents, and nothing
+  beyond the documented set is invented.

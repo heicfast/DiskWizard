@@ -159,6 +159,14 @@ REF-NTFS §8 / REF-SCAN is UNRESOLVED and not invented. Decision: **PORT what §
 
 ## 3. P2 — support systems (T17)
 
+> **STATUS (T17 port, this commit):** rows a/b/c DONE — `crates/diskwizard-core/src/signatures/`
+> (raw_signs.rs + generated raw_signs_data.rs, magic.rs, validate.rs, mod.rs): the 139-entry
+> registry with loader/parse semantics and match surface (row a), the dual magic registries
+> u32+u16 with dispatch and type-IDs (row c), the 8 grammar validators + generic rules
+> (row b). Entry surface: classify::sniff re-based on the registry dispatch. Interpretation
+> boundaries and doc-internal inconsistencies recorded in PARITY-DELTAS D20-D23. Row d stays
+> PRESERVE (architecture target, not a port target).
+
 | # | Reference behavior (cited) | Product today | Decision |
 |---|---|---|---|
 | a | Signature registry: raw_signs.json 139 entries — extension, header/tail hex signs, confidence ∈ [0.5,1.0], min/max size; loader semantics: header at offset 0, tail at EOF, size-gated, confidence ranks overlapping candidates (FUN_18001ea40 @ :23765-24108; REF-SIGNATURES §1) | classify::sniff — 4 magics, no registry (classify/mod.rs:27-41) | **PORT** the registry (data table + match semantics) as the engine's format-identification surface |

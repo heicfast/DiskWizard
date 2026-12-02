@@ -80,10 +80,15 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   ReFS: partition-layer enumeration first (MBR/GPT incl. backup structures —
   reference models cited in `worklog/REF-FORENSIC.md`), then one filesystem
   at a time behind the same `Device` + scan/recover traits.
-- **Carving** — only a placeholder signature registry exists
-  (`classify::sniff`: png/jpeg/pdf/zip magic). Full carving (validators,
-  fragmentation handling) is deferred; reference validator patterns are
-  cited in `worklog/REF-FORENSIC.md`.
+- **Carving** — the signature layer now exists (T17 @ this commit:
+  `crates/diskwizard-core/src/signatures/` — the raw_signs registry,
+  the dual magic dispatch, and the 8 grammar validators; entry surface
+  `classify::sniff`). The carving PIPELINE itself (raw-sector walking,
+  candidate anchoring, the reference's 106-analyser class census beyond
+  the 8 documented validators, fragmentation handling) is deferred; the
+  ported identification surface is what the deep-scan walker consumes
+  (item 1), and reference validator patterns are cited in
+  `worklog/REF-FORENSIC.md`.
 - **Repair ops** ($MFT data-run reconstruction, in-place patch) — the
   connector carries `dryRunRepair`/`applyRepair`/`getUndoLog`/`undoRepairs`;
   the algorithm is studied and cited (delta-grouping, `REF-NTFS-DEEP.md`,
@@ -125,11 +130,15 @@ input is already extracted and cited in the Phase-0 sheets):
    1,481-extension membership in 8 categories is the generated table behind
    classify::category, verified against the mechanically generated census
    (membership_matches_the_corpus_census).
-4. **T17 — signature registry + grammar validators**: the raw_signs.json
-   139-entry model (header/tail hex, confidence, min/max — REF-SIGNATURES
-   §1, full table), the dual magic registries (u32 4CC 70 keys + u16 LE 39
-   keys — §2/§3.2), and the 8 grammar validators (ZIP CD walk, PST, RAR4,
-   MKV EBML, HEIC, PDF, JPEG SOF, WPG — §4); entry surface classify::sniff.
+4. **T17 — signature registry + grammar validators**: DONE @ this commit —
+   `crates/diskwizard-core/src/signatures/` (the full 139-entry raw_signs
+   registry machine-generated from the shipped JSON + loader/parse
+   semantics + match surface; the dual magic registries u32 4CC + u16 LE
+   with dispatch and the documented type-IDs; the 8 grammar validators);
+   entry surface classify::sniff re-based on the registry dispatch.
+   PARITY-DELTAS D20-D23 record the interpretation boundaries and the
+   corpus docs' internal inconsistencies (u16 "39 vs 34 enumerated", u32
+   "70 vs 69 fully spelled", CUR key/bytes slip).
 5. **T11 middle-band probes + up-only re-grade + parent propagation**: the
    DRWUI deep-pass device/fs probes are UNRESOLVED (PORT-MATRIX §5.5); the
    up-only re-grade + same-type-parent propagation are preview-time

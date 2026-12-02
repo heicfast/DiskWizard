@@ -9,6 +9,8 @@
 //!   with the 2-digit within-category sort keys (REF-SIGNATURES §5.4,
 //!   `og-codebase/config/PriorityDisplayType.xml`).
 //! - `summary_group`: FilterFolder.ini's SumaryFileType unification groups.
+//! - `sniff`: re-based on the u32 magic-key registry (signatures::magic —
+//!   T17's entry surface, REF-SIGNATURES §3.2; PARITY-DELTAS D22).
 //!
 //! The data is functional constants derived from the corpus config (ADR 0003:
 //! algorithms, semantics, and functional constants cross over; the XML/INI
@@ -460,22 +462,24 @@ pub fn priority_rank(ext: &str) -> (u8, u8) {
     }
 }
 
-/// Magic-byte sniff (honest: only formats with unambiguous, well-known
-/// signatures; returns None when unknown — never a guess).
+/// Magic-byte sniff, re-based on the ported u32 magic-key registry
+/// (signatures::magic — T17's entry surface, ROADMAP item 4). The
+/// observable surface: the reference's own registry dispatch reads the
+/// first FOUR bytes, so the PNG check widens from the 8-byte signature to
+/// the registry's 4-byte key and the JPEG check narrows from the 3-byte
+/// `\xFF\xD8\xFF` prefix to the registry's four enumerated keys
+/// (E0/E1/DB/EE) — PARITY-DELTAS D22. Returns None when no key fires —
+/// never a guess.
 pub fn sniff(head: &[u8]) -> Option<&'static str> {
-    if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        return Some("png");
+    // The registry's LE-u32 keys (census §3): PNG 0x474e5089, the four
+    // JPEG keys, PDF 0x46445025 ("%PDF"), ZIP 0x04034b50.
+    match crate::signatures::magic::dispatch_u32(head)?.key {
+        0x474e_5089 => Some("png"),
+        0xe0ff_d8ff | 0xe1ff_d8ff | 0xdbff_d8ff | 0xeeff_d8ff => Some("jpeg"),
+        0x4644_5025 => Some("pdf"),
+        0x0403_4b50 => Some("zip"),
+        _ => None,
     }
-    if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some("jpeg");
-    }
-    if head.starts_with(b"%PDF") {
-        return Some("pdf");
-    }
-    if head.starts_with(&[0x50, 0x4B, 0x03, 0x04]) {
-        return Some("zip");
-    }
-    None
 }
 
 #[cfg(test)]
@@ -590,14 +594,31 @@ mod tests {
         assert_eq!(summary_group("zzz"), None);
     }
 
-    /// Magic sniff unchanged by the port.
+    /// Magic sniff through the registry dispatch: the four labels the
+    /// surface always answered, now resolved through the ported u32 keys.
     #[test]
     fn magic_sniff() {
         assert_eq!(
             sniff(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
             Some("png")
         );
+        // The registry's 4-byte dispatch (D22): PNG with the key alone;
+        // JPEG through each of the four enumerated keys; unknown → None.
+        assert_eq!(sniff(&[0x89, b'P', b'N', b'G']), Some("png"));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpeg"));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE1]), Some("jpeg"));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xDB]), Some("jpeg"));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xEE]), Some("jpeg"));
+        assert_eq!(sniff(b"%PDF"), Some("pdf"));
+        assert_eq!(sniff(&[0x50, 0x4B, 0x03, 0x04]), Some("zip"));
         assert_eq!(sniff(b"hello"), None);
+        // A JPEG variant outside the four enumerated keys (D22: the
+        // pre-port 3-byte prefix accepted it; the registry dispatch does
+        // not).
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE2]), None);
+        // Registry formats outside the four labels stay None — sniff's
+        // observable contract is the four.
+        assert_eq!(sniff(b"BM\x00\x00"), None);
     }
 }
 
