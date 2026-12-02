@@ -63,7 +63,7 @@ jobs:
           name: shell-boot-bundle
           path: |
             ui/dist
-            ui/test-results/shell
+            ui/test-results
           if-no-files-found: error
           retention-days: 7
       - name: Browser e2e (labeled dev simulator — user flows)
