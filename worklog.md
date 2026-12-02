@@ -439,3 +439,32 @@ Work Log:
 
 Stage Summary:
 - The two parallel T17 sessions have fully converged: the doc-level port (e0a347b) + the decompile dig (6e64e03) + the raw_signs fidelity fix (e78b036) + this validator/u16 reconciliation — one code-pinned signatures module. Next: push, watch the five workflows; the port line's remaining surface is T19/T20 close-out only.
+
+---
+
+## Task ID: 20 (T19+T20 close-out — the port line's final handoff)
+Agent: main agent (Z.ai) — the T17 session's CI sweep and handoff entry.
+Task: Record the full-CI sweep for the T17 chain and close the clean-room port session's line (the session-prompt's T19/T20 deliverables).
+
+Work Log:
+- The CI sweep (T19), every run green, the port line's three pushes:
+  - T17 port e0a347b: ci 77 (https://github.com/heicfast/DiskWizard/actions/runs/46815386091), e2e 71 (.../46815386260), fuzz 71 (.../46815386132), bench-regression 37 (.../46815386135), device-e2e 63 (.../46815386110).
+  - The sibling session's fidelity fix e78b036 + its close-out f5ffa9a: all five green on both SHAs (the runs list at close time).
+  - This session's validator/u16 reconciliation ee3bd46: ci 81 (.../46818940521), e2e 75 (.../46818940661), fuzz 75 (.../46818940675), bench-regression 41 (.../46818940514), device-e2e 67 (.../46818940567) — the real-Windows device-e2e leg green on all three pushes (phases 1-3 with the ported signatures module active in the engine build; no scan/recover expectation changed).
+- The port line's final state (the session-prompt's validation gates, item by item):
+  - Gate 1 (PORT-MATRIX pushed before code) ✓ 898c1bc (Task-13 session).
+  - Gate 2 (licensing + ADR 0003) ✓ 6a71277.
+  - Gate 3 (every P0 module) ✓ T5-T11 commits (95af35b..701f818), corpus-cited, each with tests + the p0 validation matrix (worklog/VALIDATION/p0/README.md) + the device-e2e chain green.
+  - Gate 4 (P1) ✓ T13 (701f818), T14 (the c1684a9 deferral + the e0a347b-era sheets), T15/T16 (5857c2d).
+  - Gate 5 (P2) ✓ T17 — e0a347b + the two reconciliation commits (e78b036, ee3bd46); every module cited to the corpus (raw_signs.json + FUN_18001ea40/FUN_18001fd30/FUN_1800205b0/FUN_18000cf60/FUN_180004320 + the 8 validator sites); the fixture ground truth = the shipped JSON itself (the generator's sheet verification) + the corpus-fidelity tests.
+  - Gate 6 (P3 deferred with precise scope) ✓ ROADMAP items + the "Clean-room port session deferrals" section (T14/T17 sub-items closed; the recycle-flow port item remains precise-scoped for a future session).
+  - Gate 7 (fixture tests match the reference's documented behavior) ✓ — the signatures module's tests assert the code-pinned semantics (T17-SEMANTICS), with the supersessions in PARITY-DELTAS D24/D25; the NTFS-side ports' fixtures per the p0 matrix.
+  - Gate 8 (end-to-end on Windows) ✓ device-e2e runs 63/67 (+ the sibling's chain) — seeded NTFS images, scan/recover/hashes green with the ported modules compiled in.
+  - Gate 9 (divergences documented) ✓ PARITY-DELTAS D1-D25.
+  - Gate 10 (full Windows CI green) ✓ this sweep.
+  - Gate 11 (no decompiled code copied; every port cites its reference) ✓ — the corpus citations in every commit message; the only decompile-derived artifacts in the repo are the Phase-0 sheets' behavior citations and T17-SEMANTICS.md (evidence text, not code).
+  - Gate 12 (docs updated) ✓ port matrix, ADR, PARITY-DELTAS, ROADMAP, VALIDATION/, worklog.md.
+- The session leaves the repo to the sibling SMART session's active line (cbfc1e3/6a06faa/85674d0 — the SMART subsystem, orthogonal to the port line); no shared files were touched by this close-out beyond worklog.md's append-only tail.
+
+Stage Summary:
+- The clean-room port line is CLOSED: every P0/P1/P2 module of the Task-13 matrix is ported, tested, integrated, corpus-cited, and CI-proven; the deferred surfaces carry precise scopes. The next port-line session (if any) starts from ROADMAP items 1-2 (deep scan, $ATTRIBUTE_LIST following) or the recycle-flow port — not from discovery.
