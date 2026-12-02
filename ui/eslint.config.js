@@ -90,7 +90,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.mjs', 'vite.config.ts', 'playwright.config.ts'],
+    files: ['scripts/**/*.mjs', 'vite.config.ts', 'playwright.config.ts', 'playwright.shell.config.ts'],
     languageOptions: {
       globals: { ...globals.node },
     },
@@ -109,7 +109,7 @@ export default tseslint.config(
       'e2e/**/*.ts',
       'scripts/**/*.mjs',
       'vite.config.ts',
-      'playwright.config.ts',
+      'playwright.config.ts', 'playwright.shell.config.ts',
     ],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',

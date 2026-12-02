@@ -20,12 +20,20 @@ clippy-checked for msvc from Linux (`scripts/dev/check-windows.sh`) — see
 `worklog.md` for exactly what is and is not validated. The full 36-op
 `RecoveryConnector` contract is wired to the real engine through
 `crates/diskwizard-ipc` + `src-tauri` (39 commands, Channel-based streaming —
-ARCHITECTURE.md). Inside the Tauri shell the UI always talks the real engine (runtime
-detection); the deterministic mock simulator serves browser dev/preview
-and the test suite. Production builds EXCLUDE the simulator at build time
-(vite mock-exclusion → a throwing stub); `VITE_CONNECTOR=mock` /
+ARCHITECTURE.md). The shipped build talks the real engine UNCONDITIONALLY —
+the mode is fixed at build time (`import.meta.env.PROD` → real bridge, no
+runtime detection; v1.0.0/v1.0.1 shipped a runtime `__TAURI_INTERNALS__`
+marker check at module-load time that could fire before the webview's init
+script ran, which is exactly how v1.0.0 faked the app and v1.0.1 blanked —
+see the v1.0.2 notes). The deterministic mock simulator serves browser
+dev/preview and the test suite only; production builds EXCLUDE it at build
+time (vite mock-exclusion → a throwing stub); `VITE_CONNECTOR=mock` /
 `pnpm build:mock` opts in for dev preview and e2e. The shipped bundle
-contains no simulator code.
+contains no simulator code, boots with zero network requests (Inter is
+bundled), and paints any boot failure via the index.html watchdog instead
+of a blank window. The `e2e` workflow boots the exact production bundle in
+a simulated Tauri shell on every push (mount + real IPC + typed-error
+assertions) — a release cannot ship an unbootable webview again.
 
 Scope discipline: NTFS only, no carving/imaging/VSS (docs/ROADMAP.md, SCOPE.md). SMART is now REAL: hybrid IOCTL (NVMe health log + ATA attributes) + WMI reliability counters (worklog/SMART-PLAN.md; hardware validation evidence worklog/VALIDATION/SMART/).
 Phase-0 research with per-claim citations lives in `worklog/`; the plan is

@@ -762,7 +762,6 @@ Stage Summary:
   options round-trip; node-id contract; currentPath resolved). 153+4+20 core, 1+24 ipc green;
   fmt + clippy -D warnings clean; check-windows.sh OK.
 
-<<<<<<< HEAD
 
 ## Session wiring-stable-release — continuation 2 (2026-12-02): T10–T18 landed, v1.0.0 tagged
 
@@ -796,7 +795,7 @@ Stage Summary:
   list + the Releases page), along with the bench-release/bench-regression
   re-runs on 9cbb0a5 (the pin fix). No surface was faked to claim
   completion; the release notes themselves state the truthful state.
-=======
+--- (sibling session's parallel log follows) ---
 ## Session wiring-stable-release (2026-12-02) — Batch B complete: the UI side wired to real data everywhere
 
 - **T12 (UI):** neededBytes now comes from the ENGINE (new getResultsStats IPC: exact count+bytes
@@ -834,8 +833,6 @@ Stage Summary:
 - **Tests:** +4 vitest (connector stats: nodes/all/exclusions/wire-shape — mock parity), 2
   surface tests rewritten to pin the truthful repair/lost-partition surfaces. 152/152 vitest,
   206 Rust tests, fmt+clippy+arch-lint+prettier+tsc clean.
->>>>>>> b58670c (feat(wiring/T10-T14): every UI surface real — Batch B (engine stats, exclusions honored, close guard, truthful repair/lost-partition, simulator excluded from release builds))
-
 ## Session wiring-stable-release (2026-12-02) — Batch B merged with the sibling v1.0.0 line + Batch C docs
 
 - **The merge (9a26cb3):** the sibling session had independently built T10-T14 UI + T15/T16 + the
@@ -923,3 +920,42 @@ Stage Summary:
   home/health read engine data; the old canned surfaces were removed in earlier batches).
   The mock module itself remains ONLY for tests/dev-preview via the explicit opt-in —
   it no longer ships.
+--- (sibling session's parallel log follows) ---
+## T19 — v1.0.2: the blank-window/fake-data root cause, fixed structurally (2026-12-02)
+
+User report on v1.0.0 ("everything simulated — fake disks, fake scan, fake results") and on
+v1.0.1 ("opens blank"). Diagnosis with a faithful simulated shell (`ui/scripts/shell-boot-diagnostic.mjs`:
+`__TAURI_INTERNALS__` injected before page scripts, @tauri-apps/api v2.13's exact surface —
+invoke/transformCallback/metadata):
+
+- the v1.0.1 production bundle MOUNTS fine when the marker is present → the bundle was not broken;
+- `connectorMode()` read the marker at module-eval time → on a machine where the webview's init
+  script had not run yet: v1.0.0 (simulator compiled in) fell to the mock = the fake world the
+  user saw; v1.0.1 (simulator stubbed to throw) died in the module graph = the blank window.
+  One bug, both releases, opposite symptoms.
+
+Fix (defense in depth, no dependency on injection timing):
+1. `connectorMode()`: PROD → real bridge unconditionally (build-time decision); runtime detection
+   only serves dev. Unit tests pin the branch (tests/connector-selection.test.ts).
+2. Boot watchdog in ui/index.html (pre-bundle inline script): paints the exact errors if #root
+   stays empty — a silent blank is structurally impossible now.
+3. Inter bundled via @fontsource/inter; the render-blocking Google-Fonts <link> (a white-screen
+   risk offline) removed. Boot makes zero network requests.
+4. Shell-boot CI gate (playwright.shell.config.ts + e2e/shell/boot.spec.ts in e2e.yml): boots the
+   production bundle in the simulated shell — mount + real IPC + watchdog silent + zero unhandled
+   errors; outside the shell the typed error card must render.
+5. Browser mock e2e added to CI — it caught two PRE-EXISTING regressions (proven by stash-run on
+   the unmodified tree): the SPA focus contract was dead wiring (mainRef never focused after
+   route change — now a useEffect on location.pathname), and the simulator's folder model lacked
+   the Windows system paths the T9-2 quick targets scan ($RECYCLE.BIN, Users\Public\Desktop —
+   node-space now creates them, matching real NTFS volumes).
+6. release.yml: single authoritative UI build (beforeBuildCommand inside cargo tauri build);
+   the redundant pre-build step removed. Versions bumped to 1.0.2 (ui/package.json,
+   src-tauri/tauri.conf.json, Cargo.toml workspace).
+
+Local gates at tag time: typecheck ✓, lint 0 errors (1 pre-existing warning, untouched file),
+vitest 154/154 ✓, production build + bundle-check (zero simulator markers, 28 bundled @font-face)
+✓, shell-boot 2/2 ✓, mock e2e 12/12 ✓. Local cargo check NOT run (sandbox disk full — toolchain
+cannot install; Rust delta is version-strings only; CI runs cargo test --workspace on both OSes
+at push and the release build compiles the workspace). docs/OPEN-ITEMS.md "v1.0.2 corrections"
+has the full incident record.

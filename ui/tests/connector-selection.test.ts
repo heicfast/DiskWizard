@@ -1,17 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * T9 regression: the backend-selection semantics in src/connector/index.ts.
+/*
+ * T9 + v1.1.0 + v1.0.2 connector-selection semantics (merged):
  *
- * Real-first wiring: inside the Tauri shell the UI must ALWAYS talk the real
- * Rust engine — the simulator is only a browser/test backend, or an explicit
- * dev-only override (VITE_CONNECTOR=mock). Before this change the default was
- * the simulator everywhere unless VITE_CONNECTOR=tauri was set at build time —
- * the shipped dev/preview builds faked the engine silently.
- *
- * v1.1.0 hardening: a browser runtime with NO explicit opt-in now THROWS
- * (no silent simulator fallback anywhere); the simulator requires the
- * build-time opt-in (VITE_CONNECTOR=mock) — exactly the production rule.
+ * 1. PRODUCTION builds decide the backend at BUILD time — the real engine,
+ *    unconditionally (no runtime marker race: v1.0.0's late-marker bug
+ *    shipped the simulator's fake disks; v1.0.1's exclusion turned the same
+ *    race into a blank window).
+ * 2. Dev/test keeps the runtime check, with NO silent fallback: outside the
+ *    shell without an explicit opt-in the module hard-throws.
+ * 3. The simulator is reachable ONLY via explicit VITE_CONNECTOR=mock
+ *    (vitest/Playwright/build:mock) — never by omission, never in prod.
  */
 
 type WindowWithInternals = { __TAURI_INTERNALS__?: unknown };
@@ -20,6 +19,18 @@ async function importMode(): Promise<() => string> {
   vi.resetModules();
   const mod = await import('@/connector');
   return mod.connectorMode;
+}
+
+/** Toggle import.meta.env.PROD for the shipped-build branch (restored after). */
+function withProd(prod: boolean, fn: () => void): void {
+  const env = import.meta.env as { PROD: boolean };
+  const was = env.PROD;
+  env.PROD = prod;
+  try {
+    fn();
+  } finally {
+    env.PROD = was;
+  }
 }
 
 describe('connector selection — real engine inside the Tauri shell (T9)', () => {
@@ -60,5 +71,23 @@ describe('connector selection — real engine inside the Tauri shell (T9)', () =
     // v1.1.0: inside the Tauri shell the real engine is unconditional —
     // no override can swap in a simulator there (production rule).
     expect(mode()).toBe('tauri');
+  });
+
+  describe('shipped builds — the mode is fixed at build time (v1.0.0/v1.0.1 regression)', () => {
+    it('PROD selects the real engine even when the runtime marker is ABSENT (late/missing init script)', async () => {
+      delete (window as WindowWithInternals).__TAURI_INTERNALS__;
+      const mode = await importMode();
+      withProd(true, () => {
+        expect(mode()).toBe('tauri');
+      });
+    });
+
+    it('PROD + explicit VITE_CONNECTOR=mock keeps the simulator (the build:mock opt-in)', async () => {
+      vi.stubEnv('VITE_CONNECTOR', 'mock');
+      const mode = await importMode();
+      withProd(true, () => {
+        expect(mode()).toBe('mock');
+      });
+    });
   });
 });

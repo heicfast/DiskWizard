@@ -32,6 +32,27 @@ jobs:
         # VITE_CONNECTOR=tauri bakes in the real IPC adapter — the same
         # build the desktop shell ships (no mock build anywhere in CI).
         run: $env:VITE_CONNECTOR='tauri'; pnpm --dir ui build
+      - name: Shell-boot gate — the production bundle must boot in a Tauri shell
+        # v1.0.0 shipped a bundle that could fall into the dev simulator
+        # (fake disks/scan/results) and v1.0.1 shipped one that could blank,
+        # because nothing ever BOOTED the built artifact. This gate boots the
+        # exact production bundle in a simulated Tauri shell (a faithful
+        # __TAURI_INTERNALS__ injected before page scripts) and asserts:
+        # the app mounts, real IPC is invoked, the boot watchdog stays
+        # silent, zero unhandled errors — and outside the shell the build
+        # shows its typed error card, never a blank, never simulator data.
+        run: |
+          pnpm --dir ui exec playwright install chromium
+          pnpm --dir ui test:e2e:shell
+      - name: Browser e2e (labeled dev simulator — user flows)
+        # The mock-mode browser suite drives the labeled SIMULATOR through
+        # the real user flows (scan, results, dialogs, responsive, keyboard).
+        # It is the dev-preview contract: it caught two real regressions
+        # after v1.0.1 (dead focus wiring on route change; the simulator's
+        # folder model drifting from the UI's quick-target paths) — so it
+        # gates every push, not just local runs. It rebuilds dist in mock
+        # mode (build:mock) inside its webServer step.
+        run: pnpm --dir ui e2e
       - name: Test full workspace (engine + testkit + src-tauri)
         run: cargo test --workspace
       - name: Build full workspace release
