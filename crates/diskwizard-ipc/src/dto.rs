@@ -438,7 +438,4 @@ pub struct RecoveryJobInfo {
     /// substitute. (T12 fix: get_recovery_state options.)
     pub options: RecoveryOptions,
     pub status: String,
-    /// The options this job actually runs with — the get_recovery_state
-    /// contract (the UI previously showed its own defaults).
-    pub options: RecoveryOptions,
 }
