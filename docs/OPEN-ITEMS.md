@@ -24,3 +24,25 @@ Deferred capabilities (each disabled TRUTHFULLY in the product — no fake):
 
 Known environmental limits: Linux sandbox cannot build src-tauri (no
 webkit2gtk) — Windows CI owns that gate (e2e.yml builds the full workspace).
+
+## v1.0.1 corrections (post-v1.0.0 wiring-merge, 2026-12-02)
+
+The v1.0.0 line and the parallel wiring line merged AFTER the v1.0.0 tag;
+v1.0.1 ships the merged tree. Two v1.0.0 facts change:
+
+1. **CLOSED in v1.0.1 — simulator in the shipped bundle.** v1.0.0's notes
+   said "no mock, no simulated value ships"; the 1.0.0 artifact predates the
+   vite mock-exclusion and still CONTAINED the (inert, unreachable-inside-
+   the-shell) simulator code. v1.0.1's production build aliases the
+   simulator module to a throwing stub — the installer carries no simulator
+   code at all; `pnpm build:mock` exists for dev preview/e2e.
+2. **CLOSED in v1.0.1 — recover-all ignored UI exclusions.** `RecoverySelection::All`
+   dropped the UI's per-row exclusions at the IPC boundary, so recover-all
+   restored files the user had excluded (the count subtracted them; the
+   engine did not). `excludeIds` is now honored by both the selection
+   resolution and `get_results_stats` (bridge-tested).
+3. **CLOSED in v1.0.1 — smart select unified engine-side** (`smart_selection`
+   over the full filtered set) and selected-bytes/neededBytes come from the
+   engine index, never client estimates over loaded pages.
+
+Everything else carries over from the v1.0.0 scope above.

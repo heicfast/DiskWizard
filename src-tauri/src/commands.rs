@@ -1,5 +1,6 @@
-//! The connector-contract surface as thin `#[tauri::command]`s (36 ops,
-//! 37 commands — onScanProgress is a subscribe/unsubscribe pair).
+//! The connector-contract surface as thin `#[tauri::command]`s — 43 commands
+//! (the invoke_handler registry in lib.rs is the source of truth; the
+//! progress subscriptions are subscribe/unsubscribe pairs).
 //!
 //! Every command delegates to diskwizard-ipc (the Tauri-free bridge, fully
 //! tested on Linux against seeded images). High-frequency streaming uses

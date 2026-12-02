@@ -835,3 +835,27 @@ Stage Summary:
   surface tests rewritten to pin the truthful repair/lost-partition surfaces. 152/152 vitest,
   206 Rust tests, fmt+clippy+arch-lint+prettier+tsc clean.
 >>>>>>> b58670c (feat(wiring/T10-T14): every UI surface real — Batch B (engine stats, exclusions honored, close guard, truthful repair/lost-partition, simulator excluded from release builds))
+
+## Session wiring-stable-release (2026-12-02) — Batch B merged with the sibling v1.0.0 line + Batch C docs
+
+- **The merge (9a26cb3):** the sibling session had independently built T10-T14 UI + T15/T16 + the
+  v1.0.0 release while this session built Batch B. Resolution: THEIR engine-side smart-selection
+  (`smart_selection` over the full filtered set — better than my paged client walk), their real
+  repair queue (empty queue + the user's real paths + the engine's typed verdicts per file —
+  keeps the reference surface truthfully), their reference-surface tests. MINE: the vite
+  mock-exclusion (production builds alias the simulator to a throwing stub; `build:mock`
+  via `--mode mock` + `.env.mock` for e2e/dev preview — cross-platform), the excludeIds
+  real-defect fix (recover-all ignored UI exclusions at the IPC boundary), getResultsStats
+  wiring (neededBytes/selected-bytes from the engine), the two-stage Tauri close guard,
+  real-sectorSize ticker, my complete lost-partition rewrite (their line still had
+  RESCUE_DISK_SPECS), arch-A1 fixes (home-page/results-explorer connector imports → query
+  layer), query-client refocus defaults, the 21-key dead-i18n purge, +4 connector-stats
+  tests. All gates green post-merge: 152 vitest, 207 Rust, fmt/clippy/arch/prettier/tsc.
+- **Batch C (docs):** commands.rs header 37→43 (stale since SMART); README/BUILD/ARCHITECTURE
+  connector reality (runtime detection + build-time simulator exclusion); IPC-CONTRACT rows
+  note excludeIds; CAPABILITY-MATRIX rows (smart select, selection stats, close guard,
+  sector ticker, simulator row, preview row); OPEN-ITEMS v1.0.1 corrections section.
+- **THE v1.0.0 PROBLEM:** its notes claim "no mock … ships" — FALSE for the 1.0.0 artifact
+  (it predates the mock-exclusion; the inert simulator code was in the bundle). Also the
+  1.0.0 tree has the exclusions defect. Plan: v1.0.1 from the merged tree with truthful
+  correction notes.

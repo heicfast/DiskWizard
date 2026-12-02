@@ -26,7 +26,7 @@ worklog/WIRING-PLAN.md. Evidence path keys: `cmds` = src-tauri/src/commands.rs,
 | PARTIAL | Real but limited — some fields or paths are placeholders. |
 | TRUTHFUL-STUB | Typed refusal, honest empty page, or honest null — never faked. |
 | DEFERRED | A docs/ROADMAP.md item; no engine surface exists yet. |
-| SIMULATED-DEVONLY | Mock-connector simulator only; never in release builds (`VITE_CONNECTOR=tauri`). |
+| SIMULATED-DEVONLY | Mock-connector simulator only; **build-excluded from release bundles** (vite mock-exclusion → throwing stub; `pnpm build:mock` for dev preview/e2e). |
 
 ## 1. Devices and scan
 
@@ -58,7 +58,7 @@ holes are the raw-origin tree (awaits deep scan) and rendered preview kinds.
 | Node detail | REAL | confidence_reason derived from runs/resident; cluster_count; attributes (mftRecord, deleted, resident, dataRuns) | preview-pane metadata block | ipc/results.rs:328-371; cmds:149 |
 | Hex preview | REAL | real volume reads ≤ 256 KiB (`PREVIEW_MAX_BYTES`); hex capped 64 KiB; directories → `preview-unsupported` | preview pane; hex rows formatted in a Web Worker | ipc/results.rs:16,501-566; ui/src/workers/hex.worker.ts; cmds:171 |
 | Text preview | REAL | Text kind for 14 known text extensions, truncated at 64 KiB | preview pane | ipc/results.rs:501-566 |
-| Image / pdf / audio / video / office preview | DEFERRED | no engine previewer: `request_preview` yields Hex\|Text only — these files fall back to a hex dump of real bytes; rendered kinds are a ROADMAP deferral | preview kinds render only under the mock (SIMULATED-DEVONLY, M-016); T11 wires truthful "preview not available" — IN FLIGHT | ROADMAP (preview/thumbnails deferral); MOCK-INVENTORY M-016, M-072; WIRING-PLAN T11 |
+| Image / pdf / audio / video / office preview | DEFERRED | no engine previewer: `request_preview` yields Hex\|Text only — these files fall back to a hex dump of real bytes; rendered kinds are a ROADMAP deferral | mock renders its synthetic kinds (SIMULATED-DEVONLY, M-016); the real path previews hex/text truthfully | ROADMAP (preview/thumbnails deferral); MOCK-INVENTORY M-016, M-072 |
 | Thumbnails | TRUTHFUL-STUB | `get_thumbnail` → always `None` ("no thumbnail renderer in the engine yet") | thumbnail card renders the absence; the mock draws SVG thumbnails (dev/test only) | cmds:180-189; MOCK-INVENTORY M-064, M-017 |
 
 ## 3. Recovery and sessions
@@ -80,6 +80,10 @@ docs/OPEN-ITEMS.md group d).
 
 | Capability | Status | Backend reality | UI surface | Evidence |
 | --- | --- | --- | --- | --- |
+| Smart select ("select best files") | REAL | engine-side `smart_selection` IPC: best recovery-condition file per name over the FULL filtered set (deleted beats existing, then confidence grade); mock parity mirrors the engine semantics | results-explorer magic-wand + context menu; engine ids returned | src-tauri commands.rs `smart_selection`; ipc/results.rs `smart_selection`; ui/src/queries/results.ts |
+| Selection statistics (neededBytes / selected bytes) | REAL | `get_results_stats` IPC: exact file count + byte total over the real node index, all-mode `excludeIds` honored (the recover-all exclusions defect — fixed) | recovery destination space check; results bottom bar | ipc/results.rs `results_stats`; ui/src/queries/results.ts `useResultsStats`; bridge test `results_stats_counts_selection_exactly` |
+| Scan close guard | REAL | window close mid-scan: first request warns, second within 5 s cancels the scan honestly then closes (browser dev: beforeunload) | app shell | ui/src/app/shell.tsx onCloseRequested; i18n scan.closeGuardWarning |
+| Scan sector ticker | REAL | sector counts derived from the scanned volume\'s real sectorSize (hidden when unknown — never a fabricated divisor) | scan HUD | ui/src/features/scan-progress/scan-progress-page.tsx |
 | SMART on Windows (NVMe log, ATA table, WMI counters, provenance) | REAL-WINDOWS-ONLY | hybrid dispatch behind `SmartProviders`: IOCTL NVMe health log + ATA SMART table (SMART_RCV_DRIVE_DATA) + WMI MSFT_PhysicalDisk/reliability counters; merge with per-field provenance; every field `Option`; unsupported_reason failure chain; no synthesized health score. USB-bridged SAT fallback unimplemented; SMART-capable-hardware evidence PENDING | Health page telemetry tiles, NVMe/ATA/WMI cards, provenance chips, unsupported state | ipc/health.rs:14-105; core/smart/query.rs:119-324; core/smart/win.rs; core/smart/wmi.rs; SMART-MATRIX; cmds:310-321 |
 | SMART non-Windows | TRUTHFUL-STUB | no provider on non-Windows: `list_health_devices` → empty list; registry devices (images) get `SmartData::unsupported`, never omission | Health page shows the honest empty state | ipc/health.rs:107-118,130-141; CORE-SURFACE §9 |
 | Health legacy adapter (`get_health`) | PARTIAL | SmartData → legacy DiskHealth shape; per-attribute status derived ONLY from raw counters 5/197/198, everything else "unknown" — never a guessed green; disk_class/trimEnabled stay unknown/None (no truthful source) | legacy attribute table renders the unknowns | cmds:330-394; PRODUCT-STATE §9 |
@@ -115,7 +119,7 @@ refusal (the engine is read-only on sources by design).
 | File repair (photo/document/video) | DEFERRED | product intent only — no code exists anywhere | repair page queue is canned samples with an instant fake "repaired" state — IN FLIGHT fix T13 | ROADMAP (deferred list); MOCK-INVENTORY M-037, M-038 |
 | Cloud destinations | DEFERRED | no cloud provider behind the connector contract | placeholder Cloud tab with generic copy — IN FLIGHT (DISABLE-TRUTHFUL or REMOVE) | MOCK-INVENTORY M-050; WIRING-PLAN worklist |
 | Licensing / activation | DEFERRED | no backend command exists for activation | UI-only dialog; fallback license key on paste-block + "provider unavailable" — IN FLIGHT (M-042/M-043) | PRODUCT-STATE §9; MOCK-INVENTORY M-042, M-043; ROADMAP (licensing deferral) |
-| Mock backend (dev/test simulator) | SIMULATED-DEVONLY | MockConnector: 11 scenarios, ~1.2 M-node procedural index, behavior injections, setInterval-driven scan/recovery tickers; default for dev/preview/Playwright; release builds pin `VITE_CONNECTOR=tauri` | DEV-gated dev panel + scenario control; demotion to explicit opt-in is IN FLIGHT | ui/src/connector/index.ts:17-31; ui/src/connector/mock/mock-connector.ts; release.yml:26; WIRING-PLAN §Mock removal mechanics |
+| Mock backend (dev/test simulator) | SIMULATED-DEVONLY | MockConnector: 11 scenarios, ~1.2 M-node procedural index, behavior injections, setInterval-driven scan/recovery tickers; runtime-selected only OUTSIDE the Tauri shell (browser dev/preview/Playwright); production builds EXCLUDE the module (vite alias → stub) — the shipped installer carries no simulator code | DEV-gated dev panel + scenario control (explicit opt-in inside the shell) | ui/src/connector/index.ts; ui/src/connector/mock/mock-connector.ts + mock-connector-stub.ts; vite.config.ts; ui/playwright.config.ts |
 
 ## Streaming and error model (context for the REAL rows)
 

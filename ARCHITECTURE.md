@@ -61,10 +61,11 @@ a dev-dependency of core and ipc only; it never appears in a shipped binary.
   36 ops, all DTO types, and the 30-value `ConnectorErrorCode` union
   (`contract.ts:56-86`). Swapping the backend must require zero changes
   above this layer (`contract.ts:1-9`).
-- **Factory.** `ui/src/connector/index.ts:17-20` reads `VITE_CONNECTOR`:
-  `'tauri'` selects the real adapter, anything else (including unset —
-  today's dev default) selects the mock. `scenarioControl()` exists only in
-  mock mode (`index.ts:41-50`).
+- **Factory.** `ui/src/connector/index.ts` selects at RUNTIME: inside the
+  Tauri shell the real engine is used unconditionally (the
+  `VITE_CONNECTOR=mock` env var is a dev-only escape hatch); outside the
+  shell (browser dev, preview, tests) the deterministic simulator runs.
+  `scenarioControl()` exists only in mock mode.
 - **Real adapter.** `ui/src/connector/tauri/tauri-connector.ts`: every op
   is a typed `invoke('command', args)`; progress streams use
   `new Channel()` + `onmessage` wired to `subscribe_scan_progress` /
@@ -73,10 +74,13 @@ a dev-dependency of core and ipc only; it never appears in a shipped binary.
   (`tauri-connector.ts:113-128`).
 - **Mock adapter.** `ui/src/connector/mock/mock-connector.ts` — a
   deterministic simulator (11 scenarios, seeded PRNG, tick-driven scan and
-  recovery). Dev/test only: CI builds the shipped bundle with
-  `VITE_CONNECTOR=tauri` (`e2e.yml:31-34`, `release.yml:26`); the UI test
-  suite runs under the default mock connector because the real adapter
-  honestly fails outside the Tauri runtime (`e2e.yml:25-30`).
+  recovery). Dev/test only — and build-excluded from the shipped product:
+  production builds alias the module to a throwing stub
+  (vite.config.ts mock-exclusion; `mock-connector-stub.ts`), so the release
+  bundle carries no simulator code. Dev preview and the Playwright e2e
+  server build with `pnpm build:mock` (`--mode mock` + `.env.mock`). The
+  UI test suite runs the simulator because the real adapter honestly
+  fails outside the Tauri runtime.
 
 ## 4. IPC surface and streaming
 

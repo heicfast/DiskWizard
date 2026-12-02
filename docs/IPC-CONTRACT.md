@@ -27,12 +27,12 @@ auto-converts).
 | results | `query_results` | scan_id: String, filter: ResultsFilter, sort: SortSpec, page: PageSpec | `ResultsPage` |
 | results | `count_results` | scan_id: String, filter: ResultsFilter | `u64` |
 | results | `smart_selection` | scan_id: String, filter: ResultsFilter | `Vec<String>` |
-| results | `get_results_stats` | scan_id: String, selection: RecoverySelection | `ResultsStats` |
+| results | `get_results_stats` | scan_id: String, selection: RecoverySelection (all-mode `excludeIds` honored) | `ResultsStats` |
 | results | `get_result_tree` | scan_id: String, parent_id: Option<String>, mode: String | `TreePage` |
 | results | `get_node_detail` | scan_id: String, node_id: String | `NodeDetail` |
 | preview | `request_preview` | scan_id: String, node_id: String | `PreviewPayload` |
 | preview | `get_thumbnail` | _state: >, _scan_id: String, _node_id: String | `Option<serde_json::Value>` |
-| recovery | `start_recovery` | scan_id: String, selection: RecoverySelection, destination: String, options: RecoveryOptions | `RecoveryStarted` |
+| recovery | `start_recovery` | scan_id: String, selection: RecoverySelection (all-mode carries `excludeIds` — honored by the resolution), destination: String, options: RecoveryOptions | `RecoveryStarted` |
 | recovery | `cancel_recovery` | job_id: String | `()` |
 | recovery | `get_recovery_state` | job_id: String | `RecoveryJobInfo` |
 | recovery | `get_recovery_items` | job_id: String, offset: u64, limit: u64 | `Vec<RecoveryItem>` |

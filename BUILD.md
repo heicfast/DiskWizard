@@ -77,7 +77,18 @@ Script names from `ui/package.json:11-27`.
 
 The connector factory is the single decision point (`ui/src/connector/index.ts:17-20`):
 
-- `VITE_CONNECTOR` unset or `mock` → **deterministic mock simulator** (default;
+- Selection is RUNTIME (connector/index.ts): inside the Tauri shell the
+  real engine is used unconditionally; outside it (browser dev, preview,
+  tests) the deterministic mock simulator runs — an explicitly labeled
+  simulator, never a silent default. `VITE_CONNECTOR=mock` forces the
+  simulator even inside the shell (dev escape hatch).
+- Production builds (`pnpm build`, no env or `VITE_CONNECTOR=tauri`)
+  EXCLUDE the simulator from the bundle entirely (vite.config.ts
+  mock-exclusion aliases the module to a throwing stub); the shipped
+  installer carries no simulator code. `pnpm build:mock`
+  (`vite build --mode mock`, `.env.mock`) includes it for dev preview and
+  the Playwright e2e server.
+- `VITE_CONNECTOR` unset or `mock` → **deterministic mock simulator** (dev;
   dev/test builds).
 - `VITE_CONNECTOR=tauri` → **real IPC adapter** (`invoke()` + Tauri 2
   `Channel` progress). Outside a Tauri runtime every call throws the typed
