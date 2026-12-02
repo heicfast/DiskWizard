@@ -77,3 +77,15 @@ From Microsoft "File buffering"
   (`scripts/dev/check-windows.sh`) — Linux clippy cannot see it.
 - Real-device proof: every `device-e2e.yml` run (real VHDs, seeded +
   deleted through the real filesystem, byte-verified recovery).
+
+## SMART subsystem (2026-12-02, worklog/SMART-PLAN.md)
+
+| API | Contract | Min OS | Error surface | Privilege |
+|---|---|---|---|---|
+| SMART APIs (smart/win.rs) — fetched & verified 2026-12-02, citations in worklog/REF-NVME-LOG.md / REF-ATA-SMART.md / REF-RUST-CRATES.md ||||
+| IOCTL_STORAGE_QUERY_PROPERTY (StorageDeviceProtocolSpecificProperty, NVMeDataTypeLogPage) | NVMe SMART/health log page (512B) | Windows 10+ | Error::Windows w/ HRESULT | admin (handle) |
+| SMART_RCV_DRIVE_DATA (0x0007C088) | ATA SMART READ DATA (0xD0) attribute table | documented IDE/ATA path | driver status + HRESULT | admin (handle) |
+| IOCTL_ATA_PASS_THROUGH (+ATA_PASS_THROUGH_EX struct) | USB/SAT ATA passthrough fallback | Win2k+ per docs | HRESULT | no-admin documented; read/write access |
+| IOCTL_STORAGE_GET_DEVICE_NUMBER | WMI correlation key (DeviceNumber) | XP+ | HRESULT | admin (handle) |
+| STORAGE_DEVICE_DESCRIPTOR (StorageDeviceProperty) | vendor/product/revision identity | XP+ | HRESULT | admin (handle) |
+| WMI root\Microsoft\Windows\Storage (MSFT_PhysicalDisk / MSFT_Disk / MSFT_StorageReliabilityCounter / association classes) | reliability counters + identity | Windows 8+ (namespace floor) | WMIError mapped w/ message | community-reported elevation need (REF-WMI-COUNTERS §4) |

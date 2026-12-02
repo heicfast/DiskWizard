@@ -492,3 +492,18 @@ Work Log:
 
 Stage Summary:
 - Port surface grown this session: the dedicated recycle flow (engine core + bridge integration + fixture + 10 new tests) and the deep-scan/roadmap evidence corrections. All corpus-cited; PARITY-DELTAS D26 records the divergences.
+
+Work Log (Task 16 continued — SMART subsystem):
+- T2 pushed (cbfc1e3, rebased over parallel T17 session): five Phase-0 sheets (PRODUCT-HEALTH-SURFACE, REF-NVME-LOG, REF-ATA-SMART, REF-WMI-COUNTERS, REF-RUST-CRATES), all fetched-citation verified with 12 recorded corrections to the session prompt (NVME_HEALTH_INFO_LOG module path, association route vs nonexistent GetReliabilityCounter method, BusType 17=NVMe, HealthStatus 5=Unknown, wmi 0.18.4 API/COMLibrary gone, IOCTL_ATA_PASS_THROUGH naming, thresholds-None policy, SMART_READ_DATA local const, Win8+ namespace, 528-byte SENDCMDOUTPARAMS rule).
+- T3 pushed (6a06faa): SMART-PLAN.md gate document — dispatch, fallback chain, field matrix, IPC contract, validation+release plan.
+- T4 pushed (85674d0): unified SmartData model, all-Option, field-granular provenance, no synthetic health score; 6 tests.
+- T6+T7 pushed (4d41da0): pure NVMe health-log + ATA SMART table parsers, every offset from the verified sheets; 12 tests; bit decompositions verified with python.
+- T5 pushed (4f69cc6): cfg(windows) providers — NVMe query (560B single-buffer recipe), SMART_RCV_DRIVE_DATA (packed-safe, 528B out, DRIVERSTATUS check), descriptor/device-number/bus-type queries; windows-target clippy clean from Linux.
+- T8+T9 pushed (7228d75): wmi crate 0.18.4 provider (association route + DTOs, verified enum mappings) + pure dispatch/merge (SmartProviders seam, per-field provenance, truthful unsupported chains); 9 new tests; 142 suite green.
+- T10 pushed (215a589): IPC surface list_health_devices/get_smart_data + legacy get_health on real data; SmartDataDto alias; bridge wire tests (25-key camelCase pin); probe_opens helper amended.
+- T11 pushed (9d11a54): UI rewired — contract types, tauri+mock connectors, health-page.tsx rewritten (status badges not gauge; provenance chips; NVMe/ATA/WMI sections; truthful unsupported state; 12 dead i18n keys purged); 145/145 UI tests, typecheck, build green.
+- T12/T13/T15/T16/T17 (this commit): smart-e2e.yml (real-disk evidence runner w/ PowerShell+smartctl cross-check), SMART-MATRIX.md (OS×transport, PENDING cells marked), release.yml (dev tag -> NSIS -> self-signed DEV signing -> SHA-256 -> GitHub release w/ mandated notes), VALIDATION/SMART/ scaffold + T16 user runbook, WINDOWS-API.md SMART rows, README/ROADMAP scope updates.
+- Hardware validation: PENDING first smart-e2e + e2e runs on this push chain (the workflows ship with these commits); release tag v0.1.0-dev.1 to be cut after CI green.
+
+Stage Summary (Task 16, at step limit):
+- All 12 implementation gates have code or docs pushed; evidence runs (smart-e2e, e2e compiling src-tauri, release) trigger on push and are the next session's first inputs, along with the user's test-machine runbook (T16).

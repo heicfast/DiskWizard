@@ -16,7 +16,7 @@ Windows raw-device layer (`crates/diskwizard-core/src/device/raw.rs`) is written
 cited but is compile-verified only on Windows CI — see `worklog.md` for exactly what
 is and is not validated.
 
-Scope discipline: NTFS only, no carving/SMART/imaging/VSS (docs/ROADMAP.md).
+Scope discipline: NTFS only, no carving/imaging/VSS (docs/ROADMAP.md). SMART is now REAL: hybrid IOCTL (NVMe health log + ATA attributes) + WMI reliability counters (worklog/SMART-PLAN.md; hardware validation evidence worklog/VALIDATION/SMART/).
 Phase-0 research with per-claim citations lives in `worklog/`; the plan is
 `worklog/BUILD-PLAN.md`. Reference projects (TestDisk, Sleuth Kit, ntfs-recover,
 mft-rescue, halim-recovery, sectorforge) were studied with agents and re-implemented

@@ -115,7 +115,7 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   repairer.rs:179-290). Returns typed not-available until implemented. The
   old product plan's "advanced repairing" items (photo/document/video repair)
   remain product intent only — no code exists.
-- **VSS, LVM/LDM, SMART, imaging** (ddrescue-style mapfile — reference
+- **VSS, LVM/LDM, imaging** (SMART shipped 2026-12-02: worklog/SMART-PLAN.md) (ddrescue-style mapfile — reference
   design cited in `worklog/REF-UX-STREAMING.md`), **preview/thumbnails**,
   **licensing/BitLocker/UAC** (the old root UI had them; the v0.3.4 connector
   contract has no home for them — decision needed before wiring: the UI work

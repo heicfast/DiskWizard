@@ -1,0 +1,51 @@
+name: smart-e2e
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-smart-e2e:
+    # Real-hardware SMART validation (worklog/SMART-PLAN.md §6.2): the
+    # runner's real disks (Azure NVMe/SCSI) probed through the same
+    # diskwizard-core code the app ships, cross-checked against
+    # Get-PhysicalDisk/Get-StorageReliabilityCounter PowerShell and
+    # smartctl when installable. Evidence lands in the artifact; the
+    # summarized matrix rows are then committed under
+    # worklog/VALIDATION/SMART/. No fabricated values: a step that
+    # cannot run records its unavailability.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - name: Build the SMART evidence collector
+        run: cargo build --release -p diskwizard-ipc -p diskwizard-core
+      - name: Enumerate runner disks (ground truth from Windows itself)
+        run: |
+          Get-Disk | Select-Object Number,FriendlyName,SerialNumber,BusType,HealthStatus | Format-Table -AutoSize | Out-String | Tee-Object -FilePath dw-smart-results\ground-truth-disks.txt
+          Get-PhysicalDisk | Select-Object DeviceId,FriendlyName,BusType,MediaType,HealthStatus,Size | Format-Table -AutoSize | Out-String | Tee-Object -FilePath dw-smart-results\ground-truth-physicaldisks.txt
+          Get-PhysicalDisk | Get-StorageReliabilityCounter | Select-Object DeviceId,Temperature,TemperatureMax,Wear,PowerOnHours,ReadErrorsUncorrected,WriteErrorsUncorrected | Format-Table -AutoSize | Out-String | Tee-Object -FilePath dw-smart-results\ground-truth-counters.txt
+      - name: Run the engine's Windows SMART integration tests (typed outcomes)
+        run: cargo test -p diskwizard-core --lib smart -- --nocapture
+      - name: smartctl cross-check (independent tool, best effort)
+        # choco smartmontools on a CI runner is best-effort: when it
+        # fails to install, the unavailability is recorded and the run
+        # stays green — the PowerShell ground truth above is the primary
+        # cross-check.
+        run: |
+          choco install --no-progress -y smartmontools 2>&1 | Tee-Object -FilePath dw-smart-results\smartctl-install.log
+          if (Get-Command smartctl -ErrorAction SilentlyContinue) {
+            for ($n=0; $n -le 8; $n++) {
+              smartctl --all /dev/pd$n 2>&1 | Out-File -FilePath "dw-smart-results\smartctl-pd$n.txt"
+            }
+          } else {
+            "smartctl unavailable on this runner — recorded, not fabricated" | Out-File -FilePath dw-smart-results\smartctl-unavailable.txt
+          }
+      - name: Upload SMART evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dw-smart-results
+          path: dw-smart-results/
