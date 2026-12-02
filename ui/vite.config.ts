@@ -7,7 +7,26 @@ import { fileURLToPath, URL } from 'node:url';
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig({
+// Production builds exclude the dev simulator entirely (the shipped-product
+// rule): the connector's mock module is aliased to a throwing stub unless
+// the build explicitly opts in with VITE_CONNECTOR=mock (dev preview /
+// Playwright builds). Serve/test (vitest, `pnpm dev`) always resolve the
+// real simulator.
+const includeMock = process.env.VITE_CONNECTOR === 'mock' || process.env.VITE_MOCK === '1';
+const mockExclusion = includeMock
+  ? {}
+  : {
+      alias: [
+        {
+          find: './mock/mock-connector',
+          replacement: fileURLToPath(
+            new URL('./src/connector/mock/mock-connector-stub.ts', import.meta.url),
+          ),
+        },
+      ],
+    };
+
+export default defineConfig(({ command, mode }) => ({
   plugins: [
     // React Compiler via the Rust port (oxc-transform-react) — plugin-react v6.
     react({ compiler: true }),
@@ -39,6 +58,8 @@ export default defineConfig({
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
+    // `--mode mock` (build:mock, .env.mock) or an explicit env var opts in.
+    ...(command === 'build' && mode !== 'mock' ? mockExclusion : {}),
   },
   build: {
     target: 'chrome110',
@@ -83,4 +104,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

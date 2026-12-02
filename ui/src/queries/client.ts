@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { connectorMode } from '@/connector';
 
 /** Single shared client. Defaults tuned for a local mock backend. */
 export const queryClient = new QueryClient({
@@ -7,7 +8,10 @@ export const queryClient = new QueryClient({
       retry: 1,
       staleTime: 5_000,
       gcTime: 5 * 60_000,
-      refetchOnWindowFocus: false,
+      // Real-connector mode: devices can disconnect while the window is
+      // unfocused, so a refocus refetches (the mock's deterministic world
+      // gains nothing from it — M-060).
+      refetchOnWindowFocus: connectorMode() === 'tauri',
     },
     mutations: {
       retry: 0,

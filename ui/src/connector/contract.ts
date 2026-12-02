@@ -311,6 +311,14 @@ export interface NodeDetail {
   readonly clusterCount: number | null;
 }
 
+/** Engine-computed selection statistics: exact file count + exact byte
+ *  total over the real node index (the neededBytes / selected-bytes source —
+ *  never a client-side estimate over loaded pages). */
+export interface ResultsStats {
+  readonly count: number;
+  readonly totalBytes: number;
+}
+
 export interface ResultsDomain {
   getResultTree(
     scanId: string,
@@ -325,11 +333,12 @@ export interface ResultsDomain {
   ): Promise<ResultsPage>;
   getNodeDetail(scanId: string, nodeId: string): Promise<NodeDetail>;
   countResults(scanId: string, filter: ResultsFilter): Promise<number>;
+  getResultsStats(scanId: string, selection: RecoverySelection): Promise<ResultsStats>;
   /**
-   * Smart selection over the FULL filtered set (engine-side): the best
-   * recovery-condition file per name — deleted/raw beats existing, then
-   * confidence. Returns winning node ids. The UI heuristic ran over
-   * loaded pages only; this covers every matching node.
+   * Engine-side "smart select": the best recovery-condition file per name
+   * over the FULL filtered set (deleted beats existing, then confidence
+   * grade) — the ranking lives in the engine so the whole result set is
+   * considered, not the loaded pages.
    */
   smartSelection(scanId: string, filter: ResultsFilter): Promise<readonly string[]>;
 }
@@ -482,7 +491,14 @@ export interface RecoveryReport {
  *  (the reference's Recover All — the export loop iterates the whole set). */
 export type RecoverySelection =
   | { readonly kind: 'nodes'; readonly nodeIds: readonly string[] }
-  | { readonly kind: 'all'; readonly filter: ResultsFilter };
+  | {
+      readonly kind: 'all';
+      readonly filter: ResultsFilter;
+      /** Per-row exclusions the user made in all-mode — honored by the
+       *  engine's selection resolution AND stats (previously dropped at the
+       *  IPC boundary: recover-all still recovered excluded files). */
+      readonly excludeIds?: readonly string[];
+    };
 
 export interface RecoveryDomain {
   startRecovery(
@@ -538,15 +554,7 @@ export interface DiskHealth {
  * truthfully.
  */
 export type SmartBusType =
-  | 'nvme'
-  | 'sata'
-  | 'sas'
-  | 'ata'
-  | 'usb'
-  | 'sd'
-  | 'raid'
-  | 'virtual'
-  | 'unknown';
+  'nvme' | 'sata' | 'sas' | 'ata' | 'usb' | 'sd' | 'raid' | 'virtual' | 'unknown';
 
 export type SmartHealthStatus = 'healthy' | 'warning' | 'critical' | 'unknown';
 

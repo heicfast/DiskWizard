@@ -21,8 +21,7 @@ export function useHealth(deviceId: string | null) {
 export function useHealthDevices() {
   return useQuery({
     queryKey: ['health-devices'],
-    queryFn: async (): Promise<readonly HealthDevice[]> =>
-      connector.health.listHealthDevices(),
+    queryFn: async (): Promise<readonly HealthDevice[]> => connector.health.listHealthDevices(),
     // 60s matches the legacy health staleTime — a sane on-demand
     // cadence (the reference product's health surface is refresh-button
     // driven; SMART counters move on the scale of hours). Documented in

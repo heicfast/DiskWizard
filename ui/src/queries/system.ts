@@ -42,3 +42,16 @@ export function usePickDirectory() {
       connector.system.pickDirectory(hint),
   });
 }
+
+/**
+ * Real directory listing for the folder picker: children of the volume root
+ * (or a subpath) read from the engine's MFT directory tree. Imperative on
+ * purpose — the picker loads per-interaction, not as cached query state.
+ * (Moved out of home-page: only the query layer imports the connector.)
+ */
+export function fetchVolumeDirectories(
+  volumeId: string,
+  parentRel: string,
+): Promise<readonly string[]> {
+  return connector.system.listVolumeDirectories(volumeId, parentRel);
+}

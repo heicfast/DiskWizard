@@ -551,6 +551,7 @@ fn recovery_recover_all_is_byte_identical() {
         &scan_id,
         RecoverySelection::All {
             filter: Box::new(ResultsFilter::default()),
+            exclude_ids: Vec::new(),
         },
         dest.clone(),
         RecoveryOptions::default(),
@@ -1326,11 +1327,27 @@ fn results_stats_counts_selection_exactly() {
             &scan_id,
             RecoverySelection::All {
                 filter: Box::new(ResultsFilter::default()),
+                exclude_ids: Vec::new(),
             },
         )
         .unwrap();
     assert_eq!(s2.count, files.len() as u64);
     assert_eq!(s2.total_bytes, expected_bytes);
+
+    // Exclusions are honored by the stats (the recover-all semantics fix).
+    let exclude: Vec<String> = files.iter().take(2).map(|n| n.id.clone()).collect();
+    let s4 = state
+        .get_results_stats(
+            &scan_id,
+            RecoverySelection::All {
+                filter: Box::new(ResultsFilter::default()),
+                exclude_ids: exclude.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(s4.count, (files.len() - 2) as u64, "excluded ids drop out");
+    let excluded_bytes: u64 = files.iter().take(2).map(|n| n.size_bytes).sum();
+    assert_eq!(s4.total_bytes, expected_bytes - excluded_bytes);
 
     // All mode with a filter: matches the same filter's query page.
     let f = ResultsFilter {
@@ -1362,6 +1379,7 @@ fn results_stats_counts_selection_exactly() {
             &scan_id,
             RecoverySelection::All {
                 filter: Box::new(f),
+                exclude_ids: Vec::new(),
             },
         )
         .unwrap();

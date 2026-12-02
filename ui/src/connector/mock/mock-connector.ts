@@ -18,22 +18,24 @@ import type {
   Device,
   DiskHealth,
   DriverStatus,
+  HealthDevice,
   MockScenarioId,
   MountPoint,
   NodeDetail,
   PreviewPayload,
-  RecoverySelection,
   RecoveryItem,
   RecoveryJob,
   RecoveryJobStatus,
   RecoveryOptions,
   RecoveryProgressEvent,
   RecoveryReport,
+  RecoverySelection,
   RepairDryRun,
   RepairUndoEntry,
+  ResultTreeMode,
   ResultsFilter,
   ResultsPage,
-  ResultTreeMode,
+  ResultsStats,
   ScanParams,
   ScanProgressEvent,
   ScanStage,
@@ -46,7 +48,6 @@ import type {
   SortDirection,
   SortField,
   SystemDomain,
-  HealthDevice,
   TreeNode,
   TreePage,
   Volume,
@@ -700,18 +701,98 @@ export class MockConnector {
       };
     },
 
+    smartSelection: async (
+      scanId: string,
+      filter: ResultsFilter,
+    ): Promise<readonly string[]> => {
+      await latency(80, 40);
+      const rt = this.requireScan(scanId);
+      // Engine semantics mirrored (smart_selection, results.rs): best file
+      // per lowercased name over the full filtered set; deleted/raw beat
+      // existing; then confidence grade. Capped like the engine.
+      const gradeRank = (g: string): number =>
+        (({ excellent: 4, good: 3, fair: 2, poor: 1 }) as Record<string, number>)[g] ?? 0;
+      const result = rt.space.query(
+        filter,
+        { field: 'name', direction: 'asc' },
+        0,
+        250_000,
+        rt.scopeMask,
+      );
+      const visible = this.visibleFraction(rt);
+      const limit = Math.ceil(result.nodes.length * (visible >= 0.999 ? 1 : visible));
+      const best = new Map<string, { score: number; id: string }>();
+      for (const r of result.nodes.slice(0, limit)) {
+        if (r.kind !== 'file') continue;
+        const key = r.name.toLowerCase();
+        const score = (r.origin === 'existing' ? 0 : 1_000_000) + gradeRank(r.confidence);
+        const prev = best.get(key);
+        if (!prev || score > prev.score) best.set(key, { score, id: r.id });
+      }
+      return [...best.values()].map((v) => v.id).slice(0, 10_000);
+    },
+
     countResults: async (scanId: string, filter: ResultsFilter): Promise<number> => {
       await latency(60, 30);
       const rt = this.requireScan(scanId);
       return Math.floor(rt.space.count(filter, rt.scopeMask) * this.visibleFraction(rt));
     },
 
-    smartSelection: async (scanId: string, filter: ResultsFilter): Promise<string[]> => {
-      await latency(120, 60);
-      // Simulator parity for the engine-side smart_selection (dev/test
-      // scope): the same heuristic over the simulator's matching nodes.
+    // Simulator parity for the engine stats command (same selection
+    // semantics: nodes mode = the listed ids, all mode = filter minus
+    // exclusions, files only — the values mirror the simulator's own
+    // node space, never presented as engine data).
+    getResultsStats: async (
+      scanId: string,
+      selection: RecoverySelection,
+    ): Promise<ResultsStats> => {
+      await latency(60, 30);
       const rt = this.requireScan(scanId);
-      return rt.space.smartSelection(filter, rt.scopeMask);
+      const visible = this.visibleFraction(rt);
+      if (selection.kind === 'nodes') {
+        let count = 0;
+        let totalBytes = 0;
+        for (const id of selection.nodeIds) {
+          const idx = Number(id.replace(/^f/, ''));
+          const node = rt.space.nodeAt(idx);
+          if (node && node.kind === 'file') {
+            count += 1;
+            totalBytes += node.sizeBytes;
+          }
+        }
+        return { count, totalBytes };
+      }
+      const excluded = new Set(selection.excludeIds ?? []);
+      const result = rt.space.query(
+        selection.filter,
+        { field: 'name', direction: 'asc' },
+        0,
+        1,
+        rt.scopeMask,
+      );
+      // The full byte total is only meaningful once the simulated scan is
+      // complete; during a live scan the visible fraction applies.
+      let count = Math.floor(result.total * visible);
+      let totalBytes = Math.floor(result.totalBytes * visible);
+      if (excluded.size > 0) {
+        const page = rt.space.query(
+          selection.filter,
+          { field: 'name', direction: 'asc' },
+          0,
+          result.total,
+          rt.scopeMask,
+        );
+        const kept = page.nodes.filter(
+          (n: { id: string; kind: string; sizeBytes: number }) =>
+            n.kind === 'file' && !excluded.has(n.id),
+        );
+        count = kept.length;
+        totalBytes = kept.reduce(
+          (acc: number, n: { sizeBytes: number }) => acc + n.sizeBytes,
+          0,
+        );
+      }
+      return { count, totalBytes };
     },
   };
 
@@ -1249,11 +1330,7 @@ ${lines.join('')}
     const temp = Math.round(randBell(rng, 38, 10));
     const hours = Math.round(randBell(rng, 6400, 5200));
     const wear = Math.min(99, Math.max(2, Math.round(randBell(rng, 24, 20))));
-    const status: SmartHealthStatus = failing
-      ? 'critical'
-      : caution
-        ? 'warning'
-        : 'healthy';
+    const status: SmartHealthStatus = failing ? 'critical' : caution ? 'warning' : 'healthy';
     const provenance: Record<string, SmartSourceKind> = {
       temperatureC: 'wmi',
       powerOnHours: 'wmi',

@@ -269,8 +269,18 @@ pub struct ResultsStats {
     rename_all_fields = "camelCase"
 )]
 pub enum RecoverySelection {
-    Nodes { node_ids: Vec<String> },
-    All { filter: Box<ResultsFilter> },
+    Nodes {
+        node_ids: Vec<String>,
+    },
+    All {
+        filter: Box<ResultsFilter>,
+        /// Per-row exclusions the user made in all-mode — honored by BOTH
+        /// the selection resolution and the stats. Previously dropped at
+        /// the IPC boundary: recover-all with exclusions still recovered
+        /// the excluded files (surfaced during T12 wiring).
+        #[serde(default, rename = "excludeIds")]
+        exclude_ids: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -675,7 +675,7 @@ export class NodeSpace {
    */
   smartSelection(filter: ResultsFilter, scope: Uint8Array | null = null): string[] {
     const gradeRank = (g: string): number =>
-      ({ excellent: 4, good: 3, fair: 2, poor: 1 } as Record<string, number>)[g] ?? 0;
+      (({ excellent: 4, good: 3, fair: 2, poor: 1 }) as Record<string, number>)[g] ?? 0;
     const best = new Map<string, { id: string; score: number }>();
     for (let i = 0; i < this.fileCount; i++) {
       if (!this.matches(i, filter, scope, null, false)) continue;

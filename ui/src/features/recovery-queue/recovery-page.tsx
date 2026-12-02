@@ -1,7 +1,13 @@
+import { useResultsStats } from '@/queries/results';
 import * as React from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import type { CollisionPolicy, RecoveryItem, RecoveryOptions } from '@/connector/contract';
+import type {
+  CollisionPolicy,
+  RecoveryItem,
+  RecoveryOptions,
+  RecoverySelection,
+} from '@/connector/contract';
 import {
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -21,7 +27,6 @@ import {
   useRecoveryReport,
   useStartRecovery,
 } from '@/queries/recovery';
-import { useScanState } from '@/queries/scan';
 import { resolveFilter } from '@/stores/filter-store';
 import { useScanSessionStore } from '@/stores/scan-session-store';
 import { useSelectionStore } from '@/stores/selection-store';
@@ -71,15 +76,25 @@ export function RecoveryPage(): React.JSX.Element {
     ? Math.max(0, selection.allCount - selection.exclusions.size)
     : selection.ids.size;
 
-  const scanState = useScanState(scanId);
-  const avgFileBytes =
-    scanState.data && scanState.data.progress.filesFound > 0
-      ? scanState.data.progress.dataFoundBytes / scanState.data.progress.filesFound
-      : 2_400_000;
-  const neededBytes = Math.max(
-    1,
-    Math.round((recoverAll ? selection.allCount : Math.max(1, selectedCount)) * avgFileBytes),
+  // neededBytes comes from the ENGINE (get_results_stats: exact bytes over the
+  // real node index, the same selection resolution recovery uses) — never a
+  // volume-wide average × row count (the old estimate could be off by
+  // orders of magnitude on heterogeneous trees).
+  const statsSelection = React.useMemo<RecoverySelection | null>(
+    () =>
+      recoverAll
+        ? {
+            kind: 'all',
+            filter: selection.allFilter ?? resolveFilter(),
+            excludeIds: [...selection.exclusions],
+          }
+        : selection.ids.size > 0
+          ? { kind: 'nodes', nodeIds: Array.from(selection.ids) }
+          : null,
+    [recoverAll, selection.allFilter, selection.exclusions, selection.ids],
   );
+  const stats = useResultsStats(scanId, statsSelection);
+  const neededBytes = stats.data?.totalBytes ?? null;
 
   const mounts = useMountPoints();
   const startRecovery = useStartRecovery(scanId);
@@ -118,12 +133,20 @@ export function RecoveryPage(): React.JSX.Element {
       setValidation(null);
       return;
     }
+    if (neededBytes == null) {
+      // The engine stats have not resolved yet — validating with a made-up
+      // size would fake the result. Retried when stats arrive.
+      return;
+    }
     setValidating(true);
     validateDestination.mutate(
       { path, neededBytes },
       {
         onSuccess: (v) => {
           setValidation(v);
+          if (v.allowed) {
+            window.localStorage.setItem('dw.lastDestination', path);
+          }
           if (!v.allowed && v.reason === 'out-of-space') {
             setSpaceModalOpen(true);
           }
@@ -139,6 +162,18 @@ export function RecoveryPage(): React.JSX.Element {
       },
     );
   };
+
+  React.useEffect(() => {
+    // Validation waits for the exact engine size (get_results_stats); a
+    // path typed before the stats resolve is validated once they arrive
+    // (deferred so the effect never cascades synchronous setState).
+    if (neededBytes == null || !destination || validation !== null || validating) {
+      return;
+    }
+    const timer = window.setTimeout(() => validate(destination), 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [neededBytes]);
 
   const handlePickFolder = (): void => {
     pickDirectory.mutate(
@@ -177,7 +212,7 @@ export function RecoveryPage(): React.JSX.Element {
               <p className="mt-1 text-[13px] text-[#64748B] tabular dark:text-foreground-secondary">
                 {t('recovery.filesToRecover', {
                   count: Math.max(1, selectedCount),
-                  size: formatBytes(neededBytes, i18n.language),
+                  size: neededBytes == null ? '…' : formatBytes(neededBytes, i18n.language),
                 })}
               </p>
             </div>
@@ -243,7 +278,7 @@ export function RecoveryPage(): React.JSX.Element {
                       const isOverlap =
                         (isSel && validation?.reason === 'overlap') ||
                         m.path.toUpperCase().startsWith('C:');
-                      const isLowSpace = neededBytes > m.freeBytes;
+                      const isLowSpace = neededBytes != null && neededBytes > m.freeBytes;
 
                       return (
                         <div key={m.id} className="px-4 py-3">
@@ -379,7 +414,10 @@ export function RecoveryPage(): React.JSX.Element {
                     <Input
                       id="dest-path"
                       value={destination}
-                      placeholder="D:\\Recovered Files"
+                      placeholder={
+                        window.localStorage.getItem('dw.lastDestination') ??
+                        t('recovery.destPlaceholder')
+                      }
                       onChange={(e) => setDestination(e.target.value)}
                       onBlur={() => validate(destination)}
                       className="font-mono text-xs"
@@ -479,6 +517,9 @@ export function RecoveryPage(): React.JSX.Element {
                         ? {
                             kind: 'all',
                             filter: selection.allFilter ?? resolveFilter(),
+                            // Exclusions the user made — now honored by the
+                            // engine (previously dropped at this boundary).
+                            excludeIds: [...selection.exclusions],
                           }
                         : { kind: 'nodes', nodeIds },
                       destination,
@@ -519,7 +560,9 @@ export function RecoveryPage(): React.JSX.Element {
                             Math.max(0, validation.neededBytes - validation.freeBytes),
                             i18n.language,
                           )
-                        : formatBytes(neededBytes, i18n.language),
+                        : neededBytes == null
+                          ? '…'
+                          : formatBytes(neededBytes, i18n.language),
                   })}
                 </DialogDescription>
               </DialogHeader>

@@ -1,3 +1,4 @@
+import { useDevices } from '@/queries/devices';
 import * as React from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -113,12 +114,30 @@ export function ScanProgressPage(): React.JSX.Element {
     return formatDuration(secs, i18n.language);
   }, [scanState.data, nowMs, i18n.language]);
 
+  // The REAL sector size from the scanned volume's descriptor (512 was a
+  // hardcoded assumption — wrong on 4Kn drives). Unknown → the ticker hides
+  // rather than showing numbers computed with a fabricated divisor.
+  const known = useScanSessionStore((s) => s.known);
+  const targetId = active?.targetId ?? (scanId ? (known[scanId]?.targetId ?? null) : null);
+  const devices = useDevices();
+  const sectorSize = React.useMemo(() => {
+    if (!targetId) return null;
+    for (const d of devices.data ?? []) {
+      if (d.id === targetId) return d.volumes[0]?.sectorSize ?? null;
+      for (const v of d.volumes) {
+        if (v.id === targetId) return v.sectorSize ?? null;
+      }
+    }
+    return null;
+  }, [devices.data, targetId]);
+  const sectorsScanned =
+    sectorSize != null ? Math.floor((progress?.bytesScanned ?? 0) / sectorSize) : null;
+  const sectorsTotal =
+    sectorSize != null ? Math.floor((progress?.bytesTotal ?? 0) / sectorSize) : null;
+
   if (!scanId) {
     return <ResultsPageFallback />;
   }
-
-  const sectorsScanned = Math.floor((progress?.bytesScanned ?? 0) / 512);
-  const sectorsTotal = Math.floor((progress?.bytesTotal ?? 0) / 512);
 
   const onRecover = (): void => {
     if (selection.mode === 'all' || selection.ids.size === 0) {
@@ -264,15 +283,19 @@ export function ScanProgressPage(): React.JSX.Element {
                 </span>
               ) : null}
 
-              <span className="text-border-strong" aria-hidden>
-                |
-              </span>
-              <span>
-                {t('scan.readingSector', {
-                  current: sectorsScanned.toLocaleString(i18n.language),
-                  total: sectorsTotal.toLocaleString(i18n.language),
-                })}
-              </span>
+              {sectorsScanned !== null ? (
+                <>
+                  <span className="text-border-strong" aria-hidden>
+                    |
+                  </span>
+                  <span>
+                    {t('scan.readingSector', {
+                      current: sectorsScanned.toLocaleString(i18n.language),
+                      total: (sectorsTotal ?? 0).toLocaleString(i18n.language),
+                    })}
+                  </span>
+                </>
+              ) : null}
             </div>
           ) : usedTime ? (
             <div className="text-foreground-secondary tabular">

@@ -34,6 +34,7 @@ import type {
   RepairDryRun,
   RepairUndoEntry,
   ResultsFilter,
+  ResultsStats,
   ResultsPage,
   ScanParams,
   ScanProgressEvent,
@@ -96,20 +97,17 @@ function connError(
  * serialized ({kind, code, message, reasonKey?}); anything else is stringified
  * by the caller.
  */
-function extractErrorFields(
-  e: object & { message: unknown },
-): { code?: unknown; message: string; reasonKey?: unknown } {
+function extractErrorFields(e: object & { message: unknown }): {
+  code?: unknown;
+  message: string;
+  reasonKey?: unknown;
+} {
   return e as { code?: unknown; message: string; reasonKey?: unknown };
 }
 
 /** Map the Rust AppError ({kind, code, message}) into a ConnectorError. */
 function wrapError(e: unknown): ConnectorError {
-  if (
-    e !== null &&
-    typeof e === 'object' &&
-    'message' in e &&
-    typeof e.message === 'string'
-  ) {
+  if (e !== null && typeof e === 'object' && 'message' in e && typeof e.message === 'string') {
     const raw = extractErrorFields(e);
     const code: ConnectorErrorCode = ERROR_CODES.includes(raw.code as ConnectorErrorCode)
       ? (raw.code as ConnectorErrorCode)
@@ -244,9 +242,10 @@ export function createTauriConnector(): RecoveryConnector {
       getNodeDetail: (scanId, nodeId) =>
         call<NodeDetail>('get_node_detail', { scanId, nodeId }),
       countResults: (scanId, filter) => call<number>('count_results', { scanId, filter }),
-      smartSelection: async (scanId, filter): Promise<readonly string[]> => [
-        ...(await call<readonly string[]>('smart_selection', { scanId, filter })),
-      ],
+      getResultsStats: (scanId, selection) =>
+        call<ResultsStats>('get_results_stats', { scanId, selection }),
+      smartSelection: (scanId, filter) =>
+        call<readonly string[]>('smart_selection', { scanId, filter }),
     },
     preview: {
       requestPreview: async (scanId, nodeId): Promise<PreviewPayload> => {
@@ -301,7 +300,6 @@ export function createTauriConnector(): RecoveryConnector {
           readonly scanId: string;
           readonly nodeIds: readonly string[];
           readonly destination: string;
-          readonly options: RecoveryOptions;
           readonly status: RecoveryJob['status'];
         }>('get_recovery_state', { jobId });
         return {
@@ -309,15 +307,7 @@ export function createTauriConnector(): RecoveryConnector {
           scanId: info.scanId,
           nodeIds: [...info.nodeIds],
           destination: info.destination,
-          // The job's REAL resolved options (T12: from the engine, not a
-          // client-side registry substitute).
-          options: {
-            collision: info.options.collision ?? DEFAULT_RECOVERY_OPTIONS.collision,
-            rebuildFolders: info.options.rebuildFolders ?? DEFAULT_RECOVERY_OPTIONS.rebuildFolders,
-            keepEmptyFolders: info.options.keepEmptyFolders ?? DEFAULT_RECOVERY_OPTIONS.keepEmptyFolders,
-            fileRepair: info.options.fileRepair ?? DEFAULT_RECOVERY_OPTIONS.fileRepair,
-            verifyOnWrite: info.options.verifyOnWrite ?? DEFAULT_RECOVERY_OPTIONS.verifyOnWrite,
-          },
+          options: recoveryOptions.get(jobId) ?? DEFAULT_RECOVERY_OPTIONS,
           status: info.status,
         };
       },
@@ -332,9 +322,9 @@ export function createTauriConnector(): RecoveryConnector {
         const channel = new Channel<RecoveryProgressEvent>();
         channel.onmessage = cb;
         void invoke('subscribe_recovery_progress', { jobId, channel }).catch(() => undefined);
-        // Real unsubscribe: drop the job's sinks server-side so a closed
-        // results page stops receiving broadcasts (the old no-op return
-        // leaked every subscriber for the job's lifetime).
+        // The real unsubscribe half (the engine drops the channel sink;
+        // previously the cleanup was a no-op and the sink lived for the
+        // job's lifetime).
         return () => {
           void invoke('unsubscribe_recovery_progress', { jobId }).catch(() => undefined);
         };

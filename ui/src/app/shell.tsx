@@ -1,3 +1,5 @@
+import { useCancelScan } from '@/queries/scan';
+import { toast } from 'sonner';
 import * as React from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -106,27 +108,54 @@ export function WizardShell(): React.JSX.Element {
   const [aboutOpen, setAboutOpen] = React.useState(false);
   const [activationOpen, setActivationOpen] = React.useState(false);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const cancelScan = useCancelScan(active?.scanId ?? null);
+
+  // T10 close guard: closing the window mid-scan must never silently abort
+  // an active scan. First close request warns (the scan keeps running); a
+  // second request within 5 s stops the scan honestly (the cancel IPC) and
+  // closes. Browser dev gets the standard beforeunload guard.
+  const armedAtRef = React.useRef(0);
+  React.useEffect(() => {
+    if (!isTauriRuntime()) {
+      const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+        if (useScanSessionStore.getState().active) e.preventDefault();
+      };
+      window.addEventListener('beforeunload', onBeforeUnload);
+      return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    }
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        const activeScan = useScanSessionStore.getState().active;
+        if (!activeScan) return;
+        event.preventDefault();
+        if (Date.now() - armedAtRef.current <= 5_000) {
+          // Second request: stop the scan honestly, then close for real
+          // (the next close request passes the guard — no active scan).
+          try {
+            await cancelScan.mutateAsync();
+          } catch {
+            // The scan may already be gone; closing proceeds either way.
+          }
+          useScanSessionStore.getState().markScanStopped();
+          await getCurrentWindow().close();
+          return;
+        }
+        armedAtRef.current = Date.now();
+        toast.warning(t('scan.closeGuardWarning'));
+      })
+      .then((u) => {
+        if (disposed) u();
+        else unlisten = u;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [t, cancelScan]);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const mainRef = React.useRef<HTMLElement | null>(null);
-
-  React.useEffect(() => {
-    mainRef.current?.focus({ preventScroll: true });
-  }, [location.pathname]);
-
-  // Close guard: an in-flight scan loses its thread when the window closes
-  // (the engine thread dies with the process). The completed scan auto-saved
-  // its session; a running one is lost work — confirm before that happens.
-  const activeScan = active;
-  React.useEffect(() => {
-    if (!activeScan) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent): void => {
-      e.preventDefault();
-      // Chrome requires returnValue; other engines ignore it.
-      e.returnValue = true;
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [activeScan]);
 
   const inExplorerFlow =
     location.pathname.startsWith('/scan/') || location.pathname.startsWith('/results');

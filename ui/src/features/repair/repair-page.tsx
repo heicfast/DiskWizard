@@ -63,9 +63,7 @@ export function RepairPage(): React.JSX.Element {
   const { data: mounts } = useMountPoints();
   const [typedPath, setTypedPath] = React.useState<string | null>(null);
   const systemDrive = mounts?.find((m) => m.label === 'C:\\') ?? mounts?.[0];
-  const savePath =
-    typedPath ??
-    (systemDrive ? `${systemDrive.label}Repaired Files` : '');
+  const savePath = typedPath ?? (systemDrive ? `${systemDrive.label}Repaired Files` : '');
   // The queue starts EMPTY — the user adds their own real file paths
   // (typed or dropped as path text; the native file dialog is deferred
   // with the dialog plugin — docs/ROADMAP.md). No canned samples.
@@ -113,24 +111,21 @@ export function RepairPage(): React.JSX.Element {
     // every file — never a fake 'repaired' status.
     setFiles((prev) => prev.map((f) => ({ ...f, status: 'repairing', detail: null })));
     apply.mutate(consentText, {
-        onSuccess: (res) => {
-          setFiles((prev) =>
-            prev.map((f) => ({
-              ...f,
-              status: 'repaired',
-              detail: t('repair.appliedCount', { count: res.applied }),
-            })),
-          );
-        },
-        onError: (err) => {
-          const reason = err instanceof Error ? err.message : String(err);
-          setFiles((prev) =>
-            prev.map((f) => ({ ...f, status: 'unavailable', detail: reason })),
-          );
-          toast.error(reason);
-        },
+      onSuccess: (res) => {
+        setFiles((prev) =>
+          prev.map((f) => ({
+            ...f,
+            status: 'repaired',
+            detail: t('repair.appliedCount', { count: res.applied }),
+          })),
+        );
       },
-    );
+      onError: (err) => {
+        const reason = err instanceof Error ? err.message : String(err);
+        setFiles((prev) => prev.map((f) => ({ ...f, status: 'unavailable', detail: reason })));
+        toast.error(reason);
+      },
+    });
   };
 
   if (step === 'dropzone') {

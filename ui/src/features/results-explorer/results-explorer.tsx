@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import type { ResultNode, ResultTreeMode } from '@/connector/contract';
+import type { RecoverySelection, ResultNode, ResultTreeMode } from '@/connector/contract';
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
@@ -18,8 +18,13 @@ import {
   UploadIcon,
   XIcon,
 } from 'lucide-react';
-import { useCountResults, useResultsPages, useResultTree } from '@/queries/results';
-import { connector } from '@/connector';
+import {
+  smartSelection,
+  useCountResults,
+  useResultsPages,
+  useResultTree,
+  useResultsStats,
+} from '@/queries/results';
 import { useSaveSession } from '@/queries/sessions';
 import { useConnectorMode } from '@/queries/dev';
 import { useFilterStore, useSortStore, resolveFilter } from '@/stores/filter-store';
@@ -116,11 +121,24 @@ export function ResultsExplorer({
     [selection.mode, selection.ids, selection.exclusions, selection.allCount],
   );
   const selectedCount = selectedCountOf(selectionSnapshot);
-  const selectedBytes = React.useMemo(
+  // Selected bytes from the ENGINE (get_results_stats over the exact
+  // selection incl. all-mode exclusions) — the old value summed only the
+  // LOADED pages, silently wrong once selection spanned unloaded rows.
+  const statsSelection = React.useMemo<RecoverySelection | null>(
     () =>
-      rows.filter((r) => selection.isSelected(r.id)).reduce((acc, r) => acc + r.sizeBytes, 0),
-    [rows, selection],
+      selection.mode === 'all'
+        ? {
+            kind: 'all',
+            filter: selection.allFilter ?? resolveFilter(),
+            excludeIds: [...selection.exclusions],
+          }
+        : selection.ids.size > 0
+          ? { kind: 'nodes', nodeIds: [...selection.ids] }
+          : null,
+    [selection.mode, selection.ids, selection.exclusions, selection.allFilter, filter],
   );
+  const stats = useResultsStats(scanId, statsSelection);
+  const selectedBytes: number | null = stats.data?.totalBytes ?? null;
 
   const onRowClick = (node: ResultNode, index: number, e: React.MouseEvent): void => {
     // Corpus row dynamics (atlas §8): single click → checkbox fills + details
@@ -163,15 +181,16 @@ export function ResultsExplorer({
   const onSmartSelect = (): void => {
     if (!scanId) return;
     setSmartSelecting(true);
-    connector.results
-      .smartSelection(scanId, filterPayload)
+    smartSelection(scanId, filterPayload)
       .then((picked) => {
         selection.setOnly([...picked]);
         toast.success(t('results.smartSelectDone', { count: picked.length }));
       })
       .catch((err: unknown) => {
         const reasonKey = (err as { reasonKey?: string }).reasonKey;
-        toast.error(reasonKey ? t(reasonKey) : err instanceof Error ? err.message : String(err));
+        toast.error(
+          reasonKey ? t(reasonKey) : err instanceof Error ? err.message : String(err),
+        );
       })
       .finally(() => setSmartSelecting(false));
   };
@@ -391,9 +410,11 @@ export function ResultsExplorer({
                         : t('results.emptyTitle')
                     }
                     description={
-                      filter.hasActiveFilters()
-                        ? t('results.emptyFilterBody')
-                        : t('results.emptyBody')
+                      filter.treeMode === 'raw'
+                        ? t('results.emptyRawBody')
+                        : filter.hasActiveFilters()
+                          ? t('results.emptyFilterBody')
+                          : t('results.emptyBody')
                     }
                     actionLabel={
                       filter.hasActiveFilters() ? t('results.clearFilter') : undefined
@@ -538,7 +559,9 @@ export function ResultsExplorer({
               </div>
               {selectedCount > 0 ? (
                 <div className="mt-0.5 text-xs tabular text-foreground-secondary">
-                  {`${t('results.selection.count', { count: selectedCount })} · ${formatBytes(selectedBytes, i18n.language)}`}
+                  {`${t('results.selection.count', { count: selectedCount })} · ${
+                    selectedBytes == null ? '…' : formatBytes(selectedBytes, i18n.language)
+                  }`}
                 </div>
               ) : null}
             </div>

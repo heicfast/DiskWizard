@@ -24,7 +24,11 @@ export default defineConfig({
   webServer: process.env.SMOKE_BASE_URL
     ? undefined
     : {
-        command: 'pnpm preview --port 4173 --strictPort',
+        // The e2e suite drives the labeled dev SIMULATOR (connector-isolated
+        // mock mode); the build must explicitly include it (production builds
+        // exclude the simulator — vite.config.ts mock-exclusion).
+        // build:mock = `vite build --mode mock` (.env.mock) — cross-platform.
+        command: 'pnpm build:mock && pnpm preview --port 4173 --strictPort',
         url: 'http://localhost:4173',
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,

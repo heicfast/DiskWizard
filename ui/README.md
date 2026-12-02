@@ -41,22 +41,22 @@ The contract is specified in `src/connector/contract.ts` and documented in
 
 ## Documentation
 
-| Doc                           | Contents                                                            |
-| ----------------------------- | ------------------------------------------------------------------- |
-| `docs/AUDIT-REPORT.md`        | Full corpus-to-application parity audit + 55-parameter grid + fixes |
-| `docs/history/screen-manifest.md` (historical corpus generation; current: `docs/SCREENSHOT-MANIFEST.md`)     | Screen & flow manifest derived from the corpus                      |
-| `docs/history/visual-spec.md` (historical corpus generation; current: `docs/VISUAL-SPEC.md`)         | Visual parameters specification with corpus citations               |
-| `docs/history/component-inventory.md` (historical corpus generation) | Complete component inventory derived from the reference             |
-| `docs/ACCEPTANCE.md`          | Session verdicts: the 55-parameter grid per surface                 |
-| `docs/SCREENSHOT-MANIFEST.md` | The 63-capture corpus inventory + VLM evidence index                |
-| `docs/VISUAL-SPEC.md`         | Design tokens with per-value sources + §A11 mapping                 |
-| `docs/UI-MAP.md`              | Route graph, per-page state matrices, dialog inventory              |
-| `docs/DESIGN-SYSTEM.md`       | Living system doc                                                   |
-| `docs/ARCHITECTURE.md`        | Layers, boundaries, data flow                                       |
-| `docs/adr/`                   | Seven accepted architecture decisions                               |
-| `docs/TESTING.md`             | Test strategy + verification evidence                               |
-| `docs/INTERIM-ASSETS.md`      | Interim assets + replacement plan                                   |
-| `docs/ROADMAP.md`             | Next: wiring the real engine                                        |
+| Doc                                                                                                      | Contents                                                            |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `docs/AUDIT-REPORT.md`                                                                                   | Full corpus-to-application parity audit + 55-parameter grid + fixes |
+| `docs/history/screen-manifest.md` (historical corpus generation; current: `docs/SCREENSHOT-MANIFEST.md`) | Screen & flow manifest derived from the corpus                      |
+| `docs/history/visual-spec.md` (historical corpus generation; current: `docs/VISUAL-SPEC.md`)             | Visual parameters specification with corpus citations               |
+| `docs/history/component-inventory.md` (historical corpus generation)                                     | Complete component inventory derived from the reference             |
+| `docs/ACCEPTANCE.md`                                                                                     | Session verdicts: the 55-parameter grid per surface                 |
+| `docs/SCREENSHOT-MANIFEST.md`                                                                            | The 63-capture corpus inventory + VLM evidence index                |
+| `docs/VISUAL-SPEC.md`                                                                                    | Design tokens with per-value sources + §A11 mapping                 |
+| `docs/UI-MAP.md`                                                                                         | Route graph, per-page state matrices, dialog inventory              |
+| `docs/DESIGN-SYSTEM.md`                                                                                  | Living system doc                                                   |
+| `docs/ARCHITECTURE.md`                                                                                   | Layers, boundaries, data flow                                       |
+| `docs/adr/`                                                                                              | Seven accepted architecture decisions                               |
+| `docs/TESTING.md`                                                                                        | Test strategy + verification evidence                               |
+| `docs/INTERIM-ASSETS.md`                                                                                 | Interim assets + replacement plan                                   |
+| `docs/ROADMAP.md`                                                                                        | Next: wiring the real engine                                        |
 
 The visual identity comes from the adopted theme pair (`src/theme/adopted/`,
 ADR-007 — five palettes + derived high-contrast, every color token-driven).

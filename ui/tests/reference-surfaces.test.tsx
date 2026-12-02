@@ -78,13 +78,9 @@ describe('reference UI surfaces and sidebar', () => {
     expect(await screen.findByRole('heading', { name: /disk health/i })).toBeVisible();
     // The disk list renders every device with its truthful status badge
     // (mock connector: WMI-sourced synthetic data, clearly labeled).
-    expect(
-      await screen.findAllByText(/healthy|warning|critical|unknown/i),
-    ).not.toHaveLength(0);
+    expect(await screen.findAllByText(/healthy|warning|critical|unknown/i)).not.toHaveLength(0);
     // Data-source labeling is part of the surface (provenance rule).
-    expect(
-      await screen.findAllByText(/data source|combined sources/i),
-    ).not.toHaveLength(0);
+    expect(await screen.findAllByText(/data source|combined sources/i)).not.toHaveLength(0);
   });
 
   it('renders File Repair truthfully: real path input, empty queue, no canned samples', () => {
@@ -94,17 +90,13 @@ describe('reference UI surfaces and sidebar', () => {
         name: /repair corrupted videos, photos and documents/i,
       }),
     ).toBeVisible();
-    expect(
-      screen.getByText(/type or drop a file path to queue it for repair/i),
-    ).toBeVisible();
+    expect(screen.getByText(/type or drop a file path to queue it for repair/i)).toBeVisible();
     // T13: the queue is EMPTY until the user types a real path — the canned
     // 'WinMemoryCleaner' samples are gone, and 'Add Files' is disabled
     // without a path (nothing is faked into the queue).
     const input = screen.getByRole('textbox', { name: /D:\\path\\to\\file.ext/i });
     expect(input).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: /add files/i }),
-    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: /add files/i })).toBeDisabled();
   });
 
   it('renders Lost Partition Rescue: CTA starts the REAL scan (no fake completed step)', async () => {

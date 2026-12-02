@@ -405,7 +405,12 @@ pub fn results_stats(
             }
             Ok(ResultsStats { count, total_bytes })
         }
-        RecoverySelection::All { filter } => {
+        RecoverySelection::All {
+            filter,
+            exclude_ids,
+        } => {
+            let excluded: std::collections::HashSet<&str> =
+                exclude_ids.iter().map(String::as_str).collect();
             let dtos = job
                 .dtos
                 .lock()
@@ -413,7 +418,10 @@ pub fn results_stats(
             let mut count = 0u64;
             let mut total_bytes = 0u64;
             for n in dtos.iter() {
-                if n.kind == "file" && filter_matches(filter, n) {
+                if n.kind == "file"
+                    && filter_matches(filter, n)
+                    && !excluded.contains(n.id.as_str())
+                {
                     count += 1;
                     total_bytes += n.size_bytes;
                 }
@@ -708,11 +716,16 @@ pub fn start_recovery(
         ));
     }
     // Resolve the selection against the real index.
-    let (ids, filter_for_all) = match &selection {
-        RecoverySelection::Nodes { node_ids } => (node_ids.clone(), None),
-        RecoverySelection::All { filter } => (Vec::new(), Some((*filter).clone())),
+    let (ids, filter_for_all, exclude_ids) = match &selection {
+        RecoverySelection::Nodes { node_ids } => (node_ids.clone(), None, Vec::new()),
+        RecoverySelection::All {
+            filter,
+            exclude_ids,
+        } => (Vec::new(), Some((*filter).clone()), exclude_ids.clone()),
     };
     let selected: Vec<String> = if let Some(filter) = filter_for_all {
+        let excluded: std::collections::HashSet<&str> =
+            exclude_ids.iter().map(String::as_str).collect();
         let dtos = job
             .dtos
             .lock()
@@ -720,6 +733,7 @@ pub fn start_recovery(
             .clone();
         dtos.into_iter()
             .filter(|n| n.kind == "file" && filter_matches(&filter, n))
+            .filter(|n| !excluded.contains(n.id.as_str()))
             .map(|n| n.id)
             .collect()
     } else {

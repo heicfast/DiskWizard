@@ -14,10 +14,9 @@ import {
   RefreshCcwIcon,
 } from 'lucide-react';
 import { useDevices, useRefreshDevices } from '@/queries/devices';
-import { connector } from '@/connector';
 import { useLoadSession, useSessions } from '@/queries/sessions';
 import { useStartScan } from '@/queries/scan';
-import { usePickDirectory } from '@/queries/system';
+import { fetchVolumeDirectories, usePickDirectory } from '@/queries/system';
 import { formatBytes, formatDate, formatDriveGb } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -56,9 +55,7 @@ import { toast } from 'sonner';
  * targets as path-scoped scans — no fixture ids, no invented targets.
  */
 function quickTargetVolume(devices: readonly Device[]): Volume | null {
-  const vols = devices
-    .filter((d) => d.kind !== 'virtual')
-    .flatMap((d) => d.volumes);
+  const vols = devices.filter((d) => d.kind !== 'virtual').flatMap((d) => d.volumes);
   return vols.find((v) => v.letter === 'C') ?? vols[0] ?? null;
 }
 
@@ -115,8 +112,7 @@ export function HomePage(): React.JSX.Element {
   const loadSubFolders = (volumeId: string): void => {
     setFoldersLoading(true);
     setFoldersError(null);
-    connector.system
-      .listVolumeDirectories(volumeId, '')
+    fetchVolumeDirectories(volumeId, '')
       .then((folders) => {
         setSubFolders(folders);
         setSelectedFolderSubpath(folders[0] ?? '');

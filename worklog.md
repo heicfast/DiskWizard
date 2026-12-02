@@ -762,6 +762,7 @@ Stage Summary:
   options round-trip; node-id contract; currentPath resolved). 153+4+20 core, 1+24 ipc green;
   fmt + clippy -D warnings clean; check-windows.sh OK.
 
+<<<<<<< HEAD
 
 ## Session wiring-stable-release — continuation 2 (2026-12-02): T10–T18 landed, v1.0.0 tagged
 
@@ -795,3 +796,42 @@ Stage Summary:
   list + the Releases page), along with the bench-release/bench-regression
   re-runs on 9cbb0a5 (the pin fix). No surface was faked to claim
   completion; the release notes themselves state the truthful state.
+=======
+## Session wiring-stable-release (2026-12-02) — Batch B complete: the UI side wired to real data everywhere
+
+- **T12 (UI):** neededBytes now comes from the ENGINE (new getResultsStats IPC: exact count+bytes
+  over the real node index — replaced the volume-wide-average × row-count estimate, off by orders
+  of magnitude on heterogeneous trees); recovery-page sends all-mode `excludeIds` (REAL DEFECT
+  FIXED: the engine previously dropped UI exclusions — recover-all restored "excluded" files;
+  RecoverySelection::All gained exclude_ids, honored by BOTH selection resolution and stats,
+  bridge-tested); onRecoveryProgress cleanup now calls unsubscribe_recovery_progress (was a
+  no-op — channel sinks lived for the job's lifetime); destination placeholder = the remembered
+  last real destination (localStorage) instead of an invented "D:\Recovered Files".
+- **T10 (UI):** the window close guard — onCloseRequested (browser dev: beforeunload): first
+  close warns (scan keeps running), second within 5s stops the scan honestly (cancel IPC) and
+  closes. Scan HUD sector ticker uses the target volume's REAL sectorSize (was /512 hardcoded —
+  wrong on 4Kn; unknown hides the ticker rather than fabricating numbers).
+- **T11 (UI):** smart-select now walks the FULL filtered set via engine-sorted confidence pages
+  (was: only the loaded viewport rows — silently incomplete), capped 10,000 with an honest
+  capped toast; selected-bytes from engine stats (was: sum over loaded pages only); raw-tree
+  empty state says the deep-scan truth instead of a generic empty.
+- **T13:** repair page rewritten — the fabricated queue face (sample umar0 files, invented save
+  path, instant "repaired" Repair-All) REMOVED, replaced by the truthful "file repair is not
+  available in this release" panel; the REAL volume-repair workbench (engine dry-run findings,
+  consent-gated apply, undo log) stays. Lost-partition page rewritten — canned
+  RESCUE_DISK_SPECS + the fake "Smart Partition Scan Completed" step REMOVED; real device
+  cards (engine enumeration) + real detected volumes per disk + a real whole-disk scan CTA +
+  the honest deep-scan-deferred note.
+- **T14/M-060:** query-client refetchOnWindowFocus=true in real mode (devices can disconnect);
+  **T9-1 verification closed:** the MockConnector was IN the production bundle after the
+  runtime-detection flip — now production builds alias the simulator to a throwing stub
+  (vite.config mock-exclusion; build:mock --mode mock for e2e/dev preview, cross-platform).
+  Verified: prod build 0 mock markers, mock build includes it; Playwright webServer builds via
+  build:mock.
+- **T15-Rust (Batch B part):** arch rule A1 violations fixed (results-explorer + the sibling's
+  home-page connector imports moved to the query layer); 21 dead i18n keys purged (the sweep
+  test enforces zero-unused).
+- **Tests:** +4 vitest (connector stats: nodes/all/exclusions/wire-shape — mock parity), 2
+  surface tests rewritten to pin the truthful repair/lost-partition surfaces. 152/152 vitest,
+  206 Rust tests, fmt+clippy+arch-lint+prettier+tsc clean.
+>>>>>>> b58670c (feat(wiring/T10-T14): every UI surface real — Batch B (engine stats, exclusions honored, close guard, truthful repair/lost-partition, simulator excluded from release builds))

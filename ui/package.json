@@ -1,8 +1,8 @@
 {
   "name": "recovery-wizard-ui",
   "private": true,
-  "version": "1.0.0",
-  "description": "Recovery Wizard UI — Tauri 2 + React 19 + TypeScript (mock-connector driven, clean-room re-implementation)",
+  "version": "0.3.4",
+  "description": "Recovery Wizard UI \u2014 Tauri 2 + React 19 + TypeScript (mock-connector driven, clean-room re-implementation)",
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "engines": {
@@ -24,7 +24,8 @@
     "knip": "knip",
     "jscpd": "jscpd src --min-tokens 70 --reporters consoleFull --ignore \"src/theme/adopted/**\"",
     "bundle:check": "node scripts/bundle-check.mjs",
-    "visual:compare": "node scripts/visual-compare.mjs"
+    "visual:compare": "node scripts/visual-compare.mjs",
+    "build:mock": "vite build --mode mock"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "1.4.1",
