@@ -16,6 +16,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Pure parser for the 512-byte ATA SMART attribute table.
+pub mod ata;
+/// Pure parser for the 512-byte NVMe SMART/health log page.
+pub mod nvme_log;
+
 /// Storage transport of the device, as far as the providers could
 /// determine. Values map to the documented STORAGE_BUS_TYPE /
 /// MSFT_PhysicalDisk.BusType domains (worklog/REF-WMI-COUNTERS.md §2:
