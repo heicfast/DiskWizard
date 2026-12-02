@@ -16,6 +16,11 @@ pub mod state;
 
 pub use dto::*;
 pub use health::{get_smart_data, list_health_devices, HealthDeviceDto};
+// Engine types that legitimately cross the bridge (the shell's legacy
+// get_health adapter maps them); re-exported so src-tauri keeps its
+// design rule of depending only on diskwizard-ipc (src-tauri/Cargo.toml
+// note), never on diskwizard-core directly.
+pub use diskwizard_core::smart::{BusType, HealthStatus, SmartData};
 pub use results::RecoveryJobHandle;
 pub use state::{
     dry_run_repair, list_mount_points, open_path, system_free_bytes, AppState, ScanJobHandle,

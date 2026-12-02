@@ -11,7 +11,10 @@
 
 use diskwizard_ipc::dto::*;
 use diskwizard_ipc::results;
-use diskwizard_ipc::{AppState, IpcError, IpcResult, RecoveryProgressSink, ScanProgressSink};
+use diskwizard_ipc::{
+    AppState, BusType, HealthStatus, IpcError, IpcResult, RecoveryProgressSink, ScanProgressSink,
+    SmartData,
+};
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -365,15 +368,15 @@ pub fn get_health(
     Ok(DiskHealth {
         device_id: smart.device_id.clone(),
         status: match smart.health_status {
-            Some(diskwizard_core::smart::HealthStatus::Healthy) => "good".into(),
-            Some(diskwizard_core::smart::HealthStatus::Warning) => "caution".into(),
-            Some(diskwizard_core::smart::HealthStatus::Critical) => "bad".into(),
+            Some(HealthStatus::Healthy) => "good".into(),
+            Some(HealthStatus::Warning) => "caution".into(),
+            Some(HealthStatus::Critical) => "bad".into(),
             _ => "unknown".into(),
         },
         temperature_c: smart.temperature_c.map(f64::from),
         power_on_hours: smart.power_on_hours,
         disk_class: match smart.bus_type {
-            Some(diskwizard_core::smart::BusType::Nvme) => "ssd".into(),
+            Some(BusType::Nvme) => "ssd".into(),
             _ => "unknown".into(),
         },
         wear_percent: smart.wear_percent.map(f64::from),
