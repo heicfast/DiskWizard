@@ -84,6 +84,8 @@ pub fn run() {
             commands::subscribe_recovery_progress,
             commands::get_recovery_report,
             commands::get_health,
+            commands::get_smart_data,
+            commands::list_health_devices,
             commands::dry_run_repair,
             commands::apply_repair,
             commands::get_undo_log,

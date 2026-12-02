@@ -10,10 +10,12 @@
 //! sees comes from the real engine or an honest typed error.
 
 pub mod dto;
+pub mod health;
 pub mod results;
 pub mod state;
 
 pub use dto::*;
+pub use health::{get_smart_data, list_health_devices, HealthDeviceDto};
 pub use results::RecoveryJobHandle;
 pub use state::{
     dry_run_repair, list_mount_points, open_path, system_free_bytes, AppState, ScanJobHandle,

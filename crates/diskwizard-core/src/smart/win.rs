@@ -98,6 +98,14 @@ fn open_physical_drive(path: &str) -> Result<DriveHandle> {
     Ok(DriveHandle(handle))
 }
 
+/// Whether a physical-drive path opens at all (existence probe for the
+/// dispatch's "every disk appears" enumeration). A path that does not
+/// exist fails; access-denied counts as present (the elevation
+/// signature is classified upstream by the device registry).
+pub fn probe_opens(path: &str) -> bool {
+    open_physical_drive(path).is_ok()
+}
+
 /// Raw DeviceIoControl wrapper: fixed in/out buffers, `returned` length
 /// back. Errors carry the failing HRESULT immediately.
 fn ioctl(handle: HANDLE, code: u32, in_buf: Option<&[u8]>, out_buf: &mut [u8]) -> Result<usize> {

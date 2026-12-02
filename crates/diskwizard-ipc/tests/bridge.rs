@@ -578,3 +578,133 @@ fn junk_filter_and_priority_ordering() {
         last = Some((*cat, *rank));
     }
 }
+
+// ---- smart wire shapes -----------------------------------------------------
+
+#[test]
+fn smart_wire_shapes_match_the_ts_contract_exactly() {
+    // CONTRIBUTING rule 10: the exact camelCase spellings the TS adapter
+    // reads (health.ts / tauri-connector.ts). Pins: provenance map keys,
+    // HealthDeviceDto's nesting, and the unified model's field names.
+    let sd = diskwizard_core::smart::SmartData::unsupported(" PhysicalDrive0 ", "test reason");
+    let json = serde_json::to_value(&sd).unwrap();
+    let obj = json.as_object().unwrap();
+    for key in [
+        "deviceId",
+        "model",
+        "serial",
+        "firmware",
+        "busType",
+        "temperatureC",
+        "temperatureMaxC",
+        "wearPercent",
+        "powerOnHours",
+        "powerCycles",
+        "healthStatus",
+        "mediaErrors",
+        "readErrorsUncorrected",
+        "writeErrorsUncorrected",
+        "criticalWarning",
+        "availableSparePercent",
+        "dataUnitsRead",
+        "dataUnitsWritten",
+        "unsafeShutdowns",
+        "ataAttributes",
+        "nvmeHealthLog",
+        "wmiCounters",
+        "source",
+        "provenance",
+        "unsupportedReason",
+    ] {
+        assert!(obj.contains_key(key), "missing wire key {key}: {obj:?}");
+    }
+    assert_eq!(obj["healthStatus"], serde_json::json!("unknown"));
+    assert_eq!(obj["source"], serde_json::json!("composite"));
+    assert_eq!(obj["unsupportedReason"], serde_json::json!("test reason"));
+    // No snake_case leaks on the wire.
+    assert!(!obj.contains_key("device_id"));
+
+    // A populated NVMe shape round-trips through the SmartDataDto alias
+    // with sensors and counters spelled exactly as the TS types expect.
+    let attr = diskwizard_core::smart::AtaAttribute {
+        id: 194,
+        flags: 0x22,
+        current: Some(65),
+        worst: Some(45),
+        threshold: None,
+        raw: 33,
+        raw_bytes: [33, 0, 0, 0, 0, 0],
+        name: Some("Temperature".into()),
+    };
+    let mut populated = sd.clone();
+    populated.temperature_c = Some(33);
+    populated.ata_attributes = Some(vec![attr]);
+    let json = serde_json::to_value(&populated).unwrap();
+    let attr0 = &json["ataAttributes"][0];
+    assert_eq!(attr0["id"], serde_json::json!(194));
+    assert_eq!(attr0["current"], serde_json::json!(65));
+    assert_eq!(attr0["worst"], serde_json::json!(45));
+    assert_eq!(attr0["threshold"], serde_json::json!(null));
+    assert_eq!(attr0["raw"], serde_json::json!(33));
+    assert_eq!(attr0["rawBytes"], serde_json::json!([33, 0, 0, 0, 0, 0]));
+    assert_eq!(attr0["name"], serde_json::json!("Temperature"));
+
+    // HealthDeviceDto nests { device, smart } camelCase.
+    let state =
+        AppState::new(std::env::temp_dir().join(format!("dw-ipc-smart-{}", std::process::id())));
+    let devices = state.list_devices().unwrap();
+    let hd = diskwizard_ipc::HealthDeviceDto {
+        device: devices.into_iter().next().unwrap_or_else(|| Device {
+            id: "none".into(),
+            kind: "internal".into(),
+            model: "m".into(),
+            label: "l".into(),
+            serial: String::new(),
+            capacity: Capacity {
+                total_bytes: 1,
+                used_bytes: 0,
+                free_bytes: 1,
+            },
+            status: "ok".into(),
+            volumes: vec![],
+            can_scan_whole_disk: true,
+        }),
+        smart: sd,
+    };
+    let json = serde_json::to_value(&hd).unwrap();
+    assert!(json["device"].is_object());
+    assert!(json["smart"].is_object());
+    assert!(json["smart"]["deviceId"].is_string());
+}
+
+#[test]
+fn list_health_devices_is_honest_on_linux_and_reports_unknown_devices() {
+    // On Linux the engine truthfully has no SMART surface: the command
+    // succeeds with devices whose smart is the all-None unsupported
+    // state (registry devices still appear; nothing is fabricated).
+    let dir = std::env::temp_dir().join(format!("dw-ipc-hlth-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (img, _m) = diskwizard_testkit::seed::write_seed(&dir).unwrap();
+    let state = Arc::new(AppState::new(dir.join("sessions")));
+    state.register_image(&img).unwrap();
+
+    let out = diskwizard_ipc::list_health_devices(&state).unwrap();
+    assert!(!out.is_empty(), "registered devices must appear");
+    for hd in &out {
+        // The image device has no SMART data: every telemetry field is
+        // None, status Unknown, and the reason is the honest one.
+        let s = &hd.smart;
+        assert_eq!(
+            s.health_status,
+            Some(diskwizard_core::smart::HealthStatus::Unknown)
+        );
+        assert!(s.temperature_c.is_none());
+        assert!(s.power_on_hours.is_none());
+        assert!(s.unsupported_reason.is_some());
+    }
+
+    // Unknown device id -> typed device-gone.
+    let err = diskwizard_ipc::get_smart_data(&state, "nope").unwrap_err();
+    assert_eq!(err.code, "device-gone");
+}

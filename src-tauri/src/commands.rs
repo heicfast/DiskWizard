@@ -304,16 +304,90 @@ pub fn get_recovery_report(
 // ---- health / repair ------------------------------------------------------
 
 #[tauri::command]
+pub fn get_smart_data(
+    state: State<'_, Arc<AppState>>,
+    device_id: String,
+) -> Result<SmartData, AppError> {
+    // The unified SMART model (SMART-PLAN §5): real IOCTL/WMI data with
+    // per-field provenance, or a truthful all-None state with
+    // unsupported_reason — never fabricated values.
+    ipr(diskwizard_ipc::get_smart_data(&state, &device_id))
+}
+
+#[tauri::command]
+pub fn list_health_devices(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<HealthDeviceDto>, AppError> {
+    // Every physical disk with its current SMART data (fields may be
+    // None); unsupported drives appear with their truthful reason.
+    ipr(diskwizard_ipc::list_health_devices(&state))
+}
+
+#[tauri::command]
 pub fn get_health(
-    _state: State<'_, Arc<AppState>>,
-    _device_id: String,
+    state: State<'_, Arc<AppState>>,
+    device_id: String,
 ) -> Result<DiskHealth, AppError> {
-    // SMART is explicitly deferred (docs/ROADMAP.md) — the typed error the UI
-    // renders as a terminal diagnostic, never fabricated attributes.
-    Err(AppError::from(IpcError::new(
-        "health-unavailable",
-        "S.M.A.R.T. reading is not part of the engine yet (docs/ROADMAP.md)",
-    )))
+    // Legacy-shape adapter over the real subsystem (same data the
+    // get_smart_data surface returns, mapped into the original
+    // DiskHealth contract fields). Attributes come from the ATA table
+    // when present; NVMe-only drives truthfully show an empty attribute
+    // list with their real telemetry in the scalar fields.
+    let smart = ipr(diskwizard_ipc::get_smart_data(&state, &device_id))?;
+    let attributes = smart
+        .ata_attributes
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| SmartAttribute {
+            id: u32::from(a.id),
+            name: a.name.unwrap_or_else(|| format!("Attribute {:03}", a.id)),
+            current: a.current.map(u32::from),
+            worst: a.worst.map(u32::from),
+            threshold: a.threshold.map(u32::from),
+            raw: a.raw,
+            // Status per attribute: the engine reports raw values
+            // truthfully; per-attribute ok/failing is derived ONLY from
+            // the documented damage counters (5/197/198), everything
+            // else is 'unknown' — never a guessed green.
+            status: match a.id {
+                5 | 197 | 198 => {
+                    if a.raw > 0 {
+                        "failing".into()
+                    } else {
+                        "ok".into()
+                    }
+                }
+                _ => "unknown".into(),
+            },
+        })
+        .collect();
+    Ok(DiskHealth {
+        device_id: smart.device_id.clone(),
+        status: match smart.health_status {
+            Some(diskwizard_core::smart::HealthStatus::Healthy) => "good".into(),
+            Some(diskwizard_core::smart::HealthStatus::Warning) => "caution".into(),
+            Some(diskwizard_core::smart::HealthStatus::Critical) => "bad".into(),
+            _ => "unknown".into(),
+        },
+        temperature_c: smart.temperature_c.map(f64::from),
+        power_on_hours: smart.power_on_hours,
+        disk_class: match smart.bus_type {
+            Some(diskwizard_core::smart::BusType::Nvme) => "ssd".into(),
+            _ => "unknown".into(),
+        },
+        wear_percent: smart.wear_percent.map(f64::from),
+        trim_enabled: None, // no truthful source yet — never guessed
+        reallocated_sectors: smart
+            .ata_attributes
+            .as_ref()
+            .and_then(|attrs| attrs.iter().find(|a| a.id == 5).map(|a| a.raw)),
+        pending_sectors: smart
+            .ata_attributes
+            .as_ref()
+            .and_then(|attrs| attrs.iter().find(|a| a.id == 197).map(|a| a.raw)),
+        attributes,
+    })
 }
 
 #[tauri::command]

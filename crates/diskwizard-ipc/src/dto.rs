@@ -335,6 +335,12 @@ pub struct DiskHealth {
     pub attributes: Vec<SmartAttribute>,
 }
 
+/// The unified SMART model crossing the wire (SMART-PLAN §5). This is a
+/// serde-native re-export of the core type: the core model already
+/// serializes camelCase with per-field provenance, so the bridge passes
+/// it through unchanged — no field copying, no drift.
+pub type SmartDataDto = diskwizard_core::smart::SmartData;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepairFinding {
