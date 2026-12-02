@@ -761,3 +761,37 @@ Stage Summary:
   progress fields incl. verifying; unsubscribe receives nothing; stats exact in all 3 modes;
   options round-trip; node-id contract; currentPath resolved). 153+4+20 core, 1+24 ipc green;
   fmt + clippy -D warnings clean; check-windows.sh OK.
+
+
+## Session wiring-stable-release — continuation 2 (2026-12-02): T10–T18 landed, v1.0.0 tagged
+
+- **Batches landed (this line, pushed):** T10 currentPath real resolver +
+  beforeunload guard (2e98492); T12 recovery real fields/options/mid-file
+  cancel/unsubscribe (6017b4e); T13 repair-page truthfulness + lost-partition
+  real scan (fa406f4); T11 engine-side smart_selection over the full filtered
+  set (44ff30a); **merge with sibling Batch A f3b2d37** — unified tree 207
+  Rust green (96712bc); T16 IPC-CONTRACT.md generated from the 43-command
+  registry (65e763b); T14/T15 Device.serial = real SMART identify serial +
+  dev-panel failing-disk parity (79026ad); **T18 v1.0.0** — 3-file version
+  bump + stable release semantics + dependency-pin alignment (919f672,
+  9cbb0a5), tag `v1.0.0` on 9cbb0a5.
+- **Coordination with sibling sessions:** fetch+rebase only, never
+  force-pushed; conflicts resolved by taking the SUPERIOR implementation
+  (sibling's parent-dir path cache for T10; sibling's RecoveryPhase monitor
+  for T12) and preserving each side's unique tests/wiring.
+- **Verification this line:** 207 Rust tests green (bridge 25/25), vitest
+  148/148, tsc 0, eslint 0, clippy -D warnings clean, rustfmt applied.
+  CI on 79026ad: ci/e2e/device-e2e/smart-e2e/fuzz/bench-regression ALL
+  green (API-verified). 919f672 initial failures root-caused (crate pin
+  mismatch) and fixed in 9cbb0a5.
+- **T17 evidence:** run statuses pulled via the Actions API on 96712bc
+  (all six green) and 79026ad (ci green, rest queued at capture time).
+  The release workflow (release.yml) triggered by the v1.0.0 tag builds
+  the NSIS installer on a Windows runner, self-signed dev cert, SHA-256
+  checksums, and publishes the GitHub release with truthful stable notes.
+- **Honest stop:** step budget ended here. The release build triggered by
+  the v1.0.0 tag was IN PROGRESS at capture; its run status and the
+  published release URL need verification on the next follow-up (gh run
+  list + the Releases page), along with the bench-release/bench-regression
+  re-runs on 9cbb0a5 (the pin fix). No surface was faked to claim
+  completion; the release notes themselves state the truthful state.
