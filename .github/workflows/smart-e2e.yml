@@ -32,9 +32,10 @@ jobs:
         run: cargo test -p diskwizard-core --lib smart -- --nocapture
       - name: smartctl cross-check (independent tool, best effort)
         # choco smartmontools on a CI runner is best-effort: when it
-        # fails to install, the unavailability is recorded and the run
-        # stays green — the PowerShell ground truth above is the primary
-        # cross-check.
+        # fails, the unavailability is recorded and the run stays green
+        # (continue-on-error) — the PowerShell ground truth above is the
+        # primary cross-check.
+        continue-on-error: true
         run: |
           choco install --no-progress -y smartmontools 2>&1 | Tee-Object -FilePath dw-smart-results\smartctl-install.log
           if (Get-Command smartctl -ErrorAction SilentlyContinue) {

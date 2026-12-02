@@ -254,7 +254,11 @@ fn query_geometry(
     }
     // SAFETY: the IOCTL contract fills DISK_GEOMETRY_EX first in the output
     // buffer and `returned` covers it — reading a POD prefix.
-    let geo: DISK_GEOMETRY_EX = unsafe { *(geo_buf.as_ptr() as *const DISK_GEOMETRY_EX) };
+    // read_unaligned: geo_buf is a byte array (u8-aligned); DISK_GEOMETRY_EX
+    // needs 8-byte alignment on MSVC — a plain deref trips the debug
+    // misaligned-deref abort (CI 46831592534).
+    let geo: DISK_GEOMETRY_EX =
+        unsafe { geo_buf.as_ptr().cast::<DISK_GEOMETRY_EX>().read_unaligned() };
     let sector = geo.Geometry.BytesPerSector;
     // STORAGE_PROPERTY_QUERY: PropertyId u32 + QueryType u32 +
     // AdditionalParameters [u8; 1] — 9 bytes, padded to 12 as the C
@@ -287,8 +291,11 @@ fn query_geometry(
     if q.is_ok() && r2 as usize >= std::mem::size_of::<STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR>() {
         // SAFETY: the IOCTL contract fills the descriptor first in the
         // output buffer; r2 confirms it fits — copying a POD.
-        let desc: STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR =
-            unsafe { *(out.as_ptr() as *const STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR) };
+        let desc: STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR = unsafe {
+            out.as_ptr()
+                .cast::<STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR>()
+                .read_unaligned()
+        };
         physical = desc.BytesPerPhysicalSector;
     } else if let Err(e) = q {
         // The physical-sector query failing is survivable (physical
