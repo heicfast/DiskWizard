@@ -540,50 +540,20 @@ fn bitmap_loads_from_unnamed_data_real_volume_shape() {
     // device-e2e run 46596436834 — `ClusterBitmap::load` rejected the real
     // phase-1 volume's record 6; TSK's loader likewise takes the $Bitmap
     // record's $DATA, REF-FORENSIC.md §2.5 `ntfs_load_bmap` @
-    // ntfs.c:3287-3303). Patch the seeded record 6's typed 0xB0 attribute
-    // into an unnamed $DATA — the attribute layout is identical apart from
-    // the type word — and the bitmap must load and keep grading deleted
-    // files (the real-volume parity the device-e2e surgical-delete guard
-    // depends on: `scan output carries no $Bitmap data locations`).
+    // ntfs.c:3287-3303; the carrier fix confirmed on hardware by run
+    // 46796720820). The fixture now builds record 6 in this shape NATIVELY
+    // (mkntfs's record-6 builder and the kernel ntfs3 reader agree: the
+    // $Bitmap inode's unnamed $DATA stream), and the bitmap must load and
+    // keep grading deleted files (the real-volume parity the device-e2e
+    // surgical-delete guard depends on: `scan output carries no $Bitmap
+    // data locations`).
     let specs_local = vec![
         SeedFile::new("photo.jpg", 2500, false),
         SeedFile::new("gone.doc", 2000, false).deleted(),
     ];
     let seeded = build(&specs_local);
-    let mut image = seeded.image.clone();
-    let rs = seeded.record_size as usize;
-    let off = |rec: u64| (seeded.mft_lcn * 512) as usize + rec as usize * rs;
-    // Record 6's attribute sequence is $SI, $FILE_NAME, then the typed
-    // 0xB0 bitmap attribute. Walk from attributes_offset (record +20) and
-    // rewrite the first attribute whose type word is 0xB0 into 0x80.
-    let rec6 = off(6);
-    let attrs_off = u16::from_le_bytes([image[rec6 + 20], image[rec6 + 21]]) as usize;
-    let mut off_in_rec = attrs_off;
-    let mut patched = false;
-    loop {
-        let at = rec6 + off_in_rec;
-        let attr_type =
-            u32::from_le_bytes([image[at], image[at + 1], image[at + 2], image[at + 3]]);
-        if attr_type == 0xFFFF_FFFF {
-            break;
-        }
-        let attr_len =
-            u32::from_le_bytes([image[at + 4], image[at + 5], image[at + 6], image[at + 7]])
-                as usize;
-        if attr_type == 0xB0 {
-            // Type word 0xB0 → 0x80 ($DATA): the real-volume carrier.
-            image[at..at + 4].copy_from_slice(&0x80u32.to_le_bytes());
-            patched = true;
-            break;
-        }
-        off_in_rec += attr_len;
-    }
-    assert!(
-        patched,
-        "the seeded record 6 must carry the typed 0xB0 attribute to patch"
-    );
     let img = temp_path("bitmap-data-shape").join("image.raw");
-    std::fs::write(&img, &image).unwrap();
+    std::fs::write(&img, &seeded.image).unwrap();
     let dev = Arc::new(ImageDevice::open(&img).unwrap());
     let volume = NtfsVolume::open(dev).unwrap();
     let control = scan::ScanControl::new();
@@ -599,11 +569,158 @@ fn bitmap_loads_from_unnamed_data_real_volume_shape() {
     let gone = nodes.iter().find(|n| n.name == "gone.doc").unwrap();
     assert_eq!(gone.confidence, scan::Confidence::High);
     // Direct load check: the bitmap's data locations are non-empty (the
-    // device-e2e guard requires at least one segment).
+    // device-e2e guard requires at least one segment) and the $MFT's own
+    // clusters are allocated.
     let bitmap = diskwizard_core::ntfs::bitmap::ClusterBitmap::load(&volume).unwrap();
     assert!(
         !bitmap.data_locations().is_empty(),
         "the $DATA-carrier bitmap must report its on-disk data locations"
     );
+    assert!(bitmap.allocated_count() > 0);
+    assert!(bitmap.is_allocated(seeded.mft_lcn).unwrap());
     assert!(summary.corrupt == 0, "{summary:?}");
+}
+
+/// Walk one record's attribute chain and return the offset of the first
+/// attribute of `attr_type` (type u32 @ +0, length u32 @ +4, chain from the
+/// record's attributes_offset at +20).
+fn find_record_attribute(image: &[u8], record_offset: usize, attr_type: u32) -> usize {
+    let attrs_off =
+        u16::from_le_bytes([image[record_offset + 20], image[record_offset + 21]]) as usize;
+    let mut off = record_offset + attrs_off;
+    loop {
+        let t = u32::from_le_bytes([image[off], image[off + 1], image[off + 2], image[off + 3]]);
+        assert_ne!(t, 0xFFFF_FFFF, "attribute {attr_type:#x} not found");
+        let len = u32::from_le_bytes([
+            image[off + 4],
+            image[off + 5],
+            image[off + 6],
+            image[off + 7],
+        ]) as usize;
+        if t == attr_type {
+            return off;
+        }
+        off += len;
+    }
+}
+
+#[test]
+fn bitmap_loads_legacy_typed_attribute_form() {
+    // The loader also accepts the typed 0xB0 ($BITMAP) encoding for record
+    // 6's data — a legacy/alternate form (no real formatter writes it in
+    // record 6; kept so the loader is form-tolerant): patch the fixture's
+    // native $DATA carrier back into the typed form.
+    let specs_local = vec![SeedFile::new("photo.jpg", 2500, false)];
+    let seeded = build(&specs_local);
+    let mut image = seeded.image.clone();
+    let rs = seeded.record_size as usize;
+    let rec6 = (seeded.mft_lcn * 512) as usize + 6 * rs;
+    let attr = find_record_attribute(&image, rec6, 0x80);
+    image[attr..attr + 4].copy_from_slice(&0xB0u32.to_le_bytes());
+    let img = temp_path("bitmap-legacy-form").join("image.raw");
+    std::fs::write(&img, &image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let bitmap = diskwizard_core::ntfs::bitmap::ClusterBitmap::load(&volume).unwrap();
+    assert!(!bitmap.data_locations().is_empty());
+    assert!(bitmap.is_allocated(seeded.mft_lcn).unwrap());
+}
+
+#[test]
+fn bitmap_structural_fallback_when_record6_name_is_corrupt() {
+    // The pre-T9 load surface preserved: when record 6 carries no name
+    // signals (a damaged $FILE_NAME) the name test and the name scan both
+    // fail, and the loader still finds $Bitmap STRUCTURALLY — record 6's
+    // bitmap-sized unnamed non-resident data attribute (docs/PARITY-DELTAS.md
+    // D18).
+    let specs_local = vec![SeedFile::new("photo.jpg", 2500, false)];
+    let seeded = build(&specs_local);
+    let mut image = seeded.image.clone();
+    let rs = seeded.record_size as usize;
+    let rec6 = (seeded.mft_lcn * 512) as usize + 6 * rs;
+    // Corrupt the $FILE_NAME's name: "$Bitmap" -> "XBitmap". The name is
+    // UTF-16 at resident-content offset 0x42 of the 0x30 attribute; patching
+    // its first unit removes the name signal while the record stays
+    // structurally valid.
+    let fn_attr = find_record_attribute(&image, rec6, 0x30);
+    let content_off = u16::from_le_bytes([image[fn_attr + 20], image[fn_attr + 21]]) as usize;
+    let name_off = fn_attr + content_off + 0x42;
+    assert_eq!(&image[name_off..name_off + 4], b"$\0B\0");
+    image[name_off..name_off + 2].copy_from_slice(b"X\0");
+    let img = temp_path("bitmap-structural").join("image.raw");
+    std::fs::write(&img, &image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let bitmap = diskwizard_core::ntfs::bitmap::ClusterBitmap::load(&volume).unwrap();
+    assert!(!bitmap.data_locations().is_empty());
+    assert!(bitmap.is_allocated(seeded.mft_lcn).unwrap());
+}
+
+#[test]
+fn recycle_bin_subtree_stays_in_results() {
+    // The recycle-bin family the reference surfaces through its dedicated
+    // recycle flow (FUN_18002e5b0 @ :37388-37403 recycle-folder names,
+    // FUN_180044490 @ :53987 the S- SID pattern, fat-exfat-engine-internals
+    // :39 the $I/$R pair): $RECYCLE.BIN is hidden+system AND '$'-prefixed —
+    // without the exemption the ported listing filters (:21186-21189) drop
+    // the whole subtree and recycle recovery disappears (device-e2e run
+    // 46594623153: 'not-found-in-recycle'; confirmed as the remaining
+    // failure layer by run 46796720820). The family stays reachable;
+    // "System Volume Information" (hidden+system, plain name) stays filtered.
+    let specs_local = vec![
+        SeedFile::new("photo.jpg", 2500, false),
+        SeedFile::new("gone.doc", 2000, false).deleted(),
+    ];
+    let seeded = diskwizard_testkit::build_with_recycle_bin(&specs_local);
+    let img = temp_path("recycle-family").join("image.raw");
+    std::fs::write(&img, &seeded.image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    assert_eq!(summary.corrupt, 0, "{summary:?}");
+    let (entries, _stats) = scan::build_paths(nodes);
+    let path_of = |name: &str| {
+        entries
+            .iter()
+            .find(|e| e.node.name == name)
+            .map(|e| e.path.clone())
+    };
+    let sid = "S-1-5-21-100-200-300-1000";
+    assert_eq!(path_of("$RECYCLE.BIN").as_deref(), Some("$RECYCLE.BIN"));
+    assert_eq!(
+        path_of(sid).as_deref(),
+        Some("$RECYCLE.BIN/S-1-5-21-100-200-300-1000")
+    );
+    assert_eq!(
+        path_of("$RKRNLBY1.jpg").as_deref(),
+        Some("$RECYCLE.BIN/S-1-5-21-100-200-300-1000/$RKRNLBY1.jpg")
+    );
+    assert_eq!(
+        path_of("$IKRNLBY1.jpg").as_deref(),
+        Some("$RECYCLE.BIN/S-1-5-21-100-200-300-1000/$IKRNLBY1.jpg")
+    );
+    assert_eq!(
+        path_of("desktop.ini").as_deref(),
+        Some("$RECYCLE.BIN/S-1-5-21-100-200-300-1000/desktop.ini")
+    );
+    // The non-recycle control group stays filtered.
+    assert_eq!(path_of("System Volume Information"), None);
+    // The $R twin is live and byte-identically recoverable.
+    let twin = entries
+        .iter()
+        .find(|e| e.node.name == "$RKRNLBY1.jpg")
+        .unwrap();
+    assert!(!twin.node.deleted);
+    let dest = temp_path("recycle-family").join("out");
+    std::fs::create_dir_all(&dest).unwrap();
+    let outcome = recover::recover_file(&volume, &twin.node, &dest, Some(&img)).unwrap();
+    let expected = diskwizard_testkit::content_bytes(twin.node.record, twin.node.size as usize);
+    assert!(outcome.verified);
+    assert_eq!(outcome.sha256, hex::encode(Sha256::digest(&expected)));
 }

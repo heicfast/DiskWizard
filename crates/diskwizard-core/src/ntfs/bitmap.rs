@@ -3,12 +3,16 @@
 //! NTFSSearchDLL FUN_18001acc0 @ decompile :21190-21263) and honest
 //! confidence grading.
 
-use super::attribute::{AttrData, ATTR_BITMAP, ATTR_DATA};
+use super::attribute::{AttrData, Attribute, ATTR_BITMAP, ATTR_DATA};
 use super::runlist::DataRun;
 use super::{NtfsVolume, BITMAP_RECORD};
 use crate::error::{Error, Result};
 
 const MAX_BITMAP_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The loaded cluster bits plus the volume-absolute (offset, length) of
+/// every non-sparse data segment actually read.
+type CarrierBits = (Vec<u8>, Vec<(u64, u64)>);
 
 pub struct ClusterBitmap {
     bits: Vec<u8>,
@@ -18,13 +22,24 @@ pub struct ClusterBitmap {
 }
 
 impl ClusterBitmap {
+    /// Three-stage location, most-cited first:
+    ///
+    /// 1. record 6 passing the reference's two-signal name test — the fast
+    ///    path on every healthy volume;
+    /// 2. the bounded MFT name scan (survives a renumbered or swapped MFT);
+    /// 3. record 6 STRUCTURALLY: a bitmap-sized unnamed non-resident data
+    ///    carrier, name signals not required.
+    ///
+    /// Stage 3 preserves the pre-T9 load surface (record 6 by number) for
+    /// volumes whose record 6 lacks the name signals — the corpus documents
+    /// the name test in its volume-verify phase but not how the bitmap BUILD
+    /// locates the record (CNTFSBuildVolumeBitmap's loop is doc-only —
+    /// REF-NTFS §5), so the record-6-by-number surface is kept as the last
+    /// fallback (docs/PARITY-DELTAS.md D18).
     pub fn load(volume: &NtfsVolume) -> Result<Self> {
-        // Reference locates $Bitmap BY NAME ([SD] FUN_1800410e0 @ decompile
-        // :52049-52074 → FUN_180040d70 @ :51895-51940: hidden+system flags
-        // plus the $FILE_NAME "$Bitmap" — survives a damaged or renumbered
-        // MFT). Record 6 is the fast path on every healthy volume; when it is
-        // not $Bitmap, fall back to a bounded name scan over the MFT.
-        Self::from_record(volume, BITMAP_RECORD).or_else(|_| Self::scan_for_named_bitmap(volume))
+        Self::from_record(volume, BITMAP_RECORD)
+            .or_else(|_| Self::scan_for_named_bitmap(volume))
+            .or_else(|_| Self::from_record_structural(volume, BITMAP_RECORD))
     }
 
     fn scan_for_named_bitmap(volume: &NtfsVolume) -> Result<Self> {
@@ -40,6 +55,40 @@ impl ClusterBitmap {
             "no hidden+system $Bitmap record found in the MFT",
             0,
         ))
+    }
+
+    /// The pre-T9 load surface: record 6 by number, no name signals — the
+    /// bitmap is recognized by its data carrier alone (unnamed, non-resident,
+    /// 0x80 or 0xB0) with a size bound that keeps a foreign record from
+    /// masquerading as $Bitmap (docs/PARITY-DELTAS.md D18).
+    fn from_record_structural(volume: &NtfsVolume, record_no: u64) -> Result<Self> {
+        let mut buf = Vec::new();
+        volume
+            .mft
+            .read_record_with_mirr(&*volume.device, record_no, &mut buf)?;
+        super::record::validate_and_fixup(&mut buf, volume.boot.bytes_per_sector)?;
+        let hdr = super::record::parse_header(&buf)?;
+        let attrs = super::attribute::iterate(
+            &buf,
+            hdr.attributes_offset as usize,
+            hdr.used_size as usize,
+        )?;
+        let total_clusters = volume.boot.total_sectors / volume.boot.sectors_per_cluster as u64;
+        let needed = total_clusters
+            .checked_add(7)
+            .ok_or_else(|| Error::device("cluster count overflow", 0))?
+            / 8;
+        // ceil(clusters/8) rounded up to at most two clusters of formatter
+        // slack — a real $Bitmap's carrier real_size lands inside this on
+        // every formatter (Windows: exactly needed; mkntfs: exactly needed).
+        let cs = volume.cluster_size();
+        let bounds = (needed, needed + 2 * cs);
+        let (bits, data_locations) =
+            Self::carriers_bits(volume, &buf, &attrs, needed, Some(bounds))?;
+        Ok(Self {
+            bits,
+            data_locations,
+        })
     }
 
     fn from_record(volume: &NtfsVolume, record_no: u64) -> Result<Self> {
@@ -65,25 +114,54 @@ impl ClusterBitmap {
         if needed > MAX_BITMAP_BYTES {
             return Err(Error::Limit("volume $Bitmap exceeds engine bound"));
         }
+        let (bits, data_locations) = Self::carriers_bits(volume, &buf, &attrs, needed, None)?;
+        Ok(Self {
+            bits,
+            data_locations,
+        })
+    }
+
+    /// Read the cluster bits out of a record's unnamed non-resident data
+    /// carriers. Real NTFS stores $Bitmap's cluster bits in the record's
+    /// UNNAMED $DATA (0x80) — the shape every real Windows volume carries
+    /// (verified on the real-volume device-e2e run 46596436834; TSK's
+    /// loader likewise walks the $Bitmap record for its $DATA,
+    /// REF-FORENSIC.md §2.5 `ntfs_load_bmap` @ ntfs.c:3287-3303; mkntfs's
+    /// record-6 builder and the kernel ntfs3 reader agree — the $Bitmap
+    /// inode's unnamed $DATA stream). A typed 0xB0 bitmap attribute is
+    /// accepted as well — the $I30-style typed carrier of indexed-attribute
+    /// views. Either shape loads; the first matching unnamed non-resident
+    /// carrier wins. `bounds`, when given, is the acceptable (min, max)
+    /// real_size of the carrier (the structural record-6 path's
+    /// plausibility gate).
+    fn carriers_bits(
+        volume: &NtfsVolume,
+        buf: &[u8],
+        attrs: &[Attribute],
+        needed: u64,
+        bounds: Option<(u64, u64)>,
+    ) -> Result<CarrierBits> {
+        if needed > MAX_BITMAP_BYTES {
+            return Err(Error::Limit("volume $Bitmap exceeds engine bound"));
+        }
         let mut bits = vec![0u8; needed as usize];
         let mut data_locations = Vec::new();
-        // Real NTFS stores $Bitmap's cluster bits in the record's UNNAMED
-        // $DATA (0x80) — the shape every real Windows volume carries
-        // (verified on the real-volume device-e2e run 46596436834; TSK's
-        // loader likewise walks the $Bitmap record for its $DATA,
-        // REF-FORENSIC.md §2.5 `ntfs_load_bmap` @ ntfs.c:3287-3303). A typed
-        // 0xB0 bitmap attribute is accepted as well — the $I30-style typed
-        // carrier of indexed-attribute views and this product's synthetic
-        // fixtures. Either shape loads; the first matching unnamed
-        // non-resident carrier wins.
         let carriers = [
             (ATTR_BITMAP, "typed 0xB0 bitmap attribute"),
             (ATTR_DATA, "unnamed $DATA (real-volume shape)"),
         ];
         for (carrier_type, _carrier_label) in carriers {
-            for a in &attrs {
+            for a in attrs {
                 if a.attr_type == carrier_type && a.is_unnamed() {
                     if let AttrData::NonResident(n) = &a.data {
+                        if let Some((lo, hi)) = bounds {
+                            if n.real_size < lo || n.real_size > hi {
+                                return Err(Error::parse(
+                                    "record 6 data carrier is not bitmap-sized",
+                                    0,
+                                ));
+                            }
+                        }
                         let runs = super::runlist::decode(
                             &buf[n.runlist_offset..n.runlist_offset + n.runlist_len],
                         )?;
@@ -106,10 +184,7 @@ impl ClusterBitmap {
                             }
                             filled += want as u64;
                         }
-                        return Ok(Self {
-                            bits,
-                            data_locations,
-                        });
+                        return Ok((bits, data_locations));
                     }
                 }
             }

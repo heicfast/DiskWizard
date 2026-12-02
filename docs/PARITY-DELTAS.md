@@ -200,3 +200,62 @@
   suppression, not subtree removal. Product ports it at the results-query
   layer (filter_matches): junk folder/file nodes never appear in results;
   children keep their own paths. Recorded so the granularity is explicit.
+
+## D18 — $Bitmap structural record-6 fallback + native-shape fixture (Task 13 continuation; PRESERVE)
+
+- D15 widened the carrier type; the name test (FUN_180040d70 @ :51895-51940)
+  remains the ONLY locator, and run 46796720820 confirmed real record 6 does
+  carry the name signals. But a volume whose record 6 has a damaged
+  $FILE_NAME (name signal gone) would lose the bitmap entirely: the name
+  test fails, and the name scan (also name-gated) finds nothing — a failure
+  mode the pre-T9 load (record 6 by number) did not have.
+- Product: load() gains a third, STRUCTURAL fallback — record 6 by number,
+  no name signals, recognized by a bitmap-sized (real_size within
+  ceil(clusters/8) + at most two clusters of slack) unnamed non-resident
+  carrier; the pre-T9 working surface, preserved (the corpus does not
+  document the BUILD's locator — only the verify-phase name test — so the
+  product's pre-port surface stays as the last resort). The carrier walk
+  was extracted into carriers_bits shared by both paths.
+- The testkit fixture now builds record 6 in the real shape NATIVELY
+  (unnamed $DATA; corroborated by mkntfs's record-6 builder
+  insert_non_resident_attr_in_mft_record(m, AT_DATA, …) and the kernel
+  ntfs3 reader — the $Bitmap inode's unnamed $DATA stream,
+  fs/ntfs3/super.c ntfs_iget5+NAME_BITMAP), instead of the typed 0xB0 that
+  only ever validated against itself. Tests: the legacy typed form is
+  covered by byte-patching the fixture back to 0xB0
+  (bitmap_loads_legacy_typed_attribute_form); the structural fallback by
+  corrupting record 6's $FILE_NAME name
+  (bitmap_structural_fallback_when_record6_name_is_corrupt).
+
+## D19 — The recycle-bin family exemption from the listing filters (Task 13 continuation; DIVERGENCE)
+
+- The reference's walk-side listing filters are unconditional
+  (FUN_18001acc0 @ :21186-21189: props flags & 4, NULL name, name[0] ==
+  '$'), and the corpus documents a SEPARATE recycle surface: recycle-folder
+  recognition (FUN_18002e5b0 @ :37388-37403: directories named Recycler /
+  Recycled / $Recycle.Bin / $RECYCLE.BI0, case-insensitive), the SID-pattern
+  test (FUN_180044490 @ :53987: names ≥ 4 bytes starting S-/s-), the recycle
+  list partitioner (FUN_1800369e0 @ :43544), and the dedicated UI flow
+  (IRecycleBinNode2UI → CRecycleBinRecoveryController, including the $I/$R
+  info/restore pair — fat-exfat-engine-internals.md:39). How recycle records
+  survive the walk's filters to reach that surface is NOT documented (the
+  bridge is a corpus gap).
+- The T7 port applied the filters without a bridge: $RECYCLE.BIN
+  (hidden+system AND '$'-prefixed on every real volume) and its $I/$R twins
+  ('$'-prefixed) vanished from results — device-e2e run 46594623153
+  ('not-found-in-recycle' on the recycle expectation), the first red of the
+  143f466..8a385a6 chain, and the remaining failure layer after D15's
+  carrier fix was confirmed (run 46796720820).
+- Product: the recycle family — the four recycle-folder literals (directory,
+  case-insensitive), S--prefixed names (≥ 4 bytes), and $I/$R twin FILES —
+  is exempt from the listing filters and stays reachable in results.
+  Everything else is filtered per the reference; "System Volume
+  Information" (hidden+system, plain name) is the fixture's control group
+  (build_with_recycle_bin: $RECYCLE.BIN/SID/$R+$I/desktop.ini; the $R twin
+  byte-identically recoverable).
+- Delta: documented divergence — the corpus documents both endpoints (the
+  unconditional filters and the recycle surface) but not the bridge between
+  them; the port bridges with the minimal exemption that preserves the
+  product's recycle recovery surface. A dedicated recycle-flow port ($I
+  parsing, original-path restoration, the reference's recycle result group)
+  is a separate roadmap item.

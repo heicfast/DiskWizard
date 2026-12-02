@@ -209,6 +209,43 @@ pub fn quick_scan(
     Ok(summary)
 }
 
+/// The recycle-folder names the reference recognizes, byte-exact and
+/// case-insensitive (NTFSSearchDLL FUN_18002e5b0 @ decompile :37388-37403:
+/// `_stricmp` against all four, directories only). "$RECYCLE.BI0" is
+/// byte-exact in the decompile — the reference's corrupted-name variant —
+/// and is preserved like the "$Tops" literal.
+pub const RECYCLE_FOLDER_NAMES: [&str; 4] =
+    ["Recycler", "Recycled", "$Recycle.Bin", "$RECYCLE.BI0"];
+
+/// True when a record belongs to the recycle-bin family the reference
+/// surfaces through its dedicated recycle flow: a directory named as one of
+/// the recycle folders, a `S-`-prefixed SID subfolder (FUN_180044490 @
+/// :53987: names of at least four bytes whose first two are `S-`/`s-`), or a
+/// `$I`/`$R` info/restore twin FILE (the pair the recycle flow restores —
+/// "IRecycleBinNode2UI surfaces recycle-bin items … including the
+/// $I…/$R… info/restore", fat-exfat-engine-internals.md:39).
+///
+/// The reference's walk-side filters are unconditional (:21186-21189) and the
+/// corpus does not document how recycle records reach the dedicated recycle
+/// surface — this engine bridges that gap by exempting the family from the
+/// listing filters (docs/PARITY-DELTAS.md D19), keeping recycle content
+/// reachable in results (the recycle recovery surface). Metafile directories
+/// ("$RmMetadata", "$Repair"…) stay filtered: the twin branch is
+/// file-scoped.
+pub fn is_recycle_family_name(name: &str, is_directory: bool) -> bool {
+    if is_directory
+        && RECYCLE_FOLDER_NAMES
+            .iter()
+            .any(|f| name.eq_ignore_ascii_case(f))
+    {
+        return true;
+    }
+    if name.len() >= 4 && (name.starts_with("S-") || name.starts_with("s-")) {
+        return true;
+    }
+    !is_directory && (name.starts_with("$R") || name.starts_with("$I"))
+}
+
 /// Viability of a deleted record's data (the reference's listing gate).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Viability {
@@ -372,11 +409,13 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
     // (UNRESOLVED — worklog/PORT-MATRIX.md §5.11) — the product's existing
     // surface keeps it as the tree's structural root.
     let si_flags = metafiles::standard_information_flags(buf, &attrs);
-    let filtered = best.name.starts_with('$')
-        || (metafiles::is_metafile_name(&best.name)
-            && si_flags
-                .is_some_and(|f| f & metafiles::SI_FLAG_METAFILE == metafiles::SI_FLAG_METAFILE))
-        || (n != ROOT_RECORD && si_flags.is_some_and(|f| f & metafiles::SI_FLAG_SYSTEM != 0));
+    let filtered = !is_recycle_family_name(&best.name, hdr.is_directory)
+        && (best.name.starts_with('$')
+            || (metafiles::is_metafile_name(&best.name)
+                && si_flags.is_some_and(|f| {
+                    f & metafiles::SI_FLAG_METAFILE == metafiles::SI_FLAG_METAFILE
+                }))
+            || (n != ROOT_RECORD && si_flags.is_some_and(|f| f & metafiles::SI_FLAG_SYSTEM != 0)));
     if filtered {
         return RecordOutcome::Contentless;
     }

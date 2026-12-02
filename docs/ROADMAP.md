@@ -117,16 +117,14 @@ input is already extracted and cited in the Phase-0 sheets):
    "Reconstructed" (beyond the synthetic root) are not documented. Needs the
    deep-scan/lost-MFT walker (ROADMAP item 1) + the USN backfill chain
    (REF-NTFS §7) first.
-2. **T15 — FilterFolder junk filter + PriorityDisplayType ordering**: the
-   verbatim lists (FolderName/FileName/FatFilterName, the 5-tier
-   Picture/Video/Document/Audio/Archive alias table) live in
-   worklog/REF-SIGNATURES.md §6/§5.4 — a data port + results-layer filter
-   integration (ipc results.rs).
-3. **T16 — FileFilter.xml category classifier**: the 1,481-extension
-   membership in 8 categories (Graphic 320, Document 432, Email 19, Audio
-   281, Video 217, Archive 219, Bookmarks 1) — verbatim in
-   worklog/REF-SIGNATURES.md §5.3; a generated data table replacing
-   classify::category's hand-rolled table.
+2. **T15 — FilterFolder junk filter + PriorityDisplayType ordering**: DONE
+   @ 5857c2d (the parallel continuation session) — the verbatim lists ported
+   (is_junk_folder/is_junk_file, priority_rank), junk suppression wired into
+   the results query (filter_matches); PARITY-DELTAS D16/D17.
+3. **T16 — FileFilter.xml category classifier**: DONE @ 5857c2d — the
+   1,481-extension membership in 8 categories is the generated table behind
+   classify::category, verified against the mechanically generated census
+   (membership_matches_the_corpus_census).
 4. **T17 — signature registry + grammar validators**: the raw_signs.json
    139-entry model (header/tail hex, confidence, min/max — REF-SIGNATURES
    §1, full table), the dual magic registries (u32 4CC 70 keys + u16 LE 39
@@ -136,6 +134,21 @@ input is already extracted and cited in the Phase-0 sheets):
    DRWUI deep-pass device/fs probes are UNRESOLVED (PORT-MATRIX §5.5); the
    up-only re-grade + same-type-parent propagation are preview-time
    behaviors (PARITY-DELTAS D7/D8).
-6. **USN journal backfill chain, deep scan, other filesystems, carving,
+6. **Dedicated recycle-bin flow (the reference's recycle result group)**:
+   the corpus documents the endpoints — recycle-folder recognition
+   (FUN_18002e5b0 @ :37388-37403), the SID/twin tests (FUN_180044490 @
+   :53987), the recycle list partitioner (FUN_1800369e0 @ :43544), and the
+   dedicated UI flow (IRecycleBinNode2UI → CRecycleBinRecoveryController,
+   "$I…/$R… info/restore" — fat-exfat-engine-internals.md:39) — but not the
+   collection mechanics. Scope: a recycle group in the results layer built
+   from the recycle-family nodes (already reachable via the filter
+   exemption, PARITY-DELTAS D19), $I-record parsing to restore ORIGINAL
+   paths for recycled files (the Vista+ 544-byte $I format: version,
+   file size, deletion time, original path UTF-16), and the $R-twin mapping
+   the e2e matcher already models. Deferred as its own coherent unit — the
+   results layer it lands in now exists (the T15/T16 filtering work @
+   5857c2d); the corpus does not document the collection mechanics, so the
+   port needs its own extraction pass first.
+7. **USN journal backfill chain, deep scan, other filesystems, carving,
    imaging/VSS**: unchanged ROADMAP deferrals; precise scope in
    worklog/PORT-MATRIX.md §4.

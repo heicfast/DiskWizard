@@ -270,20 +270,6 @@ fn attr_nonres_data_at(
     out
 }
 
-/// $Bitmap data must use attribute type 0xB0 ($BITMAP), not $DATA — the
-/// engine's ClusterBitmap looks for the typed attribute.
-fn attr_nonres_bitmap(
-    runs: &[(u64, u64)],
-    allocated: u64,
-    real: u64,
-    init: u64,
-    id: u16,
-) -> Vec<u8> {
-    let mut a = attr_nonres_data(runs, allocated, real, init, id);
-    a[0..4].copy_from_slice(&0xB0u32.to_le_bytes()); // $BITMAP, not $DATA
-    a
-}
-
 /// Assemble one MFT record with the given attributes, then apply the USA
 /// fixup (USN at the tail of each 512-byte sector, originals in the USA).
 /// The base-record reference defaults to 0 (a base record).
@@ -344,7 +330,18 @@ fn boot_sector(total_sectors: u64, mft_lcn: u64, mirr_lcn: u64) -> Vec<u8> {
 }
 
 pub fn build(files: &[SeedFile]) -> SeededImage {
-    build_impl(files, None)
+    build_impl(files, None, false)
+}
+
+/// Seeded image that also models the post-recycle state of a real Windows
+/// volume: a hidden+system "$RECYCLE.BIN" directory (the reference's
+/// recycle-folder recognition, NTFSSearchDLL FUN_18002e5b0 @ decompile
+/// :37388-37403) holding an "S-1-5-…" SID subfolder with the "$R…"/"$I…"
+/// restore pair and a desktop.ini — the "$R…" twin carries real, recoverable
+/// content — plus a hidden+system "System Volume Information" directory as
+/// the filter's non-recycle control group (it must stay out of results).
+pub fn build_with_recycle_bin(files: &[SeedFile]) -> SeededImage {
+    build_impl(files, None, true)
 }
 
 /// Seeded image with a FRAGMENTED $MFT: records `0..fragment1_records` live
@@ -358,18 +355,23 @@ pub fn build(files: &[SeedFile]) -> SeededImage {
 /// the extension record must be reachable in fragment 1) and leave at least
 /// one file record in fragment 2.
 pub fn build_fragmented_mft(files: &[SeedFile], fragment1_records: u64) -> SeededImage {
-    build_impl(files, Some(fragment1_records))
+    build_impl(files, Some(fragment1_records), false)
 }
 
-fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage {
+fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool) -> SeededImage {
     const CS: u64 = 512;
     const RS: u64 = 1024;
     const SI_META: u32 = 0x06; // hidden|system — the metafile flag pair
     const SI_FILE: u32 = 0x20; // archive — regular files
+    const RECYCLE_RECORDS: u64 = 6; // $RECYCLE.BIN, SID, $R twin, $I twin, desktop.ini, SVI
     let extension_record: u64 = 7;
     let fragmented = fragment1_records.is_some();
+    assert!(
+        !recycle || !fragmented,
+        "the recycle-bin fixture is only built on the unfragmented form"
+    );
     let first_file_record = if fragmented { 8 } else { 7 };
-    let n_records = (first_file_record + files.len()) as u64;
+    let n_records = (first_file_record + files.len()) as u64 + RECYCLE_RECORDS * recycle as u64;
     let frag1_records = fragment1_records.unwrap_or(n_records);
     assert!(
         frag1_records > extension_record,
@@ -421,6 +423,13 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage
             next2 += second;
         }
     }
+    // The recycle fixture's $R restore twin: two clusters of real content,
+    // allocated after the seed data (recoverable like any live file).
+    let recycle_twin_runs: Option<Vec<(u64, u64)>> = recycle.then(|| {
+        let runs = vec![(next2, 2u64)];
+        next2 += 2;
+        runs
+    });
     let mft2_lcn = next2 + 4; // fragment 2 of the MFT, after the data area
     let total_clusters = mft2_lcn + frag2_clusters + 4; // slack
     assert!(
@@ -522,7 +531,14 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage
         &[
             attr_standard_information(SI_META, 3),
             attr_file_name("$Bitmap", 5, 1),
-            attr_nonres_bitmap(
+            // The real-Windows form: $Bitmap's cluster data is the record's
+            // unnamed non-resident $DATA (0x80) attribute — Windows, mkntfs
+            // (insert_non_resident_attr_in_mft_record(…, AT_DATA, …)) and the
+            // kernel ntfs3 reader (the $Bitmap inode's unnamed $DATA stream)
+            // all write/read this form. The typed 0xB0 encoding is a legacy
+            // alternate the loader still accepts (tested by byte-patching
+            // record 6's attribute type).
+            attr_nonres_data(
                 &[(bitmap_lcn, bitmap_clusters)],
                 bitmap_clusters * CS,
                 bitmap_len as u64,
@@ -600,6 +616,81 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage
         }
     }
 
+    // The recycle-bin fixture (see build_with_recycle_bin): the post-recycle
+    // state of a real Windows volume.
+    if recycle {
+        let recycle_rec = records.len() as u64;
+        let sid_rec = recycle_rec + 1;
+        let twin_rec = sid_rec + 1;
+        records.push(build_record(
+            1,
+            in_use_dir,
+            &[
+                attr_standard_information(SI_META, 3),
+                attr_file_name("$RECYCLE.BIN", 5, 1),
+            ],
+        ));
+        records.push(build_record(
+            1,
+            in_use_dir,
+            &[
+                attr_standard_information(SI_META, 3),
+                attr_file_name("S-1-5-21-100-200-300-1000", recycle_rec, 1),
+            ],
+        ));
+        // The $R restore twin: real, recoverable, non-resident content.
+        let twin_size = 1024u64;
+        let twin_content = content_bytes(twin_rec, twin_size as usize);
+        let twin_runs = recycle_twin_runs.clone().unwrap_or_default();
+        records.push(build_record(
+            (twin_rec + 1) as u16,
+            in_use,
+            &[
+                attr_standard_information(SI_FILE, 3),
+                attr_file_name("$RKRNLBY1.jpg", sid_rec, 1),
+                attr_nonres_data(&twin_runs, twin_size, twin_size, twin_size, 2),
+            ],
+        ));
+        // The $I info twin: resident (the Vista+ $I record is a small
+        // resident structure; the engine does not parse it yet).
+        let info_content = content_bytes(twin_rec + 1, 544);
+        records.push(build_record(
+            (twin_rec + 2) as u16,
+            in_use,
+            &[
+                attr_standard_information(SI_FILE, 3),
+                attr_file_name("$IKRNLBY1.jpg", sid_rec, 1),
+                attr_resident_data(&info_content, 2),
+            ],
+        ));
+        let ini_content = content_bytes(twin_rec + 2, 24);
+        records.push(build_record(
+            (twin_rec + 3) as u16,
+            in_use,
+            &[
+                attr_standard_information(SI_FILE, 3),
+                attr_file_name("desktop.ini", sid_rec, 1),
+                attr_resident_data(&ini_content, 2),
+            ],
+        ));
+        // The non-recycle control group: hidden+system, plain name — the
+        // filters must keep dropping it.
+        records.push(build_record(
+            1,
+            in_use_dir,
+            &[
+                attr_standard_information(SI_META, 3),
+                attr_file_name("System Volume Information", 5, 1),
+            ],
+        ));
+        // Write the twin's content at its run.
+        if let Some((twin_lcn, twin_clusters)) = twin_runs.first().copied() {
+            let off = (twin_lcn * CS) as usize;
+            let want = ((twin_clusters * CS) as usize).min(twin_content.len());
+            image[off..off + want].copy_from_slice(&twin_content[..want]);
+        }
+    }
+
     // Place MFT records: fragment 1 from mft_lcn, fragment 2 from mft2_lcn
     for (i, rec) in records.iter().enumerate() {
         let off = if (i as u64) < frag1_records {
@@ -630,6 +721,13 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>) -> SeededImage
         mark(&mut bits, c);
     }
     mark(&mut bits, bitmap_lcn);
+    if let Some(runs) = &recycle_twin_runs {
+        for (lcn, clusters) in runs {
+            for c in *lcn..lcn + clusters {
+                mark(&mut bits, c);
+            }
+        }
+    }
     for (i, f) in files.iter().enumerate() {
         if f.resident || f.size == 0 {
             continue;
