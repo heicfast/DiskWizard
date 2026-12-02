@@ -651,9 +651,16 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
                 attr_nonres_data(&twin_runs, twin_size, twin_size, twin_size, 2),
             ],
         ));
-        // The $I info twin: resident (the Vista+ $I record is a small
-        // resident structure; the engine does not parse it yet).
-        let info_content = content_bytes(twin_rec + 1, 544);
+        // The $I info twin: resident — the REAL $I stream shape the
+        // recycle flow parses (version-2 DWORD, the unread 20-byte
+        // size/FILETIME region, then the drive-absolute UTF-16 original
+        // path — FUN_1800365f0 @ decompile :43318-43483,
+        // RECYCLE-SEMANTICS Q1: the reference never reads +8/+0x10).
+        let mut info_content = 2u32.to_le_bytes().to_vec();
+        info_content.extend_from_slice(&[0u8; 20]);
+        for unit in "C:\\Users\\tester\\beach-sunset.jpg".encode_utf16() {
+            info_content.extend_from_slice(&unit.to_le_bytes());
+        }
         records.push(build_record(
             (twin_rec + 2) as u16,
             in_use,

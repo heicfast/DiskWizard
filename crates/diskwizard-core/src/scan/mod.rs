@@ -16,6 +16,8 @@ use crate::ntfs::metafiles;
 use crate::ntfs::record;
 use crate::ntfs::runlist::DataRun;
 use crate::ntfs::{NtfsVolume, ROOT_RECORD};
+
+pub mod recycle;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -45,6 +47,10 @@ pub struct FileNode {
     pub times: FileTimes,
     pub confidence: Confidence,
     pub category: String,
+    /// The recycle flow restored this node's original name from its `$I`
+    /// twin (the reference flags the restore twin `node+0x74 |= 4` —
+    /// FUN_1800365f0 @ decompile :43463/:43476, RECYCLE-SEMANTICS Q2).
+    pub recycled: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -462,6 +468,7 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
             times,
             confidence,
             category: classify::category(&best.name).to_string(),
+            recycled: false,
         }),
         live,
     )

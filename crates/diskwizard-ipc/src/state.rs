@@ -12,7 +12,7 @@ use diskwizard_core::partitions;
 use diskwizard_core::scan::{
     build_paths, quick_scan, FileNode, ScanCallbacks, ScanControl, ScanSummary,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -913,18 +913,55 @@ fn run_scan(
         let nodes = lock_writer(&job.nodes).clone();
         build_paths(nodes)
     };
+    // The dedicated recycle flow (scan/recycle.rs — the D19 follow-up):
+    // restore the original name onto each `$R` twin from its paired `$I`
+    // stream, then drop the consumed `$I` records (the reference's
+    // consuming dedup, FUN_1800362f0 @ decompile :43170).
+    let (entries, _rstats, consumed) =
+        diskwizard_core::scan::recycle::apply_recycle_flow(&ntfs, entries);
     {
         let mut paths = lock_writer(&job.paths);
         for e in &entries {
             paths.insert(e.node.record, e.path.clone());
         }
         let map = paths.clone();
+        let renamed: HashMap<u64, &diskwizard_core::scan::PathEntry> = entries
+            .iter()
+            .filter(|e| e.node.recycled)
+            .map(|e| (e.node.record, e))
+            .collect();
         // dtos and nodes are parallel vectors (same push order in the walk).
-        let nodes = lock_writer(&job.nodes);
+        let mut nodes = lock_writer(&job.nodes);
         let mut dtos = lock_writer(&job.dtos);
-        for (d, n) in dtos.iter_mut().zip(nodes.iter()) {
+        for (d, n) in dtos.iter_mut().zip(nodes.iter_mut()) {
             if let Some(path) = map.get(&n.record) {
                 d.path = Some(path.clone());
+            }
+            // The restored name lands on the $R twin's node + dto, with
+            // the recycle origin flagged (the reference's node+0x74 |= 4).
+            if let Some(e) = renamed.get(&n.record) {
+                n.name = e.node.name.clone();
+                d.name = e.node.name.clone();
+                d.attributes
+                    .insert("recycled".to_string(), "true".to_string());
+            }
+        }
+        if !consumed.is_empty() {
+            // Drop the consumed $I records (dtos + node store) and rebuild
+            // the id→position index over the surviving dtos.
+            let mut i = 0;
+            while i < dtos.len() {
+                if nodes.get(i).is_some_and(|n| consumed.contains(&n.record)) {
+                    dtos.remove(i);
+                    nodes.remove(i);
+                    continue;
+                }
+                i += 1;
+            }
+            let mut index = lock_writer(&job.index);
+            index.clear();
+            for (i, d) in dtos.iter().enumerate() {
+                index.insert(d.id.clone(), i);
             }
         }
     }

@@ -724,3 +724,70 @@ fn recycle_bin_subtree_stays_in_results() {
     assert!(outcome.verified);
     assert_eq!(outcome.sha256, hex::encode(Sha256::digest(&expected)));
 }
+
+#[test]
+fn recycle_flow_restores_original_names_and_consumes_the_i_twin() {
+    // The dedicated recycle flow (scan/recycle.rs — the D19 follow-up): the
+    // reference pairs the $R/$I twins (FUN_1800362f0 @ decompile :43170 —
+    // char[1] flipped I↔R, case-insensitive full remainder, first-match-wins
+    // CONSUMING), parses the $I stream (FUN_1800365f0 @ :43318-43483 —
+    // version {1,2}, the drive-absolute UTF-16 original path located by the
+    // ':'+'\\' forward gate + the backward last-backslash scan, the name
+    // after the last backslash), restores the original name onto the $R
+    // twin (node+0x74 |= 4 @ :43463), and drops the $I from the listing.
+    // The fixture's $I carries "C:\Users\tester\beach-sunset.jpg".
+    let specs_local = vec![SeedFile::new("photo.jpg", 2500, false)];
+    let seeded = diskwizard_testkit::build_with_recycle_bin(&specs_local);
+    let img = temp_path("recycle-flow").join("image.raw");
+    std::fs::write(&img, &seeded.image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    let (entries, _stats) = scan::build_paths(nodes);
+    let (entries, rstats, consumed) = scan::recycle::apply_recycle_flow(&volume, entries);
+    let sid = "S-1-5-21-100-200-300-1000";
+    // The partitioner listed the whole recycle subtree (5 descendants);
+    // one twin pair, one restore, one consumed $I.
+    assert_eq!(rstats.listed, 5);
+    assert_eq!(rstats.paired, 1);
+    assert_eq!(rstats.restored, 1);
+    assert_eq!(consumed.len(), 1);
+    // The $R twin now carries its ORIGINAL name + the recycled flag under
+    // the same recycle folder; the $I twin left the result set.
+    let twin = entries.iter().find(|e| e.node.recycled).unwrap();
+    assert_eq!(twin.node.name, "beach-sunset.jpg");
+    assert_eq!(twin.path, format!("$RECYCLE.BIN/{sid}/beach-sunset.jpg"));
+    assert!(!twin.node.deleted);
+    assert!(entries
+        .iter()
+        .all(|e| e.node.name != "$IKRNLBY1.jpg" && e.node.name != "$RKRNLBY1.jpg"));
+    // Everything else is untouched: the subtree skeleton, desktop.ini, the
+    // non-recycle spec file.
+    let path_of = |name: &str| {
+        entries
+            .iter()
+            .find(|e| e.node.name == name)
+            .map(|e| e.path.clone())
+    };
+    assert_eq!(path_of("$RECYCLE.BIN").as_deref(), Some("$RECYCLE.BIN"));
+    assert_eq!(path_of(sid), Some(format!("$RECYCLE.BIN/{sid}")));
+    assert_eq!(
+        path_of("desktop.ini"),
+        Some(format!("$RECYCLE.BIN/{sid}/desktop.ini"))
+    );
+    assert_eq!(path_of("photo.jpg").as_deref(), Some("photo.jpg"));
+    // The renamed twin still recovers byte-identically (the rename touches
+    // only the display name — the runs and content are the $R twin's own).
+    let dest = temp_path("recycle-flow").join("out");
+    std::fs::create_dir_all(&dest).unwrap();
+    let outcome = recover::recover_file(&volume, &twin.node, &dest, Some(&img)).unwrap();
+    let expected = diskwizard_testkit::content_bytes(twin.node.record, twin.node.size as usize);
+    assert!(outcome.verified);
+    assert_eq!(outcome.sha256, hex::encode(Sha256::digest(&expected)));
+}
