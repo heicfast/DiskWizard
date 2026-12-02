@@ -1,14 +1,24 @@
 /**
  * Connector factory — the ONLY place that decides which backend the UI talks to.
  *
- * Real first: inside the Tauri shell the UI ALWAYS talks the real Rust engine
- * (Tauri runtime ⇒ real adapter, unconditionally). Outside the shell, the real
- * adapter would throw on the first invoke, so the deterministic SIMULATOR is
- * used for browser dev/preview and unit tests — an explicitly labeled
- * simulator, never a silent default that fakes the engine.
- *
- * VITE_CONNECTOR=mock forces the simulator even inside the shell (dev-only
- * escape hatch; the release build never sets it).
+ * Real first, and in SHIPPED builds real unconditionally:
+ *   - Production build (import.meta.env.PROD) → the real engine bridge, no
+ *     exceptions. The decision must not depend on WHEN (or whether) the
+ *     webview's `__TAURI_INTERNALS__` becomes visible: v1.0.0 consulted the
+ *     runtime marker at module-evaluation time, and on machines where the
+ *     webview's init script had not run yet the app silently fell into the
+ *     dev simulator (fake disks, fake scan, fake results). v1.0.1 excluded
+ *     the simulator from the bundle, so the same late marker became a stub
+ *     throw — a blank window. A shipped build can no longer reach either
+ *     state: the mode is fixed at build time, and if the runtime marker is
+ *     somehow missing the typed errors from the real bridge surface instead
+ *     of simulated data.
+ *   - Dev inside the Tauri shell → real adapter.
+ *   - Dev in a plain browser → the deterministic, labeled SIMULATOR (the
+ *     real adapter cannot invoke there). Never a silent default that fakes
+ *     the engine: the dev panel labels it.
+ *   - VITE_CONNECTOR=mock → simulator even in a build that includes it
+ *     (`build:mock`, the e2e preview build). The release build never sets it.
  *
  * Components and views import from src/queries — never from here directly
  * (enforced by eslint boundaries + scripts/arch-lint.mjs).
@@ -22,12 +32,16 @@ import { isTauriRuntime } from '../lib/runtime';
 export type ConnectorMode = 'mock' | 'tauri';
 
 export function connectorMode(): ConnectorMode {
-  // Outside the Tauri shell the real adapter cannot invoke — the simulator
-  // is the only runnable backend there (dev preview + tests).
-  if (!isTauriRuntime()) return 'mock';
-  // Inside the shell: real engine, unless the dev-only mock override is set.
   const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
-  return v === 'mock' ? 'mock' : 'tauri';
+  // Explicit opt-in only (dev preview / the e2e mock build). A shipped build
+  // never sets it; the release env pins nothing.
+  if (v === 'mock') return 'mock';
+  if (v === 'tauri') return 'tauri';
+  // A shipped build talks the real engine, unconditionally — no runtime
+  // detection here (see the header: the marker's timing is not a contract).
+  if (import.meta.env.PROD) return 'tauri';
+  // Dev: inside the shell the real adapter; in a browser the labeled simulator.
+  return isTauriRuntime() ? 'tauri' : 'mock';
 }
 
 /**

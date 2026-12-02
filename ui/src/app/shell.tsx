@@ -157,6 +157,15 @@ export function WizardShell(): React.JSX.Element {
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const mainRef = React.useRef<HTMLElement | null>(null);
 
+  // SPA focus contract: after every route change focus lands on the main
+  // landmark (id="main-content", tabIndex={-1}) so keyboard and screen
+  // readers are moved into the new context instead of staying on the
+  // sidebar link that triggered the navigation. mainRef was previously
+  // attached but never focused — the contract was dead wiring.
+  React.useEffect(() => {
+    mainRef.current?.focus();
+  }, [location.pathname]);
+
   const inExplorerFlow =
     location.pathname.startsWith('/scan/') || location.pathname.startsWith('/results');
 

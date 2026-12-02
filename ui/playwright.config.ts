@@ -7,6 +7,9 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e',
+  // The shell-boot specs have their own config (playwright.shell.config.ts):
+  // they boot the PRODUCTION bundle on :4174, not this mock-mode server.
+  testIgnore: /shell/,
   timeout: 120_000,
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,

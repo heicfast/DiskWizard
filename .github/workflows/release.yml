@@ -6,11 +6,14 @@ permissions:
   contents: write
 jobs:
   windows-release:
-    # Stable release pipeline (v1.0.0): full workspace build on a real
-    # Windows runner, UI built with the REAL connector (VITE_CONNECTOR=tauri
-    # — no mock anywhere), NSIS installer, self-signed DEV certificate
-    # (truthfully labeled — no production signing identity exists), SHA-256
-    # checksums, GitHub release with truthful stable-release notes.
+    # Release pipeline: full workspace build on a real Windows runner, the
+    # UI built once via beforeBuildCommand (production mode — the real
+    # engine bridge selected at build time; the dev simulator is excluded
+    # from the bundle and verified absent), NSIS installer, self-signed DEV
+    # certificate (truthfully labeled — no production signing identity
+    # exists), SHA-256 checksums, GitHub release with truthful notes. The
+    # shell-boot gate in e2e.yml verifies the production bundle boots in a
+    # simulated Tauri shell on every push before a tag can ship.
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -22,8 +25,13 @@ jobs:
         with:
           node-version: 24
       - run: pnpm --dir ui install --frozen-lockfile
-      - run: $env:VITE_CONNECTOR='tauri'; pnpm --dir ui build
       - name: Build the NSIS installer
+        # The UI build happens inside `cargo tauri build` via
+        # beforeBuildCommand (pnpm --dir ../ui build) — ONE authoritative
+        # build of the exact artifact the shell embeds. The earlier separate
+        # pre-build step was removed: it produced a second copy the embedded
+        # bundle never used, and set an env var the runtime no longer reads
+        # (production selects the real connector at build time).
         run: cargo install tauri-cli --locked; cargo tauri build
       - name: Create a self-signed development signing certificate
         # DEVELOPMENT SIGNING ONLY — a self-signed cert created and used
@@ -71,43 +79,43 @@ jobs:
           # A dev release must never present as "Latest" — always prerelease.
           prerelease: true
           body: |
-            DiskWizard v1.0.1 — the v1.0.0 line completed and corrected.
+            DiskWizard v1.0.2 — the blank-window fix, and the gate that makes
+            it structurally impossible to ship again.
 
-            CORRECTIONS to v1.0.0 (surfaced by the wiring-merge audit,
-            docs/OPEN-ITEMS.md "v1.0.1 corrections"):
-            - v1.0.0's notes said "no mock, no simulated value ships". That
-              was NOT true of the 1.0.0 artifact: the (inert, unreachable
-              inside the shell) simulator code was still compiled into the
-              bundle. 1.0.1's production build EXCLUDES the simulator
-              module entirely (verified: zero simulator markers in the
-              shipped JS; `pnpm build:mock` exists only for dev preview
-              and the e2e server).
-            - Recover-all ignored the UI's per-row exclusions: the engine
-              dropped them at the IPC boundary, so "excluded" files were
-              still restored while the count subtracted them. Fixed:
-              excludeIds is honored by both the selection resolution and
-              the engine stats (bridge-tested).
+            WHY v1.0.1 showed a blank window (and v1.0.0 showed fake data):
+            the UI chose its backend by reading the webview's
+            `__TAURI_INTERNALS__` marker at module-load time. On machines
+            where the webview's init script had not run at that instant:
+            - v1.0.0 fell into the dev simulator — fake disks, fake scan,
+              fake results (the simulator was still compiled in then);
+            - v1.0.1 excluded the simulator from the bundle, so the same
+              late marker hit a stub that throws — the module graph died
+              before React mounted and the window stayed white.
+            The fix removes the dependency on that timing entirely: a
+            production build selects the REAL engine at BUILD time
+            (import.meta.env.PROD → real bridge, unconditionally). Runtime
+            detection now only serves `pnpm dev`.
 
-            Also in 1.0.1 (the merged wiring line):
-            - Smart select is engine-side: `smart_selection` ranks the FULL
-              filtered set (best file per name; deleted beats existing,
-              then confidence grade) — no client-side windowed heuristic.
-            - neededBytes and selected-bytes come from the engine
-              (`get_results_stats`: exact count + bytes over the real node
-              index) — never client estimates over loaded pages.
-            - Real recovery progress: currentFile, per-file byte progress,
-              the verifying phase, failed/skipped counts, measured ETA;
-              mid-file cancellation is honored (typed Cancelled on the
-              abort path; aborted attempts leave no temp files).
-            - Closing the window mid-scan: the first close warns, a second
-              within 5 s stops the scan honestly and exits.
-            - Scan HUD sector counts use the volume's real sector size.
-            - Sessions: .rsf v2 — the reference's record classes (volume
-              identity + partition context + boot snapshot), real
-              volume-label naming, and identity-verified volume re-attach
-              on resume (preview/recovery work after an app restart).
+            Hardening in 1.0.2:
+            - Boot watchdog: if the app ever fails to mount, the exact
+              errors are painted into the window (a visible diagnostic card)
+              instead of a white screen — a blank window is now impossible
+              by construction.
+            - Fonts are bundled (@fontsource/inter): the app makes ZERO
+              network requests at boot. The previous Google-Fonts
+              render-blocking stylesheet could white-screen the webview on
+              offline or firewalled machines.
+            - New CI gate (e2e workflow, every push): the exact production
+              bundle is booted in a simulated Tauri shell (a faithful
+              `__TAURI_INTERNALS__` harness) and must mount, invoke real
+              IPC (list_devices et al.), keep the watchdog silent, and show
+              a typed error card — never a blank, never simulator data —
+              when run outside the shell. Two new unit tests pin the
+              build-time mode decision (PROD + missing marker → real
+              engine).
 
-            What works (all real, CI-verified on Windows runners):
+            Everything real from 1.0.1 still holds (all CI-verified on
+            Windows runners):
             - Device list from real Windows enumeration (\\.\\PhysicalDriveN,
               partition table + NTFS boot probes) with real SMART serials.
             - Quick scans: real MFT walk with live progress (real paths,
@@ -115,14 +123,17 @@ jobs:
             - Results: paged/filtered/sorted queries over the real index;
               tree (path/type/raw); hex/text preview (256 KB cap — other
               types truthfully "preview not available").
-            - Recovery: byte-identical verified writes (SHA-256 per file).
-            - Sessions: .rsf v2 save/load/resume. Disk Health:
-              NVMe/ATA/WMI SMART with per-field provenance. Repair dry-run:
-              real findings; the repair page surfaces the engine's typed
-              verdicts verbatim.
-            - Built from ${{ github.sha }} on a real Windows runner; the
-              full workspace + UI build with the REAL connector and no
-              simulator code in the bundle.
+            - Recovery: byte-identical verified writes (SHA-256 per file);
+              real progress with per-file byte counts, verifying phase,
+              measured ETA, mid-file cancellation honored.
+            - Smart select is engine-side; neededBytes/selected-bytes from
+              the engine; recover-all honors per-row exclusions.
+            - Sessions: .rsf v2 with identity-verified volume re-attach.
+            - Disk Health: NVMe/ATA/WMI SMART with per-field provenance.
+            - Repair dry-run: real findings; the repair page surfaces the
+              engine's typed verdicts verbatim.
+            - The dev simulator is EXCLUDED from release builds (verified:
+              zero simulator markers in the shipped JS).
 
             Known limitations (truthful, see docs/OPEN-ITEMS.md):
             - Installer is signed with a SELF-SIGNED DEVELOPMENT certificate
