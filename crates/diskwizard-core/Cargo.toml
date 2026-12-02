@@ -28,6 +28,12 @@ windows = { version = "0.62.2", features = [
   "Win32_Storage_Nvme",
   "Win32_Storage_IscsiDisc",
 ] }
+# WMI reliability counters (worklog/REF-RUST-CRATES.md §d, verified
+# against the shipped 0.18.4 source): MIT OR Apache-2.0 (deny.toml clean),
+# windows >=0.59,<0.63 unifies with the pinned 0.62.2 (upstream
+# CI-tests 0.62.2), edition 2024 needs Rust >= 1.85 (repo pins 1.100.1).
+# COMLibrary is gone in 0.18.x — WMIConnection::with_namespace_path.
+wmi = "0.18.4"
 
 [dev-dependencies]
 diskwizard-testkit = { path = "../diskwizard-testkit", version = "0.1.0" }

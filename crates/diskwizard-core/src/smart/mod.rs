@@ -20,9 +20,14 @@ use std::collections::BTreeMap;
 pub mod ata;
 /// Pure parser for the 512-byte NVMe SMART/health log page.
 pub mod nvme_log;
+/// Hybrid dispatch, merge, and provenance assembly (pure logic).
+pub mod query;
 /// cfg(windows) Win32 providers (IOCTL call sites around the parsers).
 #[cfg(windows)]
 pub mod win;
+/// cfg(windows) WMI provider (reliability counters + disk identity).
+#[cfg(windows)]
+pub mod wmi;
 
 /// Storage transport of the device, as far as the providers could
 /// determine. Values map to the documented STORAGE_BUS_TYPE /
