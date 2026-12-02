@@ -532,3 +532,78 @@ fn bitmap_located_by_name_when_record6_is_not_bitmap() {
     assert_eq!(gone.confidence, scan::Confidence::High);
     assert!(summary.corrupt == 0, "{summary:?}");
 }
+
+#[test]
+fn bitmap_loads_from_unnamed_data_real_volume_shape() {
+    // Real-NTFS $Bitmap shape: the cluster bits live in the record's
+    // UNNAMED $DATA (0x80), not a typed 0xB0 attribute (real-volume
+    // device-e2e run 46596436834 — `ClusterBitmap::load` rejected the real
+    // phase-1 volume's record 6; TSK's loader likewise takes the $Bitmap
+    // record's $DATA, REF-FORENSIC.md §2.5 `ntfs_load_bmap` @
+    // ntfs.c:3287-3303). Patch the seeded record 6's typed 0xB0 attribute
+    // into an unnamed $DATA — the attribute layout is identical apart from
+    // the type word — and the bitmap must load and keep grading deleted
+    // files (the real-volume parity the device-e2e surgical-delete guard
+    // depends on: `scan output carries no $Bitmap data locations`).
+    let specs_local = vec![
+        SeedFile::new("photo.jpg", 2500, false),
+        SeedFile::new("gone.doc", 2000, false).deleted(),
+    ];
+    let seeded = build(&specs_local);
+    let mut image = seeded.image.clone();
+    let rs = seeded.record_size as usize;
+    let off = |rec: u64| (seeded.mft_lcn * 512) as usize + rec as usize * rs;
+    // Record 6's attribute sequence is $SI, $FILE_NAME, then the typed
+    // 0xB0 bitmap attribute. Walk from attributes_offset (record +20) and
+    // rewrite the first attribute whose type word is 0xB0 into 0x80.
+    let rec6 = off(6);
+    let attrs_off = u16::from_le_bytes([image[rec6 + 20], image[rec6 + 21]]) as usize;
+    let mut off_in_rec = attrs_off;
+    let mut patched = false;
+    loop {
+        let at = rec6 + off_in_rec;
+        let attr_type =
+            u32::from_le_bytes([image[at], image[at + 1], image[at + 2], image[at + 3]]);
+        if attr_type == 0xFFFF_FFFF {
+            break;
+        }
+        let attr_len =
+            u32::from_le_bytes([image[at + 4], image[at + 5], image[at + 6], image[at + 7]])
+                as usize;
+        if attr_type == 0xB0 {
+            // Type word 0xB0 → 0x80 ($DATA): the real-volume carrier.
+            image[at..at + 4].copy_from_slice(&0x80u32.to_le_bytes());
+            patched = true;
+            break;
+        }
+        off_in_rec += attr_len;
+    }
+    assert!(
+        patched,
+        "the seeded record 6 must carry the typed 0xB0 attribute to patch"
+    );
+    let img = temp_path("bitmap-data-shape").join("image.raw");
+    std::fs::write(&img, &image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let volume = NtfsVolume::open(dev).unwrap();
+    let control = scan::ScanControl::new();
+    let mut nodes = Vec::new();
+    let mut cb = scan::ScanCallbacks {
+        on_node: &mut |n: FileNode| nodes.push(n),
+        on_progress: &mut |_p| {},
+    };
+    let summary = scan::quick_scan(&volume, &control, &mut cb).unwrap();
+    // The deleted file is still graded against the loaded bitmap (High:
+    // its clusters are freed in $Bitmap) — proving the $DATA-carrier load,
+    // and the data locations are surfaced for the surgical-delete tooling.
+    let gone = nodes.iter().find(|n| n.name == "gone.doc").unwrap();
+    assert_eq!(gone.confidence, scan::Confidence::High);
+    // Direct load check: the bitmap's data locations are non-empty (the
+    // device-e2e guard requires at least one segment).
+    let bitmap = diskwizard_core::ntfs::bitmap::ClusterBitmap::load(&volume).unwrap();
+    assert!(
+        !bitmap.data_locations().is_empty(),
+        "the $DATA-carrier bitmap must report its on-disk data locations"
+    );
+    assert!(summary.corrupt == 0, "{summary:?}");
+}

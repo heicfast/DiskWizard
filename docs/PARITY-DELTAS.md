@@ -153,3 +153,26 @@
   attribute::iterate — a record with a corrupt name is rejected (torn),
   not listed under a garbage name. Previously the product silently skipped
   unparseable names and listed the record under the remaining ones.
+
+## D15 — $Bitmap data carrier: unnamed $DATA, not typed 0xB0 (T9 follow-up; real-volume parity fix)
+
+- The reference's $Bitmap loader is name-located (FUN_1800410e0 @ :52049-52074,
+  ported at T9) but the corpus's `CNTFSBuildVolumeBitmap` build loop is doc-only
+  (REF-NTFS §5, §11) — it does not document which attribute type carries the
+  cluster bits. The first port accepted only a typed 0xB0 carrier; real Windows
+  volumes store $Bitmap's bits in the record's **unnamed $DATA (0x80)** — proven
+  by device-e2e run 46596436834 (phase 1 failed `ClusterBitmap::load` on the
+  real 768 MB VHD while the synthetic selfcheck image passed), and corroborated
+  by TSK's loader (REF-FORENSIC.md §2.5 `ntfs_load_bmap` @ ntfs.c:3287-3303 —
+  walks the $Bitmap record for its $DATA) and the same shape in ntfs-recover
+  (REF-NTFS-DEEP.md, unnamed non-resident $DATA convention).
+- Fix: `from_record` accepts **either** carrier — typed 0xB0 (the $I30-style
+  typed carrier; kept: the synthetic fixtures and any index-typed view) or the
+  unnamed non-resident $DATA (the real-volume shape), first matching unnamed
+  attribute wins. Worklog CORE-STATE.md G39 flagged exactly this risk before
+  the port shipped.
+- Tests: `bitmap_loads_from_unnamed_data_real_volume_shape` (seeded_image.rs)
+  patches the seeded record 6's 0xB0 type word into 0x80 — the real-volume
+  layout — and requires the bitmap to load, grade the deleted file High, and
+  surface its on-disk data locations (the device-e2e surgical-delete guard
+  requires non-empty `bitmap_data`).

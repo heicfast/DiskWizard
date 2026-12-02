@@ -3,7 +3,7 @@
 //! NTFSSearchDLL FUN_18001acc0 @ decompile :21190-21263) and honest
 //! confidence grading.
 
-use super::attribute::{AttrData, ATTR_BITMAP};
+use super::attribute::{AttrData, ATTR_BITMAP, ATTR_DATA};
 use super::runlist::DataRun;
 use super::{NtfsVolume, BITMAP_RECORD};
 use crate::error::{Error, Result};
@@ -67,40 +67,56 @@ impl ClusterBitmap {
         }
         let mut bits = vec![0u8; needed as usize];
         let mut data_locations = Vec::new();
-        for a in &attrs {
-            if a.attr_type == ATTR_BITMAP && a.is_unnamed() {
-                if let AttrData::NonResident(n) = &a.data {
-                    let runs = super::runlist::decode(
-                        &buf[n.runlist_offset..n.runlist_offset + n.runlist_len],
-                    )?;
-                    let cs = volume.cluster_size();
-                    let mut filled = 0u64;
-                    for run in runs {
-                        if filled >= needed {
-                            break;
-                        }
-                        let want = (run.clusters * cs).min(needed - filled) as usize;
-                        match run.lcn {
-                            Some(lcn) => {
-                                volume.device.read_at(
-                                    lcn * cs,
-                                    &mut bits[filled as usize..filled as usize + want],
-                                )?;
-                                data_locations.push((lcn * cs, want as u64));
+        // Real NTFS stores $Bitmap's cluster bits in the record's UNNAMED
+        // $DATA (0x80) — the shape every real Windows volume carries
+        // (verified on the real-volume device-e2e run 46596436834; TSK's
+        // loader likewise walks the $Bitmap record for its $DATA,
+        // REF-FORENSIC.md §2.5 `ntfs_load_bmap` @ ntfs.c:3287-3303). A typed
+        // 0xB0 bitmap attribute is accepted as well — the $I30-style typed
+        // carrier of indexed-attribute views and this product's synthetic
+        // fixtures. Either shape loads; the first matching unnamed
+        // non-resident carrier wins.
+        let carriers = [
+            (ATTR_BITMAP, "typed 0xB0 bitmap attribute"),
+            (ATTR_DATA, "unnamed $DATA (real-volume shape)"),
+        ];
+        for (carrier_type, _carrier_label) in carriers {
+            for a in &attrs {
+                if a.attr_type == carrier_type && a.is_unnamed() {
+                    if let AttrData::NonResident(n) = &a.data {
+                        let runs = super::runlist::decode(
+                            &buf[n.runlist_offset..n.runlist_offset + n.runlist_len],
+                        )?;
+                        let cs = volume.cluster_size();
+                        let mut filled = 0u64;
+                        for run in runs {
+                            if filled >= needed {
+                                break;
                             }
-                            None => { /* sparse run: bits stay zero (free) */ }
+                            let want = (run.clusters * cs).min(needed - filled) as usize;
+                            match run.lcn {
+                                Some(lcn) => {
+                                    volume.device.read_at(
+                                        lcn * cs,
+                                        &mut bits[filled as usize..filled as usize + want],
+                                    )?;
+                                    data_locations.push((lcn * cs, want as u64));
+                                }
+                                None => { /* sparse run: bits stay zero (free) */ }
+                            }
+                            filled += want as u64;
                         }
-                        filled += want as u64;
+                        return Ok(Self {
+                            bits,
+                            data_locations,
+                        });
                     }
-                    return Ok(Self {
-                        bits,
-                        data_locations,
-                    });
                 }
             }
         }
         Err(Error::parse(
-            "record 6 has no non-resident unnamed $Bitmap",
+            "record is $Bitmap but carries no unnamed non-resident bitmap data \
+             (neither typed 0xB0 nor $DATA)",
             0,
         ))
     }
