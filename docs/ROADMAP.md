@@ -130,15 +130,18 @@ input is already extracted and cited in the Phase-0 sheets):
    1,481-extension membership in 8 categories is the generated table behind
    classify::category, verified against the mechanically generated census
    (membership_matches_the_corpus_census).
-4. **T17 — signature registry + grammar validators**: DONE @ this commit —
+4. **T17 — signature registry + grammar validators**: DONE @ e0a347b,
+   reconciled to the code-pinned scan-time semantics the same session
+   (T17-SEMANTICS @ 6e64e03) —
    `crates/diskwizard-core/src/signatures/` (the full 139-entry raw_signs
    registry machine-generated from the shipped JSON + loader/parse
    semantics + match surface; the dual magic registries u32 4CC + u16 LE
    with dispatch and the documented type-IDs; the 8 grammar validators);
    entry surface classify::sniff re-based on the registry dispatch.
-   PARITY-DELTAS D20-D23 record the interpretation boundaries and the
-   corpus docs' internal inconsistencies (u16 "39 vs 34 enumerated", u32
-   "70 vs 69 fully spelled", CUR key/bytes slip).
+   PARITY-DELTAS D20-D24 record the interpretation boundaries, the
+   doc-internal inconsistencies, and the code-pinned reconciliation
+   (D24: first-match-wins, KB gates, the pinned tail placement, the
+   4CC→u16→list order, the corrected validator details).
 5. **T11 middle-band probes + up-only re-grade + parent propagation**: the
    DRWUI deep-pass device/fs probes are UNRESOLVED (PORT-MATRIX §5.5); the
    up-only re-grade + same-type-parent propagation are preview-time

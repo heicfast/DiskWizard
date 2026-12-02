@@ -395,7 +395,7 @@
   describe; the observable checks match the documents, and nothing
   beyond the documented set is invented.
 
-## D23 — T17 signature-engine semantics: the code-pinned corrections (T17 continuation; CORRECTION of the pre-dig reading)
+## D24 — T17 signature-engine semantics: the code-pinned corrections (T17 continuation, e78b036; CORRECTION of the pre-dig reading)
 
 The T17 port (e0a347b) was written from REF-SIGNATURES.md's documented claims
 before worklog/T17-SEMANTICS.md (6e64e03) pinned the scan-time semantics in
@@ -430,3 +430,60 @@ order as open UNRESOLVED questions) are superseded by this entry's code-pinned
 answers. Remaining UNRESOLVED (T17-SEMANTICS §6): the 50-constant's origin,
 the `size = max<<10; if (max != 0) size = 0` intent, and the PDF
 version-digit window (the anchor is exactly `%PDF-`).
+
+## D25 — The T17 u16-table + validator reconciliation (T17 continuation, this commit; completes D24's audit surface)
+
+D24 (the sibling session's e78b036) corrected the raw_signs match semantics
+and the dispatch order; its worklog close-out left the remaining audit
+surface precise: "signatures/validate.rs + signatures/magic.rs table rows
+vs T17-SEMANTICS Q3/Q4". This entry is that reconciliation:
+
+- **The u16 table is the code-pinned one** (T17-SEMANTICS §3,
+  `FUN_180004320` @ G:2517-2913): 33 distinct keys / 34 registrations —
+  the sheet's own "32" header is an off-by-one against its 33-row
+  enumeration (the doc-level "39 entries" claim of raw-dual-registry §2
+  is doubly superseded; D21 amended). The corrected attributions port:
+  0x4D4D = RawSpeed::New3DSAnalyser (NOT TIFF — TIFF "MM\0\*" rides the
+  4CC key), 0x4449 = BruteForce::MP3Analyzer (not AIFF), 0x0000 =
+  BruteForce::MovAnalyzer (not a "fallback chain head"), 0x0100 = the
+  MS-Access CMDB/MDB pair, 0x3939 = BruteForce::CDXFAnalyser ("99" —
+  absent from the doc entirely), 0x2125 = a PDF-then-EPS chain, and NO
+  0xFFF8/0xFFF9 (the doc's FFF2-FFFF range was an erratum; the actual
+  F-block is FFF2-FFF7 + FFFA-FFFD + FFFE(×2) + FFFF).
+- **The validators** (T17-SEMANTICS §4, each [CODE]): the ZIP probe gate
+  joins the walk (version_needed u16@+8 ≤ 0x13 or == 0x62, G:18294); the
+  walk's LFH anchor bound is the code's name_len ∈ [1, 0x103] (the
+  (x−1) ≤ 0x102 form); the LFH advance's zip64 csize marker
+  (0xFFFFFFFF → 0) is now CODE-backed; the name-driven type refinements
+  port (0x49 DOCX / 0x4A XLSX / 0x4B PPTX via the CD-name literals and
+  the ≥5 "word" prefix; the "mimetype" ODF sniff 0x93/0x94/0x95);
+  **status 0xd is the Corel condition** (the first LFH name
+  "content/riffData.cdr" AND not OOXML-ish per FUN_180017c40's literal
+  list — the doc's "indexless zip" reading was an interpretation;
+  ZipKind replaces the port's ZipStatus); **the padding extension's
+  direction is INVERTED from the doc prose** (it starts only when the
+  u32 at sector−4 of the aligned block is non-zero, continues over
+  non-zero-tailed sectors, and breaks on the ALL-ZERO 4 dwords —
+  G:18458-18501); the PDF accept window is exactly "%PDF-" with NO
+  version-digit parse at the site (the doc's "%PDF-x.y version parse"
+  is UNRESOLVED beyond the dash byte — the port's version parser is
+  removed) plus the Adobe-Illustrator branch (type 5); HEIC's mif1
+  carries type **0x7D** (heic keeps 0x7C) behind the ftyp-box gate;
+  validate_mkv ports the pinned discrimination (the "webm" u32
+  searched at every byte offset of the first element's payload + the
+  Segment-element-ID equality at buf+header_len — the port's earlier
+  window-presence probe is superseded by the pinned positions) and the
+  size arithmetic (BE32@Segment+4 + 0xC + header_len − 5 for WebM);
+  WPG's 0x45 is the TYPE-ID written to result+0x18 (the census doc's
+  "→ size 0x45" misread the destination field); the JPEG walk's
+  accept range is markers 0xC0..=0xFE with every non-SOI marker reading
+  its BE length (the real-JPEG standalone/EOI/SOS special-casing
+  removed for the pinned loop shape).
+- D20's recorded interpretations are superseded by D24's code-pinned
+  answers and by this entry's validator corrections (D23's notes
+  likewise); D21/D22's doc-internal count notes stand as historical
+  record with the code's counts now the ground truth (33/34 u16; the
+  u32 table's 69 fully-spelled keys unchanged — the dig did not
+  re-enumerate the 4CC table).
+- The sniff surface (D22) is unaffected: the four labels resolve through
+  the same u32 registry dispatch.

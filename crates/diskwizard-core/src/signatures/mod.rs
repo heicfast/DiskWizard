@@ -43,9 +43,9 @@ pub mod validate;
 pub use magic::{dispatch_u16, dispatch_u32, Magic16, Magic32};
 pub use raw_signs::{identify as identify_by_signs, RawSign, RawSignEntry, SignMatch};
 pub use validate::{
-    validate_ebml, validate_heic, validate_jpeg, validate_pdf, validate_pst, validate_rar4,
-    validate_wpg, validate_zip, EbmlCheck, HeicCarve, JpegCheck, PdfCheck, PstCarve, Rar4Carve,
-    Sof0, ZipCarve, ZipStatus,
+    validate_ebml, validate_heic, validate_jpeg, validate_mkv, validate_pdf, validate_pst,
+    validate_rar4, validate_wpg, validate_zip, EbmlCheck, HeicCarve, JpegCheck, MkvCarve, PdfCheck,
+    PstCarve, Rar4Carve, Sof0, WpgCarve, ZipCarve, ZipKind,
 };
 
 /// Which identification layer produced a candidate.

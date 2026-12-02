@@ -541,40 +541,87 @@ pub static MAGIC_KEYS_32: &[Magic32] = &[
     },
 ];
 
-/// One u16 first-2-bytes registry binding (dual-registry §2).
+/// One u16 first-2-bytes registry binding — the COMPLETE table reproduced
+/// from the code (`FUN_180004320` @ G:2517-2913; T17-SEMANTICS §3): 33
+/// distinct keys, 34 registrations (0xFFFE carries a two-member chain).
+/// This supersedes the doc-level table (raw-dual-registry §2's "39
+/// entries" and its FFF2-FFFF range were errata): 0xFFF8/0xFFF9 are NOT
+/// registered, 0x3939 ("99") was missing from the doc, 0x4D4D is
+/// RawSpeed::New3DSAnalyser (NOT TIFF — TIFF "MM\0\*" rides the 4CC key),
+/// 0x4449 is BruteForce::MP3Analyzer (NOT AIFF), 0x0000 is the QuickTime
+/// MOV analyser (not a "fallback chain head"), 0x0100 is the MS-Access
+/// pair, and 0x2125 is a PDF-then-EPS chain. The sheet's own header count
+/// ("32 distinct keys") is off by one against its 33-row enumeration — the
+/// enumeration is ported (PARITY-DELTAS D21 amended).
 pub struct Magic16 {
     /// The registry key: the file's first 2 bytes read as a LE u16.
     pub key: u16,
     /// The on-disk magic bytes (the key's LE memory image).
     pub magic: &'static [u8],
-    /// The corpus's decoding of the key.
+    /// The code-verified analyser attribution (T17-SEMANTICS §3's table).
     pub format: &'static str,
-    /// The analyser chain where documented (dual-registry §2/§3).
+    /// The analyser chain as the code installs it.
     pub chain: &'static str,
-    /// The numeric type-ID where documented (dual-registry §3).
+    /// The numeric type-ID where documented.
     pub type_id: Option<u32>,
 }
 
-/// The u16 magic-key table — the 16 rows of dual-registry §2, with the two
-/// sync ranges expanded to individual keys (the reference registers each
-/// key as its own registry node). The doc's own "39 entries" header and
-/// "12 MPEG audio syncs" annotation do not reconcile with the enumerated
-/// rows (10 singles + 1 + 14 + 6 + 1 + 2 = 34) — the enumeration is
-/// ported; the claim is recorded in PARITY-DELTAS D21.
 pub static MAGIC_KEYS_16: &[Magic16] = &[
+    Magic16 {
+        key: 0x0000,
+        magic: b"\x00\x00",
+        format: "QuickTime MOV (zero-led magic)",
+        chain: "BruteForce::MovAnalyzer",
+        type_id: Some(TYPE_ID_MOV),
+    },
+    Magic16 {
+        key: 0x0100,
+        magic: b"\x00\x01",
+        format: "MS Access (Standard Jet DB)",
+        chain: "RawSpeed::CMDBAnalyser + FileMDBAnalyser",
+        type_id: Some(TYPE_ID_ACCESS),
+    },
     Magic16 {
         key: 0x2125,
         magic: b"%!",
-        format: "PostScript/EPS",
-        chain: "BruteForce::CEPSAnalyser",
+        format: "PDF-then-EPS chain (PS-style magic; real %PDF rides the 4CC key)",
+        chain: "BruteForce::PdfAnalyzer → BruteForce::CEPSAnalyser",
         type_id: Some(TYPE_ID_EPS),
+    },
+    Magic16 {
+        key: 0x213c,
+        magic: b"<!",
+        format: "HTML DOCTYPE/XML family",
+        chain: "RawSpeed::HTMLAnalyser",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0x3939,
+        magic: b"99",
+        format: "AutoCAD DXF",
+        chain: "BruteForce::CDXFAnalyser",
+        type_id: Some(TYPE_ID_DXF),
     },
     Magic16 {
         key: 0x4449,
         magic: b"ID",
-        format: "AIFF/IANA-family (decoding [INFERRED-partial])",
-        chain: "",
+        format: "MP3 (ID-led)",
+        chain: "BruteForce::MP3Analyzer",
         type_id: None,
+    },
+    Magic16 {
+        key: 0x483c,
+        magic: b"<H",
+        format: "HTML upper-tag family",
+        chain: "RawSpeed::HTMLAnalyser",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0x4c46,
+        magic: b"FL",
+        format: "FLV",
+        chain: "Brance::FLVAnalyser / FileFLVAnalyser",
+        type_id: Some(TYPE_ID_FLV),
     },
     Magic16 {
         key: 0x4d42,
@@ -586,8 +633,8 @@ pub static MAGIC_KEYS_16: &[Magic16] = &[
     Magic16 {
         key: 0x4d4d,
         magic: b"MM",
-        format: "TIFF big-endian",
-        chain: "BruteForce::TiffAnalyzer",
+        format: "Nintendo 3DS (New3DS)",
+        chain: "RawSpeed::New3DSAnalyser",
         type_id: None,
     },
     Magic16 {
@@ -598,31 +645,10 @@ pub static MAGIC_KEYS_16: &[Magic16] = &[
         type_id: Some(TYPE_ID_MNY),
     },
     Magic16 {
-        key: 0x4c46,
-        magic: b"FL",
-        format: "FLV",
-        chain: "Brance::FLVAnalyser / FileFLVAnalyser",
-        type_id: Some(TYPE_ID_FLV),
-    },
-    Magic16 {
         key: 0x683c,
         magic: b"<h",
         format: "HTML lower-tag family",
-        chain: "HTML chain",
-        type_id: None,
-    },
-    Magic16 {
-        key: 0x483c,
-        magic: b"<H",
-        format: "HTML upper-tag family",
-        chain: "HTML chain",
-        type_id: None,
-    },
-    Magic16 {
-        key: 0x213c,
-        magic: b"<!",
-        format: "HTML DOCTYPE/XML family",
-        chain: "HTML chain",
+        chain: "RawSpeed::HTMLAnalyser",
         type_id: None,
     },
     Magic16 {
@@ -633,6 +659,55 @@ pub static MAGIC_KEYS_16: &[Magic16] = &[
         type_id: Some(TYPE_ID_GZ),
     },
     Magic16 {
+        key: 0xf9ff,
+        magic: b"\xff\xf9",
+        format: "AAC ADTS (MPEG-2 audio extension sync)",
+        chain: "BruteForce::CADTSAnalyser",
+        type_id: Some(TYPE_ID_AAC_ADTS),
+    },
+    Magic16 {
+        key: 0xffe2,
+        magic: b"\xe2\xff",
+        format: "MPEG Layer I/II sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xffe3,
+        magic: b"\xe3\xff",
+        format: "MPEG Layer I/II sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xffe4,
+        magic: b"\xe4\xff",
+        format: "MPEG Layer I/II sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xffe5,
+        magic: b"\xe5\xff",
+        format: "MPEG Layer I/II sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xffe6,
+        magic: b"\xe6\xff",
+        format: "MPEG Layer I/II sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xffe7,
+        magic: b"\xe7\xff",
+        format: "MPEG Layer I/II sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
         key: 0xfff1,
         magic: b"\xf1\xff",
         format: "AAC ADTS (MPEG sync)",
@@ -640,33 +715,99 @@ pub static MAGIC_KEYS_16: &[Magic16] = &[
         type_id: Some(TYPE_ID_AAC_ADTS),
     },
     Magic16 {
-        key: 0xf9ff,
-        magic: b"\xff\xf9",
-        format: "MPEG-2 audio extension sync variant",
-        chain: "MPEG audio chain",
+        key: 0xfff2,
+        magic: b"\xf2\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
         type_id: None,
     },
     Magic16 {
-        key: 0x0100,
-        magic: b"\x00\x01",
-        format: "structure-code entry (decoding [INFERRED-partial])",
-        chain: "",
+        key: 0xfff3,
+        magic: b"\xf3\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
         type_id: None,
     },
     Magic16 {
-        key: 0x0000,
-        magic: b"\x00\x00",
-        format: "default/fallback chain head",
-        chain: "",
+        key: 0xfff4,
+        magic: b"\xf4\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfff5,
+        magic: b"\xf5\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfff6,
+        magic: b"\xf6\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfff7,
+        magic: b"\xf7\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfffa,
+        magic: b"\xfa\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfffb,
+        magic: b"\xfb\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfffc,
+        magic: b"\xfc\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfffd,
+        magic: b"\xfd\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xfffe,
+        magic: b"\xfe\xff",
+        format: "MPEG audio sync + UTF-16BE BOM HTML/XML (two-member chain)",
+        chain: "BruteForce::MP3Analyzer + RawSpeed::HTMLAnalyser",
+        type_id: None,
+    },
+    Magic16 {
+        key: 0xffff,
+        magic: b"\xff\xff",
+        format: "MPEG audio sync",
+        chain: "BruteForce::MP3Analyzer",
         type_id: None,
     },
 ];
 
-/// The 0xFFF2..0xFFFF MPEG audio sync range, expanded to individual keys
-/// (dual-registry §2 row: "MPEG audio layer family").
-const MPEG_SYNC_KEYS_HIGH: std::ops::RangeInclusive<u16> = 0xfff2..=0xffff;
-/// The 0xFFE2..0xFFE7 MPEG Layer I/II + MPEG-2 range (6 codes).
-const MPEG_SYNC_KEYS_LOW: std::ops::RangeInclusive<u16> = 0xffe2..=0xffe7;
+/// The u16 dispatch: the key for a candidate's first two bytes. The MPEG
+/// sync keys are enumerated rows (not ranges — 0xFFF8/0xFFF9 do not exist
+/// in the code's registrations). None when the first two bytes carry no
+/// u16 binding.
+pub fn dispatch_u16(first2: [u8; 2]) -> Option<&'static Magic16> {
+    let key = u16::from_le_bytes(first2);
+    MAGIC_KEYS_16.iter().find(|m| m.key == key)
+}
 
 /// Analyser numeric format/type IDs the corpus documents (dual-registry §3,
 /// granular-batch1 §5) — the `*(u32*)(obj+4)` assignments.
@@ -693,41 +834,6 @@ pub mod category_id {
     pub const AUDIO: u32 = 9;
     pub const OTHER: u32 = 0xB;
 }
-
-/// The u16 dispatch: the key for a candidate's first two bytes, resolved
-/// against the table (exact keys + the two sync ranges). None when the
-/// first two bytes carry no u16 binding.
-pub fn dispatch_u16(first2: [u8; 2]) -> Option<&'static Magic16> {
-    let key = u16::from_le_bytes(first2);
-    if let Some(hit) = MAGIC_KEYS_16.iter().find(|m| m.key == key) {
-        return Some(hit);
-    }
-    // The two MPEG sync ranges — the expanded family keys.
-    if MPEG_SYNC_KEYS_HIGH.contains(&key) {
-        return Some(&MAGIC16_MPEG_SYNC_HIGH);
-    }
-    if MPEG_SYNC_KEYS_LOW.contains(&key) {
-        return Some(&MAGIC16_MPEG_SYNC_LOW);
-    }
-    None
-}
-
-/// The range-expanded MPEG sync bindings (the family labels verbatim from
-/// dual-registry §2).
-static MAGIC16_MPEG_SYNC_HIGH: Magic16 = Magic16 {
-    key: 0xfff2,
-    magic: b"\xf2\xff",
-    format: "MPEG audio layer family (sync range 0xFFF2–0xFFFF)",
-    chain: "MPEG audio chain",
-    type_id: None,
-};
-static MAGIC16_MPEG_SYNC_LOW: Magic16 = Magic16 {
-    key: 0xffe2,
-    magic: b"\xe2\xff",
-    format: "MPEG Layer I/II + MPEG-2 variants (sync range 0xFFE2–0xFFE7)",
-    chain: "MPEG audio chain",
-    type_id: None,
-};
 
 /// The u32 4CC dispatch: the FIRST binding for a candidate's first four
 /// bytes — the registry's map view ("magic → first-match", census §1; the
@@ -815,32 +921,62 @@ mod tests {
     /// The u16 dispatch: exact keys, both MPEG sync ranges, the fallback
     /// keys, and no-binding bytes.
     #[test]
-    fn u16_dispatch_keys_and_ranges() {
+    fn u16_dispatch_matches_the_code_table() {
         assert_eq!(dispatch_u16(*b"BM").unwrap().format, "BMP");
         assert_eq!(dispatch_u16(*b"BM").unwrap().type_id, Some(TYPE_ID_BMP));
-        assert_eq!(dispatch_u16(*b"%!").unwrap().type_id, Some(TYPE_ID_EPS));
-        assert_eq!(dispatch_u16(*b"MM").unwrap().format, "TIFF big-endian");
+        // The corrected attributions (the doc's decodings superseded by
+        // the code: T17-SEMANTICS §3's corrections).
+        assert_eq!(
+            dispatch_u16(*b"MM").unwrap().format,
+            "Nintendo 3DS (New3DS)"
+        );
+        assert_eq!(dispatch_u16(*b"ID").unwrap().format, "MP3 (ID-led)");
+        assert_eq!(dispatch_u16(*b"99").unwrap().format, "AutoCAD DXF");
+        assert_eq!(
+            dispatch_u16(0x0100u16.to_le_bytes()).unwrap().format,
+            "MS Access (Standard Jet DB)"
+        );
+        assert_eq!(
+            dispatch_u16(0x0000u16.to_le_bytes()).unwrap().format,
+            "QuickTime MOV (zero-led magic)"
+        );
         assert_eq!(
             dispatch_u16(*b"\x1f\x8b").unwrap().type_id,
             Some(TYPE_ID_GZ)
         );
-        // The sync ranges: 0xFFF2..0xFFFF (14 keys) and 0xFFE2..0xFFE7 (6).
-        for key in 0xfff2..=0xffffu16 {
-            let bytes = key.to_le_bytes();
-            assert!(dispatch_u16(bytes).is_some(), "{key:#x} must bind");
+        // The MPEG sync keys that exist: FFE2-FFE7, FFF1, FFF2-FFF7,
+        // FFFA-FFFD, FFFE (two-member), FFFF — and F9FF.
+        for key in [
+            0xffe2u16, 0xffe3, 0xffe4, 0xffe5, 0xffe6, 0xffe7, 0xfff1, 0xfff2, 0xfff3, 0xfff4,
+            0xfff5, 0xfff6, 0xfff7, 0xfffa, 0xfffb, 0xfffc, 0xfffd, 0xfffe, 0xffff, 0xf9ff,
+        ] {
+            assert!(
+                dispatch_u16(key.to_le_bytes()).is_some(),
+                "{key:#x} must bind"
+            );
         }
-        for key in 0xffe2..=0xffe7u16 {
-            let bytes = key.to_le_bytes();
-            assert!(dispatch_u16(bytes).is_some(), "{key:#x} must bind");
-        }
-        // FFE1 / FFF0: outside both documented ranges — unbound.
-        assert!(dispatch_u16(0xffe1u16.to_le_bytes()).is_none());
+        // 0xFFF8 and 0xFFF9 are NOT registered (the doc's FFF2-FFFF range
+        // was an erratum) — nor the boundaries outside the blocks.
+        assert!(dispatch_u16(0xfff8u16.to_le_bytes()).is_none());
+        assert!(dispatch_u16(0xfff9u16.to_le_bytes()).is_none());
         assert!(dispatch_u16(0xfff0u16.to_le_bytes()).is_none());
-        // The structural/fallback keys bind.
-        assert!(dispatch_u16(0x0100u16.to_le_bytes()).is_some());
-        assert!(dispatch_u16(0x0000u16.to_le_bytes()).is_some());
+        assert!(dispatch_u16(0xffe1u16.to_le_bytes()).is_none());
+        assert!(dispatch_u16(0xffe8u16.to_le_bytes()).is_none());
+        // The two-member FFFE chain carries both analysers.
+        let fffe = dispatch_u16(0xfffeu16.to_le_bytes()).unwrap();
+        assert_eq!(
+            fffe.chain,
+            "BruteForce::MP3Analyzer + RawSpeed::HTMLAnalyser"
+        );
         // Unbound plain text.
         assert!(dispatch_u16(*b"ZZ").is_none());
+        // The table's own shape: 33 distinct keys / 34 registrations (the
+        // FFFE pair) — the sheet's "32" header is an off-by-one against
+        // its own 33-row enumeration (D21 amended).
+        let mut keys: Vec<u16> = MAGIC_KEYS_16.iter().map(|m| m.key).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), 33);
     }
 
     /// The u32 dispatch on real magic bytes: PNG, ZIP, PDF, OLE, and the

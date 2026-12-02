@@ -100,3 +100,37 @@ the regression leg: device-e2e run 61 on the prior push (fc80187) was
 green on all phases; this push re-runs it unchanged-expectations (the CI
 workflow is the real-Windows harness — the standing constraint that this
 sandbox is Linux).
+
+## Reconciliation (the same session, T17-SEMANTICS @ 6e64e03)
+
+The parallel session's code-pinned dig superseded several doc-level
+interpretations the first port had weighed. The module was reconciled
+immediately; PARITY-DELTAS D24 records every supersession (amending
+D20-D23):
+
+- identify() is now **first-match-wins** over the generated flat HEADER
+  array (sign-length DESC / offset ASC — the loader's pinned sort); the
+  confidence field is decorative data (parsed nowhere in the reference).
+- The min/max gates are **KILOBYTES** (`<< 10`): a candidate below
+  `min << 10` is rejected; the max mechanics are scan-loop finalization
+  and are not applied by the window surface (recorded).
+- The tail placement is the pinned arithmetic
+  `[SIZE-(50-O), SIZE-(50-O)+L)` (apk's EOCD at EOF-22, uasset's tag as
+  the last 4 bytes — the test matrix pins both against the superseded
+  readings).
+- The dispatch order is **4CC → u16 → raw_signs** (FUN_18000cf60).
+- The u16 table is the code-pinned 33-key table (corrected attributions:
+  0x4D4D New3DS not TIFF, 0x4449 MP3, 0x0000 MOV, 0x0100 MS-Access,
+  0x3939 DXF, 0x2125 PDF-then-EPS, no 0xFFF8/0xFFF9).
+- The validators: the ZIP probe gate (≤0x13/==0x62) + the walk's anchor
+  bounds + the zip64 csize marker + the name-driven type refinements +
+  the Corel 0xd condition + the inverted padding-extension direction; the
+  PDF window is exactly "%PDF-" (+ the AI branch); HEIC keeps 0x7C with
+  mif1 → 0x7D; validate_mkv's pinned discrimination and size arithmetic;
+  WPG's 0x45 as the type-ID.
+
+Re-run after reconciliation: 83 core lib tests green (flat-array sort
+fidelity, the pinned tail-placement matrix, the KB gate matrix, the
+first-match-wins ladder, the corrected u16 table incl. the absent
+0xFFF8/0xFFF9, every validator's corrected accept/reject paths), full
+suite + fmt + clippy -D warnings + windows-target clippy all clean.

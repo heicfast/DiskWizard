@@ -169,7 +169,13 @@ REF-NTFS §8 / REF-SCAN is UNRESOLVED and not invented. Decision: **PORT what §
 
 ## 3. P2 — support systems (T17)
 
-> **STATUS (T17 port, this commit):** rows a/b/c DONE — `crates/diskwizard-core/src/signatures/`
+> **STATUS (T17 port, e0a347b):** rows a/b/c DONE; **RECONCILED the same
+> session** to the code-pinned scan-time semantics (worklog/T17-SEMANTICS.md
+> @ 6e64e03, the parallel session's dig): first-match-wins over the
+> length-DESC flat array (confidence decorative), KB min/max gates, the
+> pinned tail placement [SIZE-(50-O)], the 4CC→u16→list dispatch order, the
+> code-pinned u16 table, and the corrected validator details — PARITY-DELTAS
+> D24 (amending D20-D23). — `crates/diskwizard-core/src/signatures/`
 > (raw_signs.rs + generated raw_signs_data.rs, magic.rs, validate.rs, mod.rs): the 139-entry
 > registry with loader/parse semantics and match surface (row a), the dual magic registries
 > u32+u16 with dispatch and type-IDs (row c), the 8 grammar validators + generic rules
