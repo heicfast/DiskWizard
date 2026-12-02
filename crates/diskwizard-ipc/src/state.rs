@@ -442,7 +442,10 @@ impl AppState {
         let tree = mft_directory_tree(&dev, volume.offset).ok_or_else(|| {
             IpcError::with_reason_key(
                 "scan-scope-invalid",
-                format!("cannot read the volume's directory tree on {}", volume.label),
+                format!(
+                    "cannot read the volume's directory tree on {}",
+                    volume.label
+                ),
                 "errors.scanScopeInvalid",
             )
         })?;
@@ -472,7 +475,7 @@ impl AppState {
             .filter(|(_rec, (p, _name))| *p == parent_rec)
             .map(|(_rec, (_p, name))| name.clone())
             .collect();
-        names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        names.sort_by_cached_key(|a| a.to_lowercase());
         Ok(names)
     }
 
@@ -1162,7 +1165,7 @@ fn tree_contains(tree: &BTreeMap<u64, (u64, String)>, rel: &str) -> bool {
         return false;
     };
     let last = *last;
-    for (_rec, (parent, name)) in tree {
+    for (parent, name) in tree.values() {
         if !name.eq_ignore_ascii_case(last) {
             continue;
         }
@@ -1177,12 +1180,7 @@ fn tree_contains(tree: &BTreeMap<u64, (u64, String)>, rel: &str) -> bool {
 /// `path` (case-insensitive, `/`-separated, volume-relative)? The node's
 /// own name matches `wanted[last]`; each remaining segment is matched
 /// walking parent records upward; the topmost parent must be ROOT (5).
-fn chain_matches(
-    tree: &BTreeMap<u64, (u64, String)>,
-    path: &str,
-    parent: u64,
-    name: &str,
-) -> bool {
+fn chain_matches(tree: &BTreeMap<u64, (u64, String)>, path: &str, parent: u64, name: &str) -> bool {
     let wanted: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if wanted.is_empty() {
         return false;
@@ -1421,10 +1419,7 @@ fn run_scan(
             // and counts must reflect the scanned folder, not the volume.
             let mut i = 0;
             while i < dtos.len() {
-                if nodes
-                    .get(i)
-                    .is_none_or(|n| !map.contains_key(&n.record))
-                {
+                if nodes.get(i).is_none_or(|n| !map.contains_key(&n.record)) {
                     dtos.remove(i);
                     nodes.remove(i);
                     continue;

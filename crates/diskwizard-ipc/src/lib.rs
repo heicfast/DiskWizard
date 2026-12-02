@@ -27,7 +27,6 @@ pub use state::{
     AppState, ScanJobHandle,
 };
 
-
 use std::sync::Arc;
 
 /// Deterministic error surface: machine `code` (a `ConnectorErrorCode`

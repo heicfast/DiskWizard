@@ -1091,7 +1091,11 @@ fn path_scope_validates_against_real_tree_and_narrows_results() {
     assert!(
         full_page.nodes.iter().any(|n| n.name == "readme.txt"),
         "unscoped scan must see top-level files: {:?}",
-        full_page.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>()
+        full_page
+            .nodes
+            .iter()
+            .map(|n| n.name.clone())
+            .collect::<Vec<_>>()
     );
 }
 
@@ -1123,7 +1127,9 @@ fn list_volume_directories_reads_real_tree() {
     );
 
     // Children of $RECYCLE.BIN: the SID subfolder.
-    let sid = state.list_volume_directories(&target, "$RECYCLE.BIN").unwrap();
+    let sid = state
+        .list_volume_directories(&target, "$RECYCLE.BIN")
+        .unwrap();
     assert_eq!(sid.len(), 1, "SID folder only: {sid:?}");
     assert!(sid[0].starts_with("S-1-5-"), "SID name: {sid:?}");
 
@@ -1132,9 +1138,14 @@ fn list_volume_directories_reads_real_tree() {
     let leaf = state
         .list_volume_directories(&target, &format!("$RECYCLE.BIN/{}", sid[0]))
         .unwrap();
-    assert!(leaf.is_empty(), "SID folder has no subdirectories: {leaf:?}");
+    assert!(
+        leaf.is_empty(),
+        "SID folder has no subdirectories: {leaf:?}"
+    );
 
     // Unknown parent: the typed scan-scope-invalid error.
-    let err = state.list_volume_directories(&target, "No/Such").unwrap_err();
+    let err = state
+        .list_volume_directories(&target, "No/Such")
+        .unwrap_err();
     assert_eq!(err.code, "scan-scope-invalid", "{err:?}");
 }
