@@ -98,7 +98,6 @@ pub fn run() {
             commands::pick_directory,
             commands::list_mount_points,
             commands::list_volume_directories,
-            commands::unsubscribe_recovery_progress,
             commands::smart_selection,
             commands::open_path,
         ])
