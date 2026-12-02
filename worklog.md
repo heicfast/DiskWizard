@@ -365,3 +365,17 @@ Work Log (Task 15 continued, the parallel session):
 
 Stage Summary (Task 15 continued, the parallel session):
 - Pushing the phase-3 fixes; device-e2e expected green on the next run (phases 1+2 already proven). T17 (the signature registry port) in progress in this session.
+
+---
+
+## Task ID: 16
+Agent: main agent (Z.ai) — session "Real SMART subsystem, Disk Health UI rewire & first development release" (prompt archived token-redacted at worklog/session-smart-implementation-prompt.md).
+Task: Implement real SMART support (hybrid: Win32 IOCTL for NVMe health logs + ATA SMART attributes; WMI for MSFT_StorageReliabilityCounter), rewire the simulated Disk Health UI to real data, ship the first development release for real-device testing.
+
+Work Log:
+- Session open: product cloned at fc80187 (main green per CI badge state at clone; prior session's device-e2e addendum noted: 46796720820's phase-3 phantom fixes pushed at fc80187's parents). Toolchain 1.100.1 + rustfmt/clippy + x86_64-pc-windows-msvc target installed in sandbox; `cargo check --target x86_64-pc-windows-msvc` of core+ipc+testkit green locally (47s) — the check-windows.sh gate is reproducible here.
+- Phase 0 reconnaissance (main agent): current health surface is mock-only — ui/src/features/health/health-page.tsx renders mock DiskHealth (circular gauge with computed healthScore = max(88, 100-wear) — a synthetic green), mock-connector.ts:1229 fabricates attributes from a seeded RNG, tauri-connector getHealth → `get_health` IPC, src-tauri/src/commands.rs:307 returns typed `health-unavailable` (honest stub), IPC DTO DiskHealth exists (dto.rs:316). Device enumeration exists (state.rs enumerate_physical, \\.\PhysicalDrive0..=31 probe + elevation classification). windows crate 0.62.2 pinned with Win32_System_Ioctl features (RUST-CRATES.md sheet already documents the feature migration). No WMI dependency yet. SMART currently listed as deferred scope (README "no carving/SMART", docs/ROADMAP.md) — this session executes that scope.
+- Sandbox honesty (recorded up front): implementation sandbox is Linux; real-hardware evidence comes from the Windows CI runners (real Azure disks) + a runbook for the user's test machine. Anything not yet run on hardware is marked PENDING, never fabricated.
+
+Stage Summary:
+- Phase 0 in flight: agents A–F dispatched next; SMART-PLAN.md gate before any code.
