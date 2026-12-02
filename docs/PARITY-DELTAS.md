@@ -176,3 +176,27 @@
   layout — and requires the bitmap to load, grade the deleted file High, and
   surface its on-disk data locations (the device-e2e surgical-delete guard
   requires non-empty `bitmap_data`).
+
+## D16 — Priority tie-break and category-bucket divergence (T15/T16; DIVERGENCE)
+
+- Reference: PriorityDisplayType.xml orders only its 5 display tiers
+  (Picture/Video/Document/Audio/Archive, 35 alias extensions) with 2-digit
+  within-tier keys (REF-SIGNATURES §5.4). Extensions outside the 35 get no
+  documented order.
+- Product: the type sort is category-major (the contract's 8 categories),
+  priority-minor (tier+key), then extension name as the stable tie-break;
+  out-of-table extensions get tier 5 (after every display tier). The
+  category-major structure follows the product's IPC contract (8
+  FileCategory ids), not the reference's 5-tier display model — recorded
+  as a deliberate divergence; observable behavior within each tier matches.
+- "no-extension" bucket: the corpus documents no such bucket; the product
+  keeps it (files whose name has no extension classify as no-extension,
+  carry no category in the DTO).
+
+## D17 — Junk suppression granularity (T15; note)
+
+- The reference suppresses junk FOLDER nodes (FilterFolder.ini FolderName +
+  FatFilterName, equality — REF-SIGNATURES §6). The corpus documents node
+  suppression, not subtree removal. Product ports it at the results-query
+  layer (filter_matches): junk folder/file nodes never appear in results;
+  children keep their own paths. Recorded so the granularity is explicit.

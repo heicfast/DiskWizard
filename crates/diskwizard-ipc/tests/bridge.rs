@@ -503,3 +503,78 @@ fn wait_report(state: &AppState, job_id: &str) -> RecoveryReport {
         }
     }
 }
+
+/// T15 port: junk suppression + priority type-sort over the seeded scan.
+#[test]
+fn junk_filter_and_priority_ordering() {
+    use diskwizard_ipc::results::query_results;
+    let (state, img, _m) = setup("t15-filter");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+    // Junk names never appear (FilterFolder.ini equality port).
+    let all = query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 500,
+        },
+    )
+    .unwrap();
+    for n in &all.nodes {
+        assert!(
+            !diskwizard_core::classify::is_junk_file(&n.name),
+            "{:?}",
+            n.name
+        );
+        assert!(
+            !diskwizard_core::classify::is_junk_folder(&n.name),
+            "{:?}",
+            n.name
+        );
+    }
+    // Type sort: tier (Picture<Video<Document<Audio<Archive) then 2-digit key.
+    let by_type = query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "type".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 500,
+        },
+    )
+    .unwrap();
+    // The type sort is category-major, priority-minor: within one category
+    // the PriorityDisplayType tier+key order must hold monotonically.
+    let per_cat: Vec<(&str, (u8, u8))> = by_type
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "file")
+        .filter_map(|n| n.category.as_deref().map(|c| (c, n)))
+        .map(|(c, n)| {
+            (
+                c,
+                n.extension
+                    .as_deref()
+                    .map(|e| diskwizard_core::classify::priority_rank(&e.to_ascii_lowercase()))
+                    .unwrap_or((5, 0)),
+            )
+        })
+        .collect();
+    let mut last: Option<(&str, (u8, u8))> = None;
+    for (cat, rank) in &per_cat {
+        if let Some((lc, lr)) = last {
+            if lc == *cat {
+                assert!(lr <= *rank, "priority order within {lc} must hold");
+            }
+        }
+        last = Some((*cat, *rank));
+    }
+}

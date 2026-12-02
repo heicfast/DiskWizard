@@ -16,14 +16,20 @@ use std::time::Instant;
 const PREVIEW_MAX_BYTES: u64 = 256 * 1024;
 const REPORT_ITEM_CAP: usize = 500;
 
-/// Map an engine category to the contract's `FileCategoryId`.
+/// Map an engine category to the contract's `FileCategoryId`. The engine's
+/// classifier is the FileFilter.xml port (T16) and already emits the
+/// contract's ids directly (graphics/video/audio/document/email/archive/
+/// bookmarks/other); "no-extension" files carry no category in the DTO.
 fn category_id(engine: &str) -> Option<&'static str> {
     match engine {
-        "images" => Some("graphics"),
+        "no-extension" => None,
+        "graphics" => Some("graphics"),
         "video" => Some("video"),
         "audio" => Some("audio"),
-        "documents" => Some("document"),
-        "archives" => Some("archive"),
+        "document" => Some("document"),
+        "email" => Some("email"),
+        "archive" => Some("archive"),
+        "bookmarks" => Some("bookmarks"),
         _ => Some("other"),
     }
 }
@@ -150,6 +156,20 @@ fn filter_matches(f: &ResultsFilter, n: &ResultNode) -> bool {
     if f.hide_empty_files && n.kind == "file" && n.size_bytes == 0 {
         return false;
     }
+    // Junk filter — the reference's FilterFolder.ini suppression (T15 port,
+    // REF-SIGNATURES §6, og-codebase/config/FilterFolder.ini): OS noise
+    // never reaches results. Folders: Config.Msi/$Windows.~*/localized
+    // New-Folder/SVI/BitLocker artifacts; files: desktop.ini/.DS_Store/
+    // $UsnJrnl/IndexerVolumeGuid/WPSettings.dat/MountPointManagerRemoteDatabase.
+    // Equality only (D10). Junk folders are suppressed as nodes; children
+    // keep their own paths (the corpus documents folder suppression, not
+    // subtree removal).
+    if n.kind == "directory" && diskwizard_core::classify::is_junk_folder(&n.name) {
+        return false;
+    }
+    if n.kind == "file" && diskwizard_core::classify::is_junk_file(&n.name) {
+        return false;
+    }
     if let Some(search) = f.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let hay = format!("{} {}", n.name, n.path.as_deref().unwrap_or("")).to_lowercase();
         if !hay.contains(&search.to_lowercase()) {
@@ -211,6 +231,15 @@ fn confidence_rank(n: &ResultNode) -> u8 {
     }
 }
 
+/// The PriorityDisplayType.xml rank of a node's extension (T15 port):
+/// (tier, within-tier key). No extension → outside every display tier.
+fn priority_of(n: &ResultNode) -> (u8, u8) {
+    n.extension
+        .as_deref()
+        .map(|e| diskwizard_core::classify::priority_rank(&e.to_ascii_lowercase()))
+        .unwrap_or((5, 0))
+}
+
 fn sort_nodes(nodes: &mut [ResultNode], sort: &SortSpec) {
     let dir = if sort.direction == "desc" {
         std::cmp::Ordering::Greater
@@ -226,6 +255,11 @@ fn sort_nodes(nodes: &mut [ResultNode], sort: &SortSpec) {
             "type" => a
                 .category
                 .cmp(&b.category)
+                // Priority ordering (T15 port, REF-SIGNATURES §5.4,
+                // PriorityDisplayType.xml): tier (Picture 0 … Archive 4,
+                // 5 = outside every tier) then the 2-digit within-tier key;
+                // the extension name is the stable tie-break (D16).
+                .then_with(|| priority_of(a).cmp(&priority_of(b)))
                 .then_with(|| a.extension.cmp(&b.extension)),
             "size" => a.size_bytes.cmp(&b.size_bytes),
             "confidence" => confidence_rank(a).cmp(&confidence_rank(b)),
