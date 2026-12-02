@@ -507,3 +507,10 @@ Work Log (Task 16 continued — SMART subsystem):
 
 Stage Summary (Task 16, at step limit):
 - All 12 implementation gates have code or docs pushed; evidence runs (smart-e2e, e2e compiling src-tauri, release) trigger on push and are the next session's first inputs, along with the user's test-machine runbook (T16).
+
+Work Log (Task 16 continued — CI red-to-green chain):
+- bbedee5 CI: windows job aborted — 'misaligned pointer dereference' at raw.rs:257 (bridge test enumerates real drives -> query_geometry). First fix (0c0ea50) patched the &query-reference patterns (addr_of!) but the actual culprit was the DISK_GEOMETRY_EX aligned-copy deref from the u8-aligned byte buffer; smart-e2e also failed on missing dw-smart-results dir + choco flake.
+- c565875: both struct copies in query_geometry now read_unaligned (the same fix class win.rs already had); smart-e2e mkdir added (0c0ea50), smartctl step continue-on-error (recorded best-effort). CI rerun on c565875 in flight at this close-out — its conclusion is the next session's first input, then cut v0.1.0-dev.1 (release.yml is live, tag-triggered) and populate worklog/VALIDATION/SMART/ from the dw-smart-results artifact.
+
+Stage Summary (Task 16, session close):
+- ALL implementation gates T0-T17 pushed: 6 Phase-0 sheets + SMART-PLAN gate, SmartData model w/ provenance, pure NVMe/ATA parsers (Linux-tested), cfg(windows) IOCTL+WMI providers, hybrid dispatch/merge, IPC + wire tests, full UI rewire (145/145 tests), evidence runner, OS matrix, dev-release pipeline, test-machine runbook, docs. Remaining: CI green confirmation on c565875, tag cut, artifact -> evidence, user's test machine (T16 runbook).
