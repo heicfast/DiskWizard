@@ -33,6 +33,14 @@ jobs:
         # bundle never used, and set an env var the runtime no longer reads
         # (production selects the real connector at build time).
         run: cargo install tauri-cli --locked; cargo tauri build
+      - name: Verify the shipped bundle — no simulator, stub present
+        # Runs against the EXACT dist the installer just embedded (built on
+        # THIS Windows runner — the exclusion alias once failed only here).
+        # Zero simulator markers + the exclusion stub's message present, or
+        # the release fails BEFORE signing/upload: a broken installer can
+        # never ship. (CI run 46914546092 proved a size budget alone cannot
+        # see this: +30 kB simulator still passed the budget.)
+        run: pnpm --dir ui bundle:check
       - name: Create a self-signed development signing certificate
         # DEVELOPMENT SIGNING ONLY — a self-signed cert created and used
         # inside this one runner job; clearly labeled as such on the

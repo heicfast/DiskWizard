@@ -31,7 +31,13 @@ jobs:
       - name: Build UI with the REAL connector bridge
         # VITE_CONNECTOR=tauri bakes in the real IPC adapter — the same
         # build the desktop shell ships (no mock build anywhere in CI).
-        run: $env:VITE_CONNECTOR='tauri'; pnpm --dir ui build
+        # bundle:check runs ON THE BUILT ARTIFACT (this platform's build —
+        # the simulator-exclusion alias once failed only on Windows, and a
+        # size budget alone cannot see it): zero simulator markers + the
+        # exclusion stub present, or the run fails.
+        run: |
+          $env:VITE_CONNECTOR='tauri'; pnpm --dir ui build
+          pnpm --dir ui bundle:check
       - name: Shell-boot gate — the production bundle must boot in a Tauri shell
         # v1.0.0 shipped a bundle that could fall into the dev simulator
         # (fake disks/scan/results) and v1.0.1 shipped one that could blank,
@@ -44,6 +50,22 @@ jobs:
         run: |
           pnpm --dir ui exec playwright install chromium
           pnpm --dir ui test:e2e:shell
+      - name: Upload the exact bundle under test (shell-boot diagnosis)
+        # The Windows build differs from local Linux builds (2217 vs 2205
+        # transformed modules, different chunk hashes) and a Windows-only
+        # boot crash ("useTheme must be used within ThemeProvider") was
+        # observed in the first run of this gate. Uploading the EXACT
+        # bundle + playwright artifacts lets any failure be reproduced and
+        # decoded offline instead of guessed at.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shell-boot-bundle
+          path: |
+            ui/dist
+            ui/test-results/shell
+          if-no-files-found: error
+          retention-days: 7
       - name: Browser e2e (labeled dev simulator — user flows)
         # The mock-mode browser suite drives the labeled SIMULATOR through
         # the real user flows (scan, results, dialogs, responsive, keyboard).
