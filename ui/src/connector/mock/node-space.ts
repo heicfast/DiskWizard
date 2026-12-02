@@ -667,6 +667,28 @@ export class NodeSpace {
     return null;
   }
 
+  /**
+   * Smart selection over ALL matching nodes (simulator parity for the
+   * engine-side smart_selection): best file per name — non-existing beats
+   * existing, then confidence grade. Public for the mock connector; the
+   * real engine runs the same heuristic in Rust.
+   */
+  smartSelection(filter: ResultsFilter, scope: Uint8Array | null = null): string[] {
+    const gradeRank = (g: string): number =>
+      ({ excellent: 4, good: 3, fair: 2, poor: 1 } as Record<string, number>)[g] ?? 0;
+    const best = new Map<string, { id: string; score: number }>();
+    for (let i = 0; i < this.fileCount; i++) {
+      if (!this.matches(i, filter, scope, null, false)) continue;
+      const node = this.nodeAt(i);
+      if (node.kind !== 'file') continue;
+      const key = node.name.toLowerCase();
+      const score = (node.origin === 'existing' ? 0 : 1_000_000) + gradeRank(node.confidence);
+      const prev = best.get(key);
+      if (!prev || score > prev.score) best.set(key, { id: node.id, score });
+    }
+    return [...best.values()].map((b) => b.id);
+  }
+
   count(filter: ResultsFilter, scope: Uint8Array | null = null): number {
     let total = 0;
     const searchLower = filter.search ? filter.search.toLowerCase() : null;

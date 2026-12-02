@@ -705,6 +705,14 @@ export class MockConnector {
       const rt = this.requireScan(scanId);
       return Math.floor(rt.space.count(filter, rt.scopeMask) * this.visibleFraction(rt));
     },
+
+    smartSelection: async (scanId: string, filter: ResultsFilter): Promise<string[]> => {
+      await latency(120, 60);
+      // Simulator parity for the engine-side smart_selection (dev/test
+      // scope): the same heuristic over the simulator's matching nodes.
+      const rt = this.requireScan(scanId);
+      return rt.space.smartSelection(filter, rt.scopeMask);
+    },
   };
 
   // ------------------------------------------------------------ preview

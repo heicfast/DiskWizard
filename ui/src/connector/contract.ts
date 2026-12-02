@@ -325,6 +325,13 @@ export interface ResultsDomain {
   ): Promise<ResultsPage>;
   getNodeDetail(scanId: string, nodeId: string): Promise<NodeDetail>;
   countResults(scanId: string, filter: ResultsFilter): Promise<number>;
+  /**
+   * Smart selection over the FULL filtered set (engine-side): the best
+   * recovery-condition file per name — deleted/raw beats existing, then
+   * confidence. Returns winning node ids. The UI heuristic ran over
+   * loaded pages only; this covers every matching node.
+   */
+  smartSelection(scanId: string, filter: ResultsFilter): Promise<readonly string[]>;
 }
 
 // ---------------------------------------------------------------------------

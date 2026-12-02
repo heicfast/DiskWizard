@@ -19,6 +19,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { useCountResults, useResultsPages, useResultTree } from '@/queries/results';
+import { connector } from '@/connector';
 import { useSaveSession } from '@/queries/sessions';
 import { useConnectorMode } from '@/queries/dev';
 import { useFilterStore, useSortStore, resolveFilter } from '@/stores/filter-store';
@@ -51,14 +52,6 @@ import { PreviewPane } from '@/features/preview/preview-pane';
  * toggleable filter bar, the corpus 6-item context menu (atlas §8), and
  * the contextual bottom CTA. Also renders (live mode) while the scan runs.
  */
-
-const CONFIDENCE_RANK: Record<string, number> = {
-  excellent: 4,
-  good: 3,
-  fair: 2,
-  poor: 1,
-  unknown: 0,
-};
 
 export function ResultsExplorer({
   scanId,
@@ -159,31 +152,28 @@ export function ResultsExplorer({
     void navigate(`/recover/${scanId}?ids=1`);
   };
 
-  /** "Smart select best files" (atlas §8, magic wand): keep the best
-   *  recovery-condition file per name over the loaded result window —
-   *  confidence-ranked, non-existing preferred (deleted/raw beat existing). */
+  /**
+   * "Smart select best files" (atlas §8, magic wand) — ENGINE-side
+   * (smart_selection): the best recovery-condition file per name over the
+   * FULL filtered set (deleted/raw beat existing; then confidence), not
+   * just the loaded pages. The heuristic lives in the engine so the whole
+   * result set is ranked (T11: the local version silently selected from
+   * the loaded window only).
+   */
   const onSmartSelect = (): void => {
+    if (!scanId) return;
     setSmartSelecting(true);
-    try {
-      const best = new Map<string, ResultNode>();
-      for (const r of rows) {
-        if (r.kind !== 'file') continue;
-        const key = r.name.toLowerCase();
-        const score =
-          (r.origin === 'existing' ? 0 : 1_000_000) + (CONFIDENCE_RANK[r.confidence] ?? 0);
-        const prev = best.get(key);
-        const prevScore = prev
-          ? (prev.origin === 'existing' ? 0 : 1_000_000) +
-            (CONFIDENCE_RANK[prev.confidence] ?? 0)
-          : -1;
-        if (score > prevScore) best.set(key, r);
-      }
-      const picked = [...best.values()].map((r) => r.id);
-      selection.setOnly(picked);
-      toast.success(t('results.smartSelectDone', { count: picked.length }));
-    } finally {
-      setSmartSelecting(false);
-    }
+    connector.results
+      .smartSelection(scanId, filterPayload)
+      .then((picked) => {
+        selection.setOnly([...picked]);
+        toast.success(t('results.smartSelectDone', { count: picked.length }));
+      })
+      .catch((err: unknown) => {
+        const reasonKey = (err as { reasonKey?: string }).reasonKey;
+        toast.error(reasonKey ? t(reasonKey) : err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setSmartSelecting(false));
   };
 
   const treeModeLabel: Record<ResultTreeMode, string> = {

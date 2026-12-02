@@ -1491,3 +1491,83 @@ fn scan_current_path_is_a_resolved_real_path() {
         "at least one resolved multi-segment path (recycle subtree): {sample:?}"
     );
 }
+
+/// T11: engine-side smart selection covers the FULL filtered set — the best
+/// file per name (deleted beats existing; then confidence), independent of
+/// pagination/loading.
+#[test]
+fn smart_selection_ranks_full_filtered_set() {
+    let (state, img, _m) = setup("t11-smart");
+    let scan_id = scan_seed(&state, &img);
+    let job = state.get_scan_job(&scan_id).unwrap();
+
+    // The seed carries 'readme.txt' (live) and 'deleted_note.txt' +
+    // 'deleted_doc.docx' (deleted): smart selection must pick every file
+    // name once — files win their name class; the count equals the distinct
+    // file names in the results stream.
+    let picked = results::smart_selection(&job, &ResultsFilter::default()).unwrap();
+    assert!(!picked.is_empty(), "{picked:?}");
+
+    // Cross-check against the full DTO stream: distinct file names.
+    let dtos = job.dtos.lock().unwrap().clone();
+    let names: std::collections::BTreeSet<String> = dtos
+        .iter()
+        .filter(|n| n.kind == "file")
+        .map(|n| n.name.to_lowercase())
+        .collect();
+    assert_eq!(
+        picked.len(),
+        names.len(),
+        "smart selection picks exactly one winner per file name: {picked:?} vs {names:?}"
+    );
+    // Every picked id must exist in the DTO index (the UI will recover by it).
+    let ids: std::collections::BTreeSet<String> = dtos.into_iter().map(|n| n.id).collect();
+    for id in &picked {
+        assert!(
+            ids.contains(id),
+            "picked id {id} must exist in the node index"
+        );
+    }
+
+    // A name with BOTH a live and deleted twin must resolve to the DELETED
+    // one (non-existing beats existing). The recycle seed provides it via
+    // a dedicated image.
+    let dir = std::env::temp_dir().join(format!("dw-t11-recycle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let specs = vec![
+        diskwizard_testkit::SeedFile::new("twin.txt", 100, false),
+        diskwizard_testkit::SeedFile::new("twin.txt", 200, false).deleted(),
+    ];
+    let seeded = diskwizard_testkit::build(&specs);
+    let image = diskwizard_testkit::seed::wrap_mbr(seeded.image);
+    let img2 = dir.join("twin.raw");
+    std::fs::write(&img2, &image).unwrap();
+    let target = state.register_image(&img2).unwrap();
+    let scan2 = state
+        .start_scan(
+            ScanParams {
+                target_id: target,
+                path_scope: None,
+            },
+            None,
+        )
+        .unwrap();
+    let s2 = wait_scan_done(&state, &scan2);
+    assert_eq!(s2.status, "completed", "{s2:?}");
+    let job2 = state.get_scan_job(&scan2).unwrap();
+    let picked2 = results::smart_selection(&job2, &ResultsFilter::default()).unwrap();
+    assert_eq!(
+        picked2.len(),
+        1,
+        "one winner for the shared name: {picked2:?}"
+    );
+    // The winner must be the DELETED twin (deleted record number > live one
+    // in the fixture order: live first, deleted second).
+    let dtos2 = job2.dtos.lock().unwrap().clone();
+    let winner = dtos2.iter().find(|n| n.id == picked2[0]).unwrap();
+    assert_eq!(
+        winner.origin, "deleted",
+        "deleted twin must win: {winner:?}"
+    );
+}

@@ -244,6 +244,9 @@ export function createTauriConnector(): RecoveryConnector {
       getNodeDetail: (scanId, nodeId) =>
         call<NodeDetail>('get_node_detail', { scanId, nodeId }),
       countResults: (scanId, filter) => call<number>('count_results', { scanId, filter }),
+      smartSelection: async (scanId, filter): Promise<readonly string[]> => [
+        ...(await call<readonly string[]>('smart_selection', { scanId, filter })),
+      ],
     },
     preview: {
       requestPreview: async (scanId, nodeId): Promise<PreviewPayload> => {

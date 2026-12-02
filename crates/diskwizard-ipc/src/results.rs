@@ -313,6 +313,53 @@ pub fn query_results(
     })
 }
 
+/// Smart selection over the FULL filtered set (the UI's magic wand): the
+/// best recovery-condition FILE per name — non-existing origin wins over
+/// existing (deleted/raw beat live), then the higher confidence grade
+/// (excellent > good > fair > poor > unknown). Mirrors the UI heuristic
+/// exactly, but over every matching node in the job, not one loaded page
+/// window. Returns the winning node ids (order: first-encountered).
+pub fn smart_selection(job: &ScanJobHandle, filter: &ResultsFilter) -> IpcResult<Vec<String>> {
+    fn grade_rank(grade: &str) -> u32 {
+        match grade {
+            "excellent" => 4,
+            "good" => 3,
+            "fair" => 2,
+            "poor" => 1,
+            _ => 0,
+        }
+    }
+    fn score(node: &ResultNode) -> u32 {
+        let origin = if node.origin == "existing" {
+            0
+        } else {
+            1_000_000
+        };
+        origin + grade_rank(&node.confidence)
+    }
+    let dtos = job
+        .dtos
+        .lock()
+        .map_err(|_| IpcError::new("unknown", "job lock poisoned"))?
+        .clone();
+    // best-per-lowercased-name (file nodes only, filter applied).
+    let mut best: BTreeMap<String, (u32, String)> = BTreeMap::new();
+    for n in dtos
+        .iter()
+        .filter(|n| n.kind == "file" && filter_matches(filter, n))
+    {
+        let key = n.name.to_lowercase();
+        let sc = score(n);
+        match best.get(&key) {
+            Some((prev, _)) if *prev >= sc => {}
+            _ => {
+                best.insert(key, (sc, n.id.clone()));
+            }
+        }
+    }
+    Ok(best.into_values().map(|(_, id)| id).collect())
+}
+
 pub fn count_results(job: &ScanJobHandle, filter: &ResultsFilter) -> IpcResult<u64> {
     let dtos = job
         .dtos

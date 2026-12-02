@@ -99,6 +99,7 @@ pub fn run() {
             commands::list_mount_points,
             commands::list_volume_directories,
             commands::unsubscribe_recovery_progress,
+            commands::smart_selection,
             commands::open_path,
         ])
         .run(tauri::generate_context!())

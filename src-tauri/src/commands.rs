@@ -165,6 +165,16 @@ pub fn count_results(
     ipr(results::count_results(&job, &filter))
 }
 
+#[tauri::command]
+pub fn smart_selection(
+    state: State<'_, Arc<AppState>>,
+    scan_id: String,
+    filter: ResultsFilter,
+) -> Result<Vec<String>, AppError> {
+    let job = ipr(state.get_scan_job(&scan_id))?;
+    ipr(results::smart_selection(&job, &filter))
+}
+
 // ---- preview -------------------------------------------------------------
 
 #[tauri::command]
