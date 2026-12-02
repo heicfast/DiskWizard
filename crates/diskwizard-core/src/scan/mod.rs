@@ -225,13 +225,20 @@ pub const RECYCLE_FOLDER_NAMES: [&str; 4] =
 /// "IRecycleBinNode2UI surfaces recycle-bin items … including the
 /// $I…/$R… info/restore", fat-exfat-engine-internals.md:39).
 ///
+/// The twin branch carries the observed twin name grammar: `$R`/`$I` + a
+/// random segment + the original extension — real twins always carry an
+/// extension dot and/or at least six random characters (observed on
+/// device-e2e real volumes: `$RRGKMVX.jpg`, `$RRCPQIL.jpg`). Without the
+/// grammar the branch over-matches `$R`-prefixed metafile FILES —
+/// `$RmMetadata/$Repair` surfaced as a phantom on the quick-format rescan
+/// (device-e2e run 46798738685, phase 3). Metafile directories
+/// ("$RmMetadata", "$Reparse"…) stay filtered: the branch is file-scoped.
+///
 /// The reference's walk-side filters are unconditional (:21186-21189) and the
 /// corpus does not document how recycle records reach the dedicated recycle
 /// surface — this engine bridges that gap by exempting the family from the
 /// listing filters (docs/PARITY-DELTAS.md D19), keeping recycle content
-/// reachable in results (the recycle recovery surface). Metafile directories
-/// ("$RmMetadata", "$Repair"…) stay filtered: the twin branch is
-/// file-scoped.
+/// reachable in results (the recycle recovery surface).
 pub fn is_recycle_family_name(name: &str, is_directory: bool) -> bool {
     if is_directory
         && RECYCLE_FOLDER_NAMES
@@ -243,7 +250,11 @@ pub fn is_recycle_family_name(name: &str, is_directory: bool) -> bool {
     if name.len() >= 4 && (name.starts_with("S-") || name.starts_with("s-")) {
         return true;
     }
-    !is_directory && (name.starts_with("$R") || name.starts_with("$I"))
+    if is_directory {
+        return false;
+    }
+    let twin = name.starts_with("$R") || name.starts_with("$I");
+    twin && (name.contains('.') || name.len() >= 8)
 }
 
 /// Viability of a deleted record's data (the reference's listing gate).
@@ -607,4 +618,41 @@ fn resolve_path(
     }
     memo.insert(record, result.clone());
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The recycle-family name matrix (PARITY-DELTAS D19): the reference's
+    /// recognition tests (FUN_18002e5b0 folder literals, FUN_180044490 S-
+    /// pattern, the $I/$R restore pair) vs the metafiles that must stay
+    /// filtered — including the $Repair metafile FILE that the bare
+    /// $R-prefix rule resurrected as a quick-format phantom (device-e2e
+    /// run 46798738685, phase 3).
+    #[test]
+    fn recycle_family_name_matrix() {
+        // Recycle folders (directories, case-insensitive) — the folder-literal
+        // branch is directory-scoped; a plain non-$ file never matches.
+        assert!(is_recycle_family_name("$RECYCLE.BIN", true));
+        assert!(is_recycle_family_name("$Recycle.Bin", true));
+        assert!(is_recycle_family_name("Recycler", true));
+        assert!(is_recycle_family_name("RECYCLED", true));
+        assert!(!is_recycle_family_name("notes.md", false));
+        assert!(!is_recycle_family_name("Photos", true));
+        // SID subfolders.
+        assert!(is_recycle_family_name("S-1-5-21-100-200-300-1000", true));
+        assert!(is_recycle_family_name("s-1-5-21", true));
+        assert!(!is_recycle_family_name("S-", true));
+        // Twin files: the observed grammar is $R/$I + random + extension.
+        assert!(is_recycle_family_name("$RKRNLBY1.jpg", false));
+        assert!(is_recycle_family_name("$IRGKMVX.jpg", false));
+        assert!(is_recycle_family_name("$RABCD12", false)); // 8 bytes, no ext
+                                                            // Metafile files that must stay filtered (the $Repair phantom).
+        assert!(!is_recycle_family_name("$Repair", false));
+        assert!(!is_recycle_family_name("$RmMetadata", true));
+        assert!(!is_recycle_family_name("$Reparse", true));
+        // Metafile directories never take the twin branch.
+        assert!(!is_recycle_family_name("$RKRNLBY1.jpg", true));
+    }
 }

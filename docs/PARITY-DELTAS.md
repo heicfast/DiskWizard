@@ -253,6 +253,14 @@
   Information" (hidden+system, plain name) is the fixture's control group
   (build_with_recycle_bin: $RECYCLE.BIN/SID/$R+$I/desktop.ini; the $R twin
   byte-identically recoverable).
+- Twin grammar refinement (device-e2e run 46798738685, phase 3): a bare
+  $R-prefix FILE rule over-matched the `$RmMetadata/$Repair` metafile — a
+  FILE on real NTFS — surfacing it as a quick-format phantom under the lost
+  root. The twin branch now requires the observed twin name grammar: $R/$I
+  plus an extension dot and/or at least six further bytes (real twins:
+  `$R`/`$I` + 6-char random segment + the original extension —
+  `$RRGKMVX.jpg`, `$RRCPQIL.jpg`). `$Repair` (5 bytes, no dot) stays
+  filtered.
 - Delta: documented divergence — the corpus documents both endpoints (the
   unconditional filters and the recycle surface) but not the bridge between
   them; the port bridges with the minimal exemption that preserves the

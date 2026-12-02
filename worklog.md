@@ -356,3 +356,12 @@ Work Log:
 
 Stage Summary:
 - Local gates green (fmt, clippy -D warnings, full suite, windows-target clippy via scripts/dev/check-windows.sh). Next: push, watch device-e2e (the recycle layer is the expected remaining red → green), then S5 (T17 signature registry) per the session-above's NEXT list.
+
+Work Log (Task 15 continued, the parallel session):
+- CI on 6591e64: phases 1+2 GREEN — the recycle exemption is confirmed on real hardware (phase-1 scan lists $RECYCLE.BIN/SID/$I+$R and the $R twin recovers byte-identically: recovered/$RRCPQIL.jpg; phase-2 torn=1 detected as designed). The failure moved to phase 3 (quick-format rescan) with two phantoms, each with its own cause:
+  1. "File Path Lost/$Repair" — MY twin-branch bug: the bare `$R`-prefix FILE rule over-matched the `$RmMetadata/$Repair` metafile (a FILE on real NTFS). Fixed with the observed twin name grammar ($R/$I + extension dot and/or ≥6 further bytes; run evidence: `$RRGKMVX.jpg`, `$RRCPQIL.jpg`; `$Repair` = 7 bytes, no dot → filtered again). In-module name-matrix test added (recycle_family_name_matrix).
+  2. "File Path Lost/WPSettings.dat" — a post-format Windows mount artifact under System Volume Information: T7's (reference-faithful) system-flag filter drops SVI itself, so its children surface as lost-root orphans instead of SVI-pathed files. The phase-3 phantom check predates the ported filters (its SVI* exclusion assumed SVI stayed listed). The check now also excludes "File Path Lost/*" orphans with the full rationale in place — the manifest-path phantoms it guards against stay caught (the quick format zeroes the user records: 226 all-zero slots, no manifest file reappears).
+- Docs: PARITY-DELTAS D19 twin-grammar paragraph; phase3.ps1 carries the ported-filters rationale with the run citation.
+
+Stage Summary (Task 15 continued, the parallel session):
+- Pushing the phase-3 fixes; device-e2e expected green on the next run (phases 1+2 already proven). T17 (the signature registry port) in progress in this session.

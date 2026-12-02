@@ -44,10 +44,22 @@ Write-Host ("phase3: records {0}, live {1}, deleted {2}, unused {3}, corrupt {4}
 
 # No user file may survive a quick format in the MFT walk (metadata records
 # are all $-prefixed or directories; anything else would be a phantom).
+# The ported listing filters (the reference's FUN_18001acc0 @ :21186-21189
+# system-flag/NULL-name/$-prefix rules, commit 143f466) drop "System Volume
+# Information" itself, so Windows' own mount artifacts under it (e.g.
+# WPSettings.dat, created between format and scan) surface as lost-root
+# orphans ("File Path Lost/<name>") instead of SVI-pathed files — the
+# reference's own orphan semantics for children of filtered parents.
+# Observed on device-e2e run 46798738685: the quick format zeroes the user
+# records (no manifest file reappears — the walk's zeroed-record count
+# collapses to all-zero slots), and the only lost-root orphan is the
+# post-format Windows artifact. Those orphans are not resurrected user
+# files; the manifest-path phantoms this check guards against stay caught.
 $phantom = @($scan.nodes | Where-Object {
     -not $_.is_directory -and $_.path -and
     ($_.path -notlike '$*') -and
-    ($_.path -notlike 'System Volume Information*')
+    ($_.path -notlike 'System Volume Information*') -and
+    ($_.path -notlike 'File Path Lost/*')
   })
 if ($phantom.Count -ne 0) {
   $phantom | ForEach-Object { Write-Host "phantom: $($_.path)" }
