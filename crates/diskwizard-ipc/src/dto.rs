@@ -433,6 +433,10 @@ pub struct RecoveryJobInfo {
     pub scan_id: String,
     pub node_ids: Vec<String>,
     pub destination: String,
+    /// The options the job actually runs with (resolved defaults), so the
+    /// UI's RecoveryJob.options is the real value, not a client-side
+    /// substitute. (T12 fix: get_recovery_state options.)
+    pub options: RecoveryOptions,
     pub status: String,
     /// The options this job actually runs with — the get_recovery_state
     /// contract (the UI previously showed its own defaults).

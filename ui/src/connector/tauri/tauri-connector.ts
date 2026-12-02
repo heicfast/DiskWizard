@@ -298,6 +298,7 @@ export function createTauriConnector(): RecoveryConnector {
           readonly scanId: string;
           readonly nodeIds: readonly string[];
           readonly destination: string;
+          readonly options: RecoveryOptions;
           readonly status: RecoveryJob['status'];
         }>('get_recovery_state', { jobId });
         return {
@@ -305,7 +306,15 @@ export function createTauriConnector(): RecoveryConnector {
           scanId: info.scanId,
           nodeIds: [...info.nodeIds],
           destination: info.destination,
-          options: recoveryOptions.get(jobId) ?? DEFAULT_RECOVERY_OPTIONS,
+          // The job's REAL resolved options (T12: from the engine, not a
+          // client-side registry substitute).
+          options: {
+            collision: info.options.collision ?? DEFAULT_RECOVERY_OPTIONS.collision,
+            rebuildFolders: info.options.rebuildFolders ?? DEFAULT_RECOVERY_OPTIONS.rebuildFolders,
+            keepEmptyFolders: info.options.keepEmptyFolders ?? DEFAULT_RECOVERY_OPTIONS.keepEmptyFolders,
+            fileRepair: info.options.fileRepair ?? DEFAULT_RECOVERY_OPTIONS.fileRepair,
+            verifyOnWrite: info.options.verifyOnWrite ?? DEFAULT_RECOVERY_OPTIONS.verifyOnWrite,
+          },
           status: info.status,
         };
       },
@@ -320,7 +329,12 @@ export function createTauriConnector(): RecoveryConnector {
         const channel = new Channel<RecoveryProgressEvent>();
         channel.onmessage = cb;
         void invoke('subscribe_recovery_progress', { jobId, channel }).catch(() => undefined);
-        return () => undefined;
+        // Real unsubscribe: drop the job's sinks server-side so a closed
+        // results page stops receiving broadcasts (the old no-op return
+        // leaked every subscriber for the job's lifetime).
+        return () => {
+          void invoke('unsubscribe_recovery_progress', { jobId }).catch(() => undefined);
+        };
       },
       getRecoveryReport: (jobId) => call<RecoveryReport>('get_recovery_report', { jobId }),
     },
