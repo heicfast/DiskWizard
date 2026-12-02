@@ -32,18 +32,24 @@ export type ConnectorMode = 'mock' | 'tauri';
 
 export function connectorMode(): ConnectorMode {
   const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
-  // Explicit opt-in only (dev preview / the e2e mock build). A shipped build
-  // never sets it; the release env pins nothing.
-  if (v === 'mock') return 'mock';
+  // The explicit 'tauri' pin always wins.
   if (v === 'tauri') return 'tauri';
-  // A shipped build talks the real engine, unconditionally — no runtime
-  // detection here (the marker's timing is not a contract: v1.0.0's late
-  // marker shipped the simulator; v1.0.1's exclusion made it a blank
-  // window). If the shell is somehow absent, the real bridge's typed
-  // errors surface — never simulated data.
-  if (import.meta.env.PROD) return 'tauri';
-  // Dev inside the shell: the real adapter.
+  // A SHIPPED build talks the real engine unconditionally — a build-time
+  // decision, no runtime-marker timing involved (v1.0.0's late marker
+  // shipped the simulator's fake data; v1.0.1's exclusion turned the same
+  // race into a blank window). The ONE exception is `build:mock`
+  // (`vite build --mode mock`): the e2e/dev-preview artifact that deliberately
+  // includes the simulator. Vite sets MODE='mock' for that build only —
+  // distinguishable from every release build (MODE 'production').
+  const isMockBuild =
+    (import.meta.env as { readonly MODE?: string }).MODE === 'mock';
+  if (import.meta.env.PROD && !isMockBuild) return 'tauri';
+  // Inside the desktop shell the REAL engine is unconditional — the
+  // runtime marker present means the real bridge can invoke.
   if (isTauriRuntime()) return 'tauri';
+  // No shell, not shipped: the explicit simulator opt-in is the only
+  // remaining legal backend (tests / dev preview).
+  if (v === 'mock') return 'mock';
   // Dev in a plain browser with NO opt-in: the honest hard stop (v1.1.0) —
   // a silent simulator here is the "fake disks / fake scan" failure mode.
   throw new Error(

@@ -82,8 +82,12 @@ describe('connector selection — real engine inside the Tauri shell (T9)', () =
       });
     });
 
-    it('PROD + explicit VITE_CONNECTOR=mock keeps the simulator (the build:mock opt-in)', async () => {
+    it('PROD + the build:mock opt-in (MODE=mock) keeps the simulator — the e2e/dev artifact', async () => {
+      // `pnpm build:mock` = `vite build --mode mock` → MODE='mock' (loads
+      // .env.mock: VITE_CONNECTOR=mock). This is the ONE shipped-ish build
+      // that includes the simulator, and it is never a release artifact.
       vi.stubEnv('VITE_CONNECTOR', 'mock');
+      vi.stubEnv('MODE', 'mock');
       const mode = await importMode();
       withProd(true, () => {
         expect(mode()).toBe('mock');

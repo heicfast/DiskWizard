@@ -79,10 +79,6 @@ export default defineConfig(({ command, mode }) => ({
   test: {
     globals: true,
     environment: 'jsdom',
-    // The test backend is the simulator BY EXPLICIT OPT-IN (matches the
-    // production rule: no silent simulator fallback — a test run without
-    // this flag fails loudly rather than faking the engine).
-    env: { VITE_CONNECTOR: 'mock' },
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
     css: false,
