@@ -573,3 +573,22 @@ Stage Summary:
 - The first development release v0.1.0-dev.1 is LIVE at github.com/heicfast/DiskWizard/releases (prerelease-flagged, self-signed dev cert clearly labeled, checksums published). Built from 2ce2ec7 by release run 46857674647 on a real Windows runner.
 - The CI chain that started red at 6b81139 is fully green: all six workflows at 2c55ae4, release green at 2ce2ec7. Every intermediate failure was diagnosed from its downloaded log and fixed at the root with the evidence cited in the commit message — no blind retries.
 - REMAINING (the user's part, never fabricatable from here): T16 real-device validation — install v0.1.0-dev.1 on the test machine (NVMe / SATA SSD / SATA HDD / USB-bridged / SD), exercise the Disk Health page on every drive, capture evidence per worklog/VALIDATION/SMART/T16-TEST-MACHINE-RUNBOOK.md. The runner evidence (SMART-less Azure virtual disks) is committed; NVMe-log and ATA-table parses on real spinning/NVMe hardware await the user's machines. Sandbox honesty: this session ran on Linux; every Windows behavior claim above is a downloaded runner log or a Microsoft citation, not a local observation.
+
+## Session wiring-stable-release (2026-12-02) — start
+
+- **Task:** full wiring, real data & first stable release — remove every mock, wire
+  UI → IPC → core → device/database, align the local database to the research corpus's
+  reference design, update every doc to reality, fix every surfaced defect, ship the
+  stable release.
+- **Baselines recorded:** DiskWizard `60d0424` (pre-session HEAD), corpus `be0cfe9`
+  (read-only). Both repos cloned fresh; remotes verified; push access confirmed
+  (credential store outside the repo, token never committed).
+- **Prompt saved redacted:** `worklog/session-wiring-stable-release-prompt.md`
+  (read twice before any change; phase gates 1–12 as listed there).
+- **Environment constraints (recorded honestly):** Linux sandbox — no Windows desktop,
+  no real disks, no interactive GUI. Windows-only surfaces will be validated via CI
+  (workflows) + code-level guarantees; anything that cannot be exercised here will be
+  recorded in `docs/OPEN-ITEMS.md` with precise scope, not faked.
+- **Next:** Phase 0 — agents A–G produce the seven context sheets
+  (PRODUCT-STATE, MOCK-INVENTORY, CORE-SURFACE, UI-EXPECTATIONS, REF-DATABASE,
+  DOC-INVENTORY, WIRING-PLAN), pushed before any code change.
