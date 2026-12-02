@@ -326,3 +326,11 @@ Work Log:
 
 Stage Summary:
 - S2 complete pending device-e2e confirmation on push. Next: S3 (T15 FilterFolder + PriorityDisplayType), S4 (T16 FileFilter.xml classifier), S5 (T17 signature registry), then the S7 CI sweep and S8 handoff.
+
+Work Log (Task 15 continued):
+- S3+S4 (T15+T16) @ 5857c2d: the filtering/category layer ported in one coherent unit. classify::category is now the FileFilter.xml membership port (1,481 extensions, 8 categories, first-category resolution for the 2 cross-duplicates .ari/.md); classify::summary_group (SumaryFileType families); is_junk_folder/is_junk_file (FilterFolder.ini equality lists); priority_rank (PriorityDisplayType.xml 5 tiers + 2-digit keys). IPC integration: junk suppression in filter_matches, priority as the type-sort minor key, category_id mapping the 8 contract ids directly. Corpus-fidelity test membership_matches_the_corpus_census verifies ALL 1,481 extensions against the mechanically generated census (filefilter_pairs.rs). PARITY-DELTAS D16/D17 recorded. Generator persisted at my-project scripts/gen_classify.py.
+- All tests green (50 lib + 17 integration core; 9 bridge); clippy -D warnings clean; pushed.
+
+Stage Summary (Task 15, interim):
+- DONE: S1 (session recovery), S2 ($Bitmap real-volume carrier fix d788437 — device-e2e confirmation pending on the CI run for that push), S3 (T15), S4 (T16) — pushed as d788437 + 5857c2d.
+- NEXT (precise scope): S5 (T17: signature registry — raw_signs.json 139 entries + 8 grammar validators + dual magic registries; all data + semantics already extracted in REF-SIGNATURES §1-§4), S6 (T14 result-groups corpus check), S7 (CI sweep incl. device-e2e on d788437+), S8 (handoff). If the next session opens with CI red on 5857c2d, the log is the first input.
