@@ -1,13 +1,27 @@
 /**
  * Connector factory — the ONLY place that decides which backend the UI talks to.
  *
- * Real engine, or nothing: inside the Tauri shell the UI ALWAYS talks the real
- * Rust engine. Outside the shell there is NO silent fallback — the real adapter
- * cannot invoke there, and faking an engine with simulated disks/scans/results
- * is exactly what a production product must never do. The deterministic
- * simulator is reachable ONLY by explicit build-time opt-in
- * (VITE_CONNECTOR=mock — `build:mock` / vitest / Playwright builds), never by
- * omission, never at runtime in a shipped build.
+ * Real engine, or nothing — and in SHIPPED builds the real engine at
+ * BUILD time:
+ *   - Inside the Tauri shell the real Rust engine is UNCONDITIONAL (the
+ *     v1.1.0 rule: no override can swap a simulator into the shell).
+ *   - A production build (import.meta.env.PROD) selects the real bridge
+ *     unconditionally TOO — the shipped decision never depends on WHEN (or
+ *     whether) the webview's `__TAURI_INTERNALS__` marker becomes visible.
+ *     v1.0.0 consulted that marker at module-evaluation time; on machines
+ *     where the webview's init script had not run yet the app silently fell
+ *     into the dev simulator (fake disks, fake scan, fake results). v1.0.1
+ *     excluded the simulator from the bundle, so the same late marker hit a
+ *     throwing stub — a blank window. v1.1.0 replaced the fallback with a
+ *     module-load throw, but the late-marker case STILL crashed the module
+ *     graph (a blank window, just louder). The build-time rule ends the
+ *     class: outside the shell the bridge's typed not-implemented errors
+ *     surface in the UI — visible, honest, never simulated.
+ *   - The deterministic simulator is reachable ONLY by explicit build-time
+ *     opt-in (VITE_CONNECTOR=mock — `build:mock` / vitest / the e2e
+ *     preview), never by omission, never silently.
+ *   - Dev in a plain browser without an opt-in → the labeled simulator
+ *     (dev preview's own backend; the dev panel labels it as SIMULATOR).
  *
  * Components and views import from src/queries — never from here directly
  * (enforced by eslint boundaries + scripts/arch-lint.mjs).
@@ -20,22 +34,25 @@ import { isTauriRuntime } from '../lib/runtime';
 
 export type ConnectorMode = 'mock' | 'tauri';
 
-/** True only when the build EXPLICITLY opted into the simulator. */
-function simulatorOptedIn(): boolean {
-  const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
-  return v === 'mock';
-}
-
 export function connectorMode(): ConnectorMode {
+  const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
+  // Inside the Tauri shell the real engine is UNCONDITIONAL — no override
+  // can swap a simulator in (v1.1.0 rule, kept).
   if (isTauriRuntime()) return 'tauri';
-  if (simulatorOptedIn()) return 'mock';
-  // No shell and no explicit opt-in: the honest hard stop. Returning a
-  // simulator here is the "fake disks / fake scan" failure mode — it
-  // must never happen silently.
-  throw new Error(
-    'DiskWizard requires the desktop shell: no real engine is available in a plain browser ' +
-      '(VITE_CONNECTOR=mock is a build-time opt-in for tests/dev preview only).',
-  );
+  // Explicit build-time opt-in only (build:mock / vitest / the e2e preview
+  // build — all browser contexts, never the shell, never a shipped default).
+  if (v === 'mock') return 'mock';
+  if (v === 'tauri') return 'tauri';
+  // A shipped build talks the real engine, unconditionally. NOT a throw:
+  // v1.1.0 hard-stopped here, which reintroduced the v1.0.1 failure mode —
+  // when the webview's marker arrives late, a module-load throw is exactly
+  // the blank window users reported. With this branch the shipped mode is
+  // fixed at BUILD time; if the runtime is somehow missing, the bridge's
+  // typed not-implemented errors surface in the UI instead (visible error
+  // card — verified by the shell-boot gate in both directions).
+  if (import.meta.env.PROD) return 'tauri';
+  // Dev in a plain browser: the labeled simulator (the dev panel marks it).
+  return 'mock';
 }
 
 /**

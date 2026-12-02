@@ -8,6 +8,13 @@
  */
 @import 'tailwindcss';
 @import 'tw-animate-css';
+/* Inter is BUNDLED (@fontsource) — the shipped app makes zero font network
+   requests; the old Google Fonts <link> was render-blocking and could
+   white-screen the webview on offline/firewalled machines. */
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
 @import '../theme/adopted/tokens.css';
 @import './tokens.css';
 

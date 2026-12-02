@@ -59,3 +59,68 @@ v1.0.1 ships the merged tree. Two v1.0.0 facts change:
    engine index, never client estimates over loaded pages.
 
 Everything else carries over from the v1.0.0 scope above.
+
+## v1.1.1 corrections (post-v1.0.1/v1.1.0 user reports, 2026-12-02)
+
+User reports: v1.0.0 "everything is simulated — fake disks, fake scan,
+fake results"; v1.0.1 "opens blank". Root cause of BOTH (one bug, two
+symptoms): `connectorMode()` consulted the webview's `__TAURI_INTERNALS__`
+marker at module-evaluation time. On machines where the webview's init
+script had not run by then:
+
+1. **v1.0.0 (fake everything)** — mode resolved `'mock'`, and v1.0.0's
+   bundle still contained the simulator → the deterministic fake world
+   rendered (fixture disks, tick-driven scan, procedural results).
+2. **v1.0.1 (blank window)** — mode resolved `'mock'`, but v1.0.1's
+   build-time simulator exclusion had replaced the mock module with a
+   stub that throws on construction → the module graph died before React
+   mounted → white window, no error.
+
+The repro harness (`ui/scripts/shell-boot-diagnostic.mjs`) boots the exact
+production bundle in a faithful simulated shell — with the marker present
+the v1.0.1 bundle mounts fine, proving the bundle was correct and the
+failure was the selection timing, not the bundle contents.
+
+CLOSED in v1.0.2:
+
+1. **Build-time mode for shipped builds** — `import.meta.env.PROD` → the
+   real engine bridge, unconditionally; no runtime detection participates
+   in the shipped decision (runtime detection only serves `pnpm dev`).
+   Two unit tests pin the branch (PROD + missing marker → real engine).
+2. **Boot watchdog** (`ui/index.html`, pre-bundle inline script) — if
+   `#root` stays empty or an early error fires, the exact errors are
+   painted as a visible diagnostic card. A silent blank window is now
+   impossible by construction.
+3. **Zero boot network** — Inter is bundled via `@fontsource/inter`; the
+   render-blocking Google Fonts `<link>` (a white-screen risk on
+   offline/firewalled machines) is gone.
+4. **Shell-boot CI gate** (`ui/playwright.shell.config.ts` +
+   `ui/e2e/shell/boot.spec.ts`, wired into e2e.yml) — every push boots
+   the exact production bundle in a simulated Tauri shell and asserts:
+   mount, real IPC invoked (`list_devices`), watchdog silent, zero
+   unhandled errors; outside the shell the typed error card renders
+   (never blank, never simulator data).
+5. **Browser e2e added to CI** — the mock-mode suite caught (and this
+   release fixes) two more pre-existing regressions it had found locally:
+   the SPA focus contract was dead wiring (`mainRef` never focused after
+   route change), and the simulator's folder model lacked the Windows
+   system paths (`$RECYCLE.BIN`, `Users\Public\Desktop`) the T9-2 quick
+   targets scan — so Recycle Bin quick scans failed in dev preview.
+6. **Release pipeline** — one authoritative UI build (inside
+   `cargo tauri build` via beforeBuildCommand); the redundant
+   pre-build step is gone.
+
+Verification status: all local UI gates green (typecheck, lint, 154 unit
+tests, production build + bundle-check, shell-boot 2/2, mock e2e 12/12);
+Rust source is untouched by this release (version bump only) — `cargo
+test --workspace` runs on both OSes in CI at push, and the release build
+itself compiles the workspace. Local cargo check was skipped (sandbox
+disk space; noted for honesty, not silently dropped).
+
+Release-line note: v1.1.0 (a parallel session) deleted the silent simulator
+fallback but hard-THREW at module load for a browser without an opt-in — on
+a machine with a late `__TAURI_INTERNALS__` marker that throw crashes the
+module graph: the v1.0.1 blank window again. v1.1.1 keeps v1.1.0's
+shell-unconditional rule and replaces the throw with the build-time PROD
+rule (real engine; typed errors surface in the UI). v1.0.2 (same session as
+v1.1.1, tagged from the pre-rebase 1.0.x tree) carries the same core fix.

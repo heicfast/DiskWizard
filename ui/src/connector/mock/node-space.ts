@@ -204,6 +204,47 @@ export class NodeSpace {
       created++;
     }
 
+    // Windows system paths every real volume carries. The UI's quick targets
+    // (T9-2) scan the system volume by these root-relative paths and the
+    // REAL engine resolves them against the MFT ($RECYCLE.BIN exists on
+    // every NTFS volume; Users\Public\Desktop on every Windows install) —
+    // the simulator models the same skeleton so folder-scoped scans (and
+    // `scan-scope-invalid` behavior for genuinely missing folders) behave
+    // identically in dev preview and the e2e suite.
+    for (const segments of [
+      ['$RECYCLE.BIN'],
+      ['Users'],
+      ['Users', 'Public'],
+      ['Users', 'Public', 'Desktop'],
+    ]) {
+      let parent = root;
+      for (const segment of segments) {
+        const existing = (this.childrenOf.get(parent.id) ?? [])
+          .map((id) => this.dirIndexById.get(id))
+          .find((rec) => rec !== undefined && rec.name.toLowerCase() === segment.toLowerCase());
+        if (existing) {
+          parent = existing;
+          continue;
+        }
+        const id = `d${created}`;
+        created++;
+        const rec: DirectoryRecord = {
+          id,
+          parentId: parent.id,
+          name: segment,
+          depth: parent.depth + 1,
+          fileCount: 0,
+          sizeBytes: 0,
+        };
+        this.dirs.push(rec);
+        this.dirIndexById.set(id, rec);
+        const siblings = this.childrenOf.get(parent.id) ?? [];
+        siblings.push(id);
+        this.childrenOf.set(parent.id, siblings);
+        parent = rec;
+      }
+    }
+
     // ---- file records ----
     const n = fileCount;
     this.fDir = new Uint32Array(n);
