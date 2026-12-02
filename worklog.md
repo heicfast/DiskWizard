@@ -892,3 +892,34 @@ Stage Summary:
   USB/SD SAT evidence, clean-Windows manual install — the Linux sandbox cannot perform the
   last; Windows CI + real-hardware e2e are the evidence channels).
 - User-facing handoff: my-project download/SESSION-HANDOFF-wiring-stable-release-2.md.
+
+
+## Session v1.1.0 hardening (2026-12-02, user-directed): the silent simulator fallback is DEAD
+
+- **User report:** v1.0.x showed fake disks / fake data / fake scan / fake results —
+  "literally nothing is real". Root cause confirmed in the code: `connectorMode()` in
+  ui/src/connector/index.ts returned 'mock' for ANY non-Tauri runtime — a production build
+  opened in a browser silently fell back to the simulator (fake disks, fake scans, fake
+  results) with no indication. Inside the desktop shell the engine was already real; the
+  browser path was the lie.
+- **Fix (1143c53):** connector factory rewritten — inside the Tauri shell the REAL engine
+  is unconditional (no override can swap a simulator in); outside the shell without an
+  explicit build-time opt-in (VITE_CONNECTOR=mock) the module HARD-THROWS at load
+  ('requires the desktop shell'). vitest sets the opt-in explicitly (vite.config.ts test
+  env). Selection tests pin all three semantics (browser+no-opt-in rejects at import;
+  Tauri+override = real engine; opt-in = simulator).
+- **Bundle verified:** production build contains ZERO simulator code — the only
+  'simulator' string is the exclusion stub's own error message. Budgets green
+  (main 119.6/200 KB gzip).
+- **v1.1.0 (2c0be73):** version bump (workspace + core/ipc/testkit pins + tauri.conf +
+  ui/package.json — serde_json pin restored after a sed artifact), release.yml truthful
+  hardening body (leads with THE change), OPEN-ITEMS v1.1.0 section (closed), prerelease
+  stays true (dev-signed installer must not present as Latest). Tag v1.1.0 pushed.
+- **Gates on the tagged tree:** 207 Rust tests, 153 vitest, tsc 0, eslint 0, clippy
+  -D warnings clean, bundle-check green. CI: all workflows triggered on 2c0be73
+  (release run queued at capture; the identical pipeline published v1.0.1 successfully).
+- **Note on 'fake data' beyond the browser path:** swept every feature surface for
+  sample/canned/demo/simulated literals — none remain in UI features (repair/lost-partition/
+  home/health read engine data; the old canned surfaces were removed in earlier batches).
+  The mock module itself remains ONLY for tests/dev-preview via the explicit opt-in —
+  it no longer ships.
