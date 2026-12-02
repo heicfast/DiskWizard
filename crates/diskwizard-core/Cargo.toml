@@ -15,14 +15,21 @@ tracing = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # Features verified against worklog/RUST-CRATES.md (agent E, crates.io API
 # 2026-11-30): Win32_Storage_Ioctl no longer exists; IOCTL/geometry types
-# live in Win32_System_Ioctl.
+# live in Win32_System_Ioctl. SMART additions verified against
+# worklog/REF-RUST-CRATES.md §a (2026-12-02): NVME_HEALTH_INFO_LOG lives in
+# Win32::Storage::Nvme; ATA_PASS_THROUGH_EX + IOCTL_ATA_PASS_THROUGH live in
+# Win32::Storage::IscsiDisc (NOT Ioctl).
 windows = { version = "0.62.2", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
   "Win32_System_Ioctl",
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Storage_Nvme",
+  "Win32_Storage_IscsiDisc",
 ] }
 
 [dev-dependencies]
 diskwizard-testkit = { path = "../diskwizard-testkit", version = "0.1.0" }
+# smart:: DTO wire-shape tests (camelCase pinning, CONTRIBUTING rule 10)
+serde_json = { workspace = true }

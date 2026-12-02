@@ -13,5 +13,6 @@ pub mod partitions;
 pub mod recover;
 pub mod scan;
 pub mod signatures;
+pub mod smart;
 
 pub use error::{Error, Result};
