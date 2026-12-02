@@ -678,10 +678,16 @@ fn smart_wire_shapes_match_the_ts_contract_exactly() {
 }
 
 #[test]
-fn list_health_devices_is_honest_on_linux_and_reports_unknown_devices() {
-    // On Linux the engine truthfully has no SMART surface: the command
-    // succeeds with devices whose smart is the all-None unsupported
-    // state (registry devices still appear; nothing is fabricated).
+fn list_health_devices_is_honest_per_platform_and_reports_unknown_devices() {
+    // Platform-truthful honesty contract (CI run 46832947573 lesson: the
+    // Windows runner's real disks came back Healthy via WMI — real data,
+    // correct):
+    // - Image devices (registered file paths) have NO SMART surface on
+    //   any platform: all-None, status Unknown, honest reason.
+    // - Real physical disks (Windows runners only): whatever the real
+    //   providers produced — status present, telemetry possibly
+    //   populated; never asserted to be Unknown.
+    // - On Linux there are no physical-disk rows at all.
     let dir = std::env::temp_dir().join(format!("dw-ipc-hlth-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -692,16 +698,33 @@ fn list_health_devices_is_honest_on_linux_and_reports_unknown_devices() {
     let out = diskwizard_ipc::list_health_devices(&state).unwrap();
     assert!(!out.is_empty(), "registered devices must appear");
     for hd in &out {
-        // The image device has no SMART data: every telemetry field is
-        // None, status Unknown, and the reason is the honest one.
-        let s = &hd.smart;
-        assert_eq!(
-            s.health_status,
-            Some(diskwizard_core::smart::HealthStatus::Unknown)
-        );
-        assert!(s.temperature_c.is_none());
-        assert!(s.power_on_hours.is_none());
-        assert!(s.unsupported_reason.is_some());
+        if hd.device.id.starts_with("image:") {
+            // The image device: no SMART data by construction.
+            let s = &hd.smart;
+            assert_eq!(
+                s.health_status,
+                Some(diskwizard_core::smart::HealthStatus::Unknown)
+            );
+            assert!(s.temperature_c.is_none());
+            assert!(s.power_on_hours.is_none());
+            assert!(s.unsupported_reason.is_some());
+        } else if cfg!(windows) {
+            // A real disk: the row EXISTS and carries a real status —
+            // Healthy/Warning/Critical from real providers (never
+            // fabricated), or Unknown with a reason when the transport
+            // has no SMART surface (SD card).
+            let s = &hd.smart;
+            assert!(
+                s.health_status.is_some(),
+                "real disk rows always carry a health_status (possibly Unknown)"
+            );
+            if s.health_status == Some(diskwizard_core::smart::HealthStatus::Unknown) {
+                assert!(
+                    s.unsupported_reason.is_some(),
+                    "Unknown status on a real disk must carry its reason"
+                );
+            }
+        }
     }
 
     // Unknown device id -> typed device-gone.
