@@ -71,24 +71,58 @@ jobs:
           # A dev release must never present as "Latest" — always prerelease.
           prerelease: true
           body: |
-            DiskWizard v1.0.0 — the first stable release. Every surface is
-            real or truthfully disabled; no mock, no simulated value ships.
+            DiskWizard v1.0.1 — the v1.0.0 line completed and corrected.
+
+            CORRECTIONS to v1.0.0 (surfaced by the wiring-merge audit,
+            docs/OPEN-ITEMS.md "v1.0.1 corrections"):
+            - v1.0.0's notes said "no mock, no simulated value ships". That
+              was NOT true of the 1.0.0 artifact: the (inert, unreachable
+              inside the shell) simulator code was still compiled into the
+              bundle. 1.0.1's production build EXCLUDES the simulator
+              module entirely (verified: zero simulator markers in the
+              shipped JS; `pnpm build:mock` exists only for dev preview
+              and the e2e server).
+            - Recover-all ignored the UI's per-row exclusions: the engine
+              dropped them at the IPC boundary, so "excluded" files were
+              still restored while the count subtracted them. Fixed:
+              excludeIds is honored by both the selection resolution and
+              the engine stats (bridge-tested).
+
+            Also in 1.0.1 (the merged wiring line):
+            - Smart select is engine-side: `smart_selection` ranks the FULL
+              filtered set (best file per name; deleted beats existing,
+              then confidence grade) — no client-side windowed heuristic.
+            - neededBytes and selected-bytes come from the engine
+              (`get_results_stats`: exact count + bytes over the real node
+              index) — never client estimates over loaded pages.
+            - Real recovery progress: currentFile, per-file byte progress,
+              the verifying phase, failed/skipped counts, measured ETA;
+              mid-file cancellation is honored (typed Cancelled on the
+              abort path; aborted attempts leave no temp files).
+            - Closing the window mid-scan: the first close warns, a second
+              within 5 s stops the scan honestly and exits.
+            - Scan HUD sector counts use the volume's real sector size.
+            - Sessions: .rsf v2 — the reference's record classes (volume
+              identity + partition context + boot snapshot), real
+              volume-label naming, and identity-verified volume re-attach
+              on resume (preview/recovery work after an app restart).
 
             What works (all real, CI-verified on Windows runners):
-            - Device list from real Windows enumeration (\\.\PhysicalDriveN,
+            - Device list from real Windows enumeration (\\.\\PhysicalDriveN,
               partition table + NTFS boot probes) with real SMART serials.
             - Quick scans: real MFT walk with live progress (real paths,
               real ETA), folder-scoped scans validated against the volume.
             - Results: paged/filtered/sorted queries over the real index;
               tree (path/type/raw); hex/text preview (256 KB cap — other
               types truthfully "preview not available").
-            - Recovery: byte-identical verified writes (SHA-256 per file),
-              real progress (currentFile/ETA/counts), mid-file cancel.
-            - Sessions: .rsf v2 save/load/resume with identity-verified
-              re-attach. Disk Health: NVMe/ATA/WMI SMART with per-field
-              provenance. Deep-scan repair dry-run: real findings.
+            - Recovery: byte-identical verified writes (SHA-256 per file).
+            - Sessions: .rsf v2 save/load/resume. Disk Health:
+              NVMe/ATA/WMI SMART with per-field provenance. Repair dry-run:
+              real findings; the repair page surfaces the engine's typed
+              verdicts verbatim.
             - Built from ${{ github.sha }} on a real Windows runner; the
-              full workspace + UI build with the REAL connector.
+              full workspace + UI build with the REAL connector and no
+              simulator code in the bundle.
 
             Known limitations (truthful, see docs/OPEN-ITEMS.md):
             - Installer is signed with a SELF-SIGNED DEVELOPMENT certificate

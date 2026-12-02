@@ -10,12 +10,12 @@ members = ["crates/diskwizard-core", "crates/diskwizard-ipc", "crates/diskwizard
 default-members = ["crates/diskwizard-core", "crates/diskwizard-ipc", "crates/diskwizard-testkit"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-diskwizard-core = { path = "crates/diskwizard-core", version = "1.0.0" }
+diskwizard-core = { path = "crates/diskwizard-core", version = "1.0.1" }
 thiserror = "2.0.21"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

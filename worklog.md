@@ -859,3 +859,14 @@ Stage Summary:
   (it predates the mock-exclusion; the inert simulator code was in the bundle). Also the
   1.0.0 tree has the exclusions defect. Plan: v1.0.1 from the merged tree with truthful
   correction notes.
+
+## Session wiring-stable-release (2026-12-02) — Batch D complete: full CI sweep green on the merged line
+
+- **9a26cb3 (the merge): all 6 workflows green** — ci 46897260381, fuzz 46897260374, e2e
+  46897260689 (full Windows workspace build), device-e2e 46897260336 (real VHD phases),
+  smart-e2e 46897260878 (real-hardware SMART), bench-regression 46897260800.
+- **5d682b2 (Batch C docs): all 6 green** — ci 46897645721, fuzz 46897645370, e2e 46897645317,
+  device-e2e 46897645301, smart-e2e 46897645287, bench-regression 46897645401.
+- Evidence: worklog/VALIDATION/STABLE-RELEASE/CI-STATUS-v1.0.1.md. Next: the v1.0.1 version
+  bump (Cargo workspace + dep pin + tauri.conf + ui/package.json — the last was left at 0.3.4
+  by the v1.0.0 bump) + the truthful corrections release body in release.yml, then the tag.

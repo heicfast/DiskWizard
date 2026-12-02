@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "diskwizard-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "diskwizard-ipc",
  "serde",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "diskwizard-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "diskwizard-testkit",
  "hex",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "diskwizard-ipc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "diskwizard-core",
  "diskwizard-testkit",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "diskwizard-testkit"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "diskwizard-core",
  "hex",
