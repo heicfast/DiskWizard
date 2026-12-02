@@ -1,0 +1,7 @@
+
+DeviceId FriendlyName      BusType MediaType   HealthStatus         Size
+-------- ------------      ------- ---------   ------------         ----
+0        Msft Virtual Disk SAS     Unspecified Healthy      161061273600
+1        Msft Virtual Disk SAS     Unspecified Healthy      161061273600
+
+

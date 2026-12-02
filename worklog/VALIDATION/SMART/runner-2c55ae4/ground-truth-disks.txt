@@ -1,0 +1,7 @@
+
+Number FriendlyName      SerialNumber BusType HealthStatus
+------ ------------      ------------ ------- ------------
+     0 Msft Virtual Disk              SAS     Healthy
+     1 Msft Virtual Disk              SAS     Healthy
+
+

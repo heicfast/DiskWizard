@@ -1,0 +1,24 @@
+smartctl 7.5 2025-04-30 r5714 [x86_64-w64-mingw32-2025-24H2] (AppVeyor)
+Copyright (C) 2002-25, Bruce Allen, Christian Franke, www.smartmontools.org
+
+=== START OF INFORMATION SECTION ===
+Vendor:               Msft
+Product:              Virtual Disk
+Revision:             1.0
+Compliance:           SPC-3
+User Capacity:        161,061,273,600 bytes [161 GB]
+Logical block size:   512 bytes
+Physical block size:  4096 bytes
+LU is thin provisioned, LBPRZ=0
+Logical Unit id:      0x60022480ec616f0a860c075bde66dba9
+Device type:          disk
+Local Time is:        Wed Dec 02 08:31:56 2026 CUT
+SMART support is:     Unavailable - device lacks SMART capability.
+
+=== START OF READ SMART DATA SECTION ===
+Current Drive Temperature:     0 C
+Drive Trip Temperature:        0 C
+
+Error Counter logging not supported
+
+Device does not support Self Test logging
