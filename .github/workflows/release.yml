@@ -6,12 +6,11 @@ permissions:
   contents: write
 jobs:
   windows-release:
-    # First development release pipeline (worklog/SMART-PLAN.md §7):
-    # full workspace build on a real Windows runner, UI built with the
-    # REAL connector (VITE_CONNECTOR=tauri — no mock anywhere, e2e.yml
-    # convention), NSIS installer, self-signed DEV certificate (clearly
-    # labeled development signing — not for production), SHA-256
-    # checksums, GitHub release with the mandated dev-release notes.
+    # Stable release pipeline (v1.0.0): full workspace build on a real
+    # Windows runner, UI built with the REAL connector (VITE_CONNECTOR=tauri
+    # — no mock anywhere), NSIS installer, self-signed DEV certificate
+    # (truthfully labeled — no production signing identity exists), SHA-256
+    # checksums, GitHub release with truthful stable-release notes.
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -72,19 +71,35 @@ jobs:
           # A dev release must never present as "Latest" — always prerelease.
           prerelease: true
           body: |
-            Development release for real-device testing. SMART support for
-            NVMe, ATA, and WMI reliability counters. Install on a test
-            machine; do not use on production data.
+            DiskWizard v1.0.0 — the first stable release. Every surface is
+            real or truthfully disabled; no mock, no simulated value ships.
 
-            - Built from ${{ github.sha }} on a real Windows runner.
-            - Installer is signed with a SELF-SIGNED DEVELOPMENT
-              certificate (labeled "DiskWizard Development Signing") —
-              Windows SmartScreen will warn; that is expected for a dev
-              build. Verify the SHA-256 in checksums.txt before installing.
-            - What to exercise: the Disk Health page on every drive —
-              NVMe health log, ATA S.M.A.R.T. attributes, WMI reliability
-              counters, truthful "not available on this transport" states.
-              Evidence runbook: worklog/VALIDATION/SMART/ (T16).
+            What works (all real, CI-verified on Windows runners):
+            - Device list from real Windows enumeration (\\.\PhysicalDriveN,
+              partition table + NTFS boot probes) with real SMART serials.
+            - Quick scans: real MFT walk with live progress (real paths,
+              real ETA), folder-scoped scans validated against the volume.
+            - Results: paged/filtered/sorted queries over the real index;
+              tree (path/type/raw); hex/text preview (256 KB cap — other
+              types truthfully "preview not available").
+            - Recovery: byte-identical verified writes (SHA-256 per file),
+              real progress (currentFile/ETA/counts), mid-file cancel.
+            - Sessions: .rsf v2 save/load/resume with identity-verified
+              re-attach. Disk Health: NVMe/ATA/WMI SMART with per-field
+              provenance. Deep-scan repair dry-run: real findings.
+            - Built from ${{ github.sha }} on a real Windows runner; the
+              full workspace + UI build with the REAL connector.
+
+            Known limitations (truthful, see docs/OPEN-ITEMS.md):
+            - Installer is signed with a SELF-SIGNED DEVELOPMENT certificate
+              ("DiskWizard Development Signing") — SmartScreen will warn
+              "Unknown publisher"; that is expected without a production
+              signing identity. Verify SHA-256 in checksums.txt first.
+            - Repair WRITE path (apply/undo) is typed not-implemented (the
+              engine is read-only on scanned sources). Lost-partition scan
+              reuses the standard scan; no partition-rebuild recovery yet.
+            - Deep-walk/carve stages and File Repair content repair are
+              deferred (docs/ROADMAP.md).
           files: |
             target/release/bundle/nsis/*.exe
             checksums.txt
