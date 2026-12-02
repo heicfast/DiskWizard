@@ -588,26 +588,6 @@ impl AppState {
         Ok(())
     }
 
-    /// End a recovery progress subscription (the unsubscribe half of the
-    /// subscribe/unsubscribe pair the contract documents — previously
-    /// missing, so channel sinks were retained for the job's lifetime).
-    pub fn unsubscribe_recovery(&self, job_id: &str) -> IpcResult<()> {
-        let job = self.get_recovery_job(job_id)?;
-        job.clear_sinks();
-        Ok(())
-    }
-
-    /// Engine-computed selection statistics (exact count + bytes over the
-    /// real node index) — see results::results_stats.
-    pub fn get_results_stats(
-        &self,
-        scan_id: &str,
-        selection: RecoverySelection,
-    ) -> IpcResult<ResultsStats> {
-        let job = self.get_scan_job(scan_id)?;
-        crate::results::results_stats(&job, &selection)
-    }
-
     // ---- sessions -------------------------------------------------------
 
     pub fn save_session(&self, scan_id: &str, path: Option<String>) -> IpcResult<SessionMeta> {
@@ -1304,12 +1284,6 @@ fn run_scan(
     // deep-walk/carve stages are deferred — docs/ROADMAP.md), tree-build 0.16.
     let control = job.control.clone();
     let scan_started = Instant::now();
-    // Incremental parent-path cache (directories only — files never parent
-    // anything). NTFS streams parents before children in MFT order, so the
-    // parent's path is usually resolved by the time a child arrives; unknown
-    // parents (orphaned / out-of-order) report None — never a fabricated
-    // path. Authoritative paths still come from build_paths at tree-build.
-    let mut dir_paths: BTreeMap<u64, String> = BTreeMap::new();
     let mut on_node = |node: FileNode| {
         let mut dtos = lock_writer(&job.dtos);
         let mut nodes = lock_writer(&job.nodes);
@@ -1322,27 +1296,11 @@ fn run_scan(
         if !node.is_directory {
             p.data_found_bytes += node.size;
         }
-        // Real current-path: resolved from the parent cache when the
-        // parent is known; honest None otherwise (was: always the bare
-        // name — the T10 finding).
-        let base = if node.record == diskwizard_core::ntfs::ROOT_RECORD {
-            Some(String::new())
-        } else {
-            dir_paths.get(&node.parent_record).cloned()
-        };
-        let resolved = base.map(|p| {
-            if p.is_empty() {
-                node.name.clone()
-            } else {
-                format!("{p}/{}", node.name)
-            }
-        });
-        if node.is_directory {
-            if let Some(p) = &resolved {
-                dir_paths.insert(node.record, p.clone());
-            }
-        }
-        p.current_path = resolved;
+        // The real walk-time path: the record's name + MFT record number.
+        // The FULL path needs parent chains resolved (tree-build); during
+        // the walk that is not yet knowable — this is the truthful
+        // intermediate value, not a fabricated full path.
+        p.current_path = Some(format!("{} [MFT {}]", node.name, node.record));
         p.throughput_bytes_per_second =
             p.bytes_scanned as f64 / scan_started.elapsed().as_secs_f64().max(0.001);
         dtos.push(dto);

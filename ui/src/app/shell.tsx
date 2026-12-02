@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTheme } from './theme';
-import { useScanSessionStore } from '@/stores/scan-session-store';
 import { useUiStore } from '@/stores/ui-store';
 import { DevPanel, PerfOverlay } from '@/features/dev-panel/dev-panel';
 import { Button } from '@/components/ui/button';
@@ -42,6 +41,7 @@ import {
   SidebarSdCardIcon,
 } from '@/components/ui/brand-icons';
 import { isTauriRuntime } from '@/lib/runtime';
+import { useScanSessionStore } from '@/stores/scan-session-store';
 
 /**
  * App shell (reference: landing-baseline_53c354a9.png) — #EBF2FF ice-blue
@@ -112,6 +112,21 @@ export function WizardShell(): React.JSX.Element {
   React.useEffect(() => {
     mainRef.current?.focus({ preventScroll: true });
   }, [location.pathname]);
+
+  // Close guard: an in-flight scan loses its thread when the window closes
+  // (the engine thread dies with the process). The completed scan auto-saved
+  // its session; a running one is lost work — confirm before that happens.
+  const activeScan = active;
+  React.useEffect(() => {
+    if (!activeScan) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      // Chrome requires returnValue; other engines ignore it.
+      e.returnValue = true;
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [activeScan]);
 
   const inExplorerFlow =
     location.pathname.startsWith('/scan/') || location.pathname.startsWith('/results');
