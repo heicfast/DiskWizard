@@ -708,3 +708,31 @@ Stage Summary:
   scripts/dev/check-windows.sh OK.
 - **Docs:** REF-DATABASE §8, PARITY-DELTAS D27 (divergences: UTC stamp clock,
   app-data sessions dir vs SaveScan, JSON container, v1 no-attach).
+
+## Session wiring-stable-release (2026-12-02) — honest stop at the step budget (T12+ not started)
+
+- **This session's line is pushed through `3883be4`** (all local gates green: fmt, clippy -D
+  warnings, 198 tests — 153 core + 18 seeded_image + 4 fragmented + 16 bridge + 1 ipc unit +
+  sibling's new folder-scope tests, scripts/dev/check-windows.sh OK). T4 (docs to reality,
+  d36a844) + T5/T6/T7/T8 (the .rsf reference alignment + the G4 identity-verified resume,
+  78fec4d) + the merge fix for the sibling's T9-2 formatting (3883be4).
+- **A parallel sibling session is executing the UI batches of the same WIRING-PLAN**
+  (cfa54f6 T9-1 connector default + truthful labeling; bb40532 T9-2 folder-scoped scans +
+  real folder picker via the new list_volume_directories command — 40 commands now; c02d54a
+  close-out). Coordination was fetch+rebase, never force-pushed, scopes divided
+  (sibling = UI, this session = Rust side). FETCH FIRST before any next push.
+- **NOT done by this session (precise resume points, all in worklog/WIRING-PLAN.md):**
+  T10 (real currentPath — today the node name, state.rs on_node; beforeunload guard),
+  T11 (smart-select over the full filtered set; engine selection-stats command), T12
+  (recovery progress real fields — currentFile/failed/skipped/verifying/eta are placeholders
+  at results.rs:856-958; unsubscribe_recovery_progress missing; get_recovery_state options;
+  mid-file cancel + Error::Cancelled construction), T13 (repair-page fake Repair-All +
+  canned samples; lost-partition fake scan-completed), T14/T15/T16 (IPC-CONTRACT doc — count
+  the now-40 commands), T17-T20 (CI sweep, v1.0.0 release — needs the 3-file version bump +
+  release.yml prerelease logic, evidence, OPEN-ITEMS final, handoff).
+- **Verify on next session:** whether T9-1's runtime connector detection still excludes the
+  MockConnector from release bundles (e2e.yml "no mock build" claim + bundle:check); the
+  CI runs triggered by d36a844/78fec4d/3883be4 (statuses live at the Actions page; the
+  sibling session also records run IDs in its close-outs).
+- **User-facing handoff snapshot saved** at my-project download/
+  (SESSION-HANDOFF-wiring-stable-release.md + worklog-snapshot.md + WIRING-PLAN.md copy).
