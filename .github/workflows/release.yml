@@ -31,15 +31,29 @@ jobs:
         # inside this one runner job; clearly labeled as such on the
         # release. Never a production identity. Signing uses
         # Set-AuthenticodeSignature (PowerShell built-in) because
-        # signtool.exe is not on the runner PATH (run 46850939919:
-        # "The term 'signtool' is not recognized").
+        # signtool.exe is not on the runner PATH (run 46850939919).
+        # A self-signed cert can never chain-validate on an untrusting
+        # machine (run 46854779057: "terminated in a root certificate
+        # which is not trusted") — that UnknownError status IS the
+        # expected state for dev signing and what users will see
+        # ("Unknown publisher"). The hard gate is therefore structural:
+        # every exe must carry a signature by exactly the created cert.
         run: |
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=DiskWizard Development Signing (self-signed, NOT for production)" -CertStoreLocation Cert:\CurrentUser\My
           "CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          $exe = Get-ChildItem "target\release\bundle\nsis\*.exe"
-          $sig = Set-AuthenticodeSignature -FilePath $exe.FullName -Certificate $cert -TimestampServer "http://timestamp.digicert.com" -HashAlgorithm SHA256
-          if ($sig.Status -ne 'Valid') { throw "Authenticode signing failed: $($sig.Status) - $($sig.StatusMessage)" }
-          "Signed with self-signed development certificate: $($cert.Thumbprint)" | Out-File -FilePath signing-note.txt
+          $exes = Get-ChildItem "target\release\bundle\nsis\*.exe"
+          foreach ($exe in $exes) {
+            Set-AuthenticodeSignature -FilePath $exe.FullName -Certificate $cert -TimestampServer "http://timestamp.digicert.com" -HashAlgorithm SHA256 | Out-Null
+          }
+          $lines = @("Signed with self-signed DEVELOPMENT certificate: $($cert.Thumbprint)", "Chain status below is expected: a self-signed dev cert cannot chain-validate on an untrusting machine (Windows will show 'Unknown publisher').", "")
+          foreach ($exe in $exes) {
+            $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+              throw "Authenticode signature missing or by the wrong certificate: $($exe.Name)"
+            }
+            $lines += "$($exe.Name): signed by $($sig.SignerCertificate.Thumbprint); chain status: $($sig.Status) ($($sig.StatusMessage))"
+          }
+          $lines | Out-File -FilePath signing-note.txt
       - name: Compute SHA-256 checksums
         run: |
           Get-FileHash "target\release\bundle\nsis\*.exe" -Algorithm SHA256 | Format-List | Out-String | Tee-Object -FilePath checksums.txt
