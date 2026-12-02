@@ -592,3 +592,17 @@ Stage Summary:
 - **Next:** Phase 0 — agents A–G produce the seven context sheets
   (PRODUCT-STATE, MOCK-INVENTORY, CORE-SURFACE, UI-EXPECTATIONS, REF-DATABASE,
   DOC-INVENTORY, WIRING-PLAN), pushed before any code change.
+
+## Session wiring-stable-release (2026-12-02) — Phase 0 close, gate set
+
+- **T2/T3 done:** six Phase 0 sheets pushed (`21dde19`); WIRING-PLAN.md gate document
+  written. Key corpus finding (REF-DATABASE.md, binary-grep cited): the reference uses NO
+  SQLite — its store is the proprietary `.rsf` record-decomposition session file. Per the
+  no-fabrication rule, DiskWizard stays on its working JSON `.rsf` store, semantically
+  aligned to the reference's record classes/naming/lifecycle where documented; SQLite
+  rejected as beyond-reference. 78 mock entries inventoried; batch plan T9–T14 set;
+  10 root-cause defect fixes queued (T15); 10 docs to create, 5 update, ~17 historical,
+  4 delete.
+- **Honest stop:** the sandbox turn's step budget ended here. Code changes (Phases 2–6)
+  are NOT started — WIRING-PLAN.md is the resume point; next action is T4 (docs to
+  reality) then T9 batch one (device list + default connector).
