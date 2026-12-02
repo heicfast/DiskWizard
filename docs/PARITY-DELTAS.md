@@ -538,3 +538,45 @@ vs T17-SEMANTICS Q3/Q4". This entry is that reconciliation:
   reference's LZNT1FindMatchStandard hash chain (§1.5); it is fixture/test
   support only, never a recovery path. XPRESS/LZX: zero corpus hits —
   not ported, not claimed.
+
+## D28 — The EBR chain + GPT hardening: interpretation boundaries (port-surface-ext 8.6)
+
+- Corpus: REF-PARTITION-EXT §1-§3 (Agent F): the walk FUN_18002de80 @
+  Partition_decompiled.c :32060-32133; IsExtended {0x05, 0x0F, 0x85} @
+  :32165-32178; the CExtendMBR rule FUN_18000a110 @ :6457-6508; the
+  bad-signature MBR = zeroed entries FUN_180009d40 @ :6332-6361; GPT header
+  validation FUN_1800078d0 @ :4805-4856; entries CRC FUN_180007b50 @
+  :4861-4878; IsGPTDisk backup detection @ :4166-4234; the 128 clamp
+  FUN_180002bd0 @ :1295-1300; the overlap walk FUN_180007720 @ :4727-4771.
+- Deliberate divergences / interpretation notes, each with the corpus
+  reason:
+  1. **Bad MBR signature → empty table, not an error** (FUN_180009d40's
+     zeroed-entry path). Previously a typed parse error; the reference's
+     observable walk yields nothing. Read failures stay errors.
+  2. **The hybrid-MBR BIOS-boot rule is not ported** (IsGPTDisk's firmware
+     boot-disk + BCD-hive reads — Windows registry context, no portable
+     engine consumer); the portable `sector-count × 2 < diskSectors` half
+     IS ported. The GUID→name table and LDM detection are deferred (no
+     consumer surface yet).
+  3. **Logical-volume indices are 5+** (Windows' own disk-numbering
+     convention): the reference's record model {raw entry, container LBA,
+     container LBA} carries no global index, but the product's volume ids
+     need one — primary slots 0..3, logical volumes 4+n.
+  4. **The iteration cap is reconciled to the loop shape**: the reference's
+     `iter > 0x31` counts the MBR as iteration 0 (:32099); this port's loop
+     starts at EBR1, so the cap fires at iter == 0x31 — both cap the walk
+     at 50 MBR/EBR sectors.
+  5. **MBR with ≥2 used extended entries is a typed parse error**
+     (FUN_1800097d0's verdict — the caller site is not pinned in the
+     corpus; the port applies it at the table level). The EBR-side rule
+     (≥2 data or ≥2 link entries) stops the chain and KEEPS prior
+     emissions — the walk's `< 0` break semantics (:32105-32106).
+  6. **Both-GPT-headers-damaged falls back to the MBR walk** and emits
+     the protective 0xEE entry as an ordinary entry (IsGPTDisk's "not
+     GPT" conclusion @ :4186-4221 + the CMBR walk's no-0xEE-exemption);
+     the boot probe filters it — it never becomes a volume.
+  7. **GPT strictness raised to the reference's**: entry size == 0x80
+     exactly, count clamped to 128, header + entries CRC32 (poly
+     0xEDB88320), MyLBA/AlternateLBA pair, usable-LBA bounds, entries
+     LBA outside the usable area, backup header at the last LBA. The
+     prior 92..1024 entry-size tolerance was looser than the reference.
