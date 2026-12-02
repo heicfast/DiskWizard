@@ -580,3 +580,43 @@ vs T17-SEMANTICS Q3/Q4". This entry is that reconciliation:
      0xEDB88320), MyLBA/AlternateLBA pair, usable-LBA bounds, entries
      LBA outside the usable area, backup header at the last LBA. The
      prior 92..1024 entry-size tolerance was looser than the reference.
+
+## D29 — The volume-validation port: interpretation boundaries (port-surface-ext 8.7)
+
+- Corpus: REF-VOLUME-CHECK.md (Agent D): strict DBR FUN_1800637c0 @
+  R :68170-68246; the loose recognizer CNtfsVolume::IsNtfsPartition @
+  L :19182-19192; the 6-step CCheckNTFSVolume FUN_1800045a0 @ F
+  :2758-3049; CheckMFT FUN_180062bd0 @ R :67742-67966; IsValidRootDir
+  FUN_180063480 @ R :68035-68125; GetTotalSectors FUN_180063410 @
+  R :68011-68030.
+- Deliberate divergences / interpretation notes, each with the corpus
+  reason:
+  1. **6-step steps 4 and 6 are NOT ported** — GetNTFSVersion's extraction
+     (:2997) and CollectTheLocationOfData (:3018) are not decoded in the
+     corpus; the port runs steps 1/2/3/5 only, with the reference's error
+     codes (0x1001/0x1008/0x1009/0x100b) preserved as typed variants.
+  2. **The $FILE_NAME gates go through the filename parser** — the corpus's
+     byte-level test (len@0x40 == 4 ∧ u64@0x42 == 0x540046004d0024 ∧
+     u16@0x4a == 0, :2909-2912) and `name == "$MFT"` are the same
+     semantics; the parser is the product's equivalent surface.
+  3. **GetTotalSectors' combine op** — the reference combines the
+     $Bitmap-derived size with the partition size via an UNRESOLVED op
+     (:67726); the port takes the conservative `min` when both are
+     non-zero, else the partition size as fallback.
+  4. **The dry-run mapping to the contract kinds** — the corpus's numeric
+     codes map onto the TS `RepairFindingKind` union (0x1001 →
+     boot-sector-mismatch; 0x1008/0x1009/$Bitmap/root → mft-record-error;
+     the backup probe → backup-dbr-stale); the union is product-side and
+     no new kind was invented.
+  5. **The dry-run never errors on a damaged volume** — a broken BPB
+     (strict fail) or bootstrap fail reports the finding and returns; the
+     reference's CheckDBR damaged verdict short-circuits the same way
+     (FUN_180062330 @ R :67391-67504). The WRITE ops (FixFromDBR /
+     UpdateDBR / Undo / the mirror sync) stay deferred: the Device trait
+     is read-only by design; `canApply` stays false with the precise scope
+     in docs/ROADMAP.md.
+  6. **The CheckMFT re-derivation rides the product's bootstrap** — the
+     corpus reads record 0 fresh at MFT_LCN × spc and re-derives the LCN
+     from its own $DATA runs; the product's MFT bootstrap (T5) performs
+     the identical validation at open, and the assessment reads the
+     run[0] LCNs from the records themselves (mft_lcn/mirr_lcn).

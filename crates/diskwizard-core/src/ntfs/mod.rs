@@ -13,6 +13,7 @@ pub mod metafiles;
 pub mod mft;
 pub mod record;
 pub mod runlist;
+pub mod volume_check;
 
 pub use attribute::{AttrData, Attribute, Resident};
 pub use boot::BootSector;

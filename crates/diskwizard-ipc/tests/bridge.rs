@@ -731,3 +731,44 @@ fn list_health_devices_is_honest_per_platform_and_reports_unknown_devices() {
     let err = diskwizard_ipc::get_smart_data(&state, "nope").unwrap_err();
     assert_eq!(err.code, "device-gone");
 }
+
+#[test]
+fn repair_dry_run_is_reference_derived_on_healthy_and_damaged_volumes() {
+    use diskwizard_ipc::dry_run_repair;
+
+    // A healthy seeded volume: no findings from the strict validator, the
+    // 6-step check, the CheckMFT assessment, or the $Bitmap-derived backup
+    // probe.
+    let (state, img, _manifest) = setup("repair-healthy");
+    let target = state.register_image(&img).unwrap();
+    let report = dry_run_repair(&state, &target).unwrap();
+    assert!(
+        report.findings.is_empty(),
+        "healthy volume must produce no findings: {:?}",
+        report.findings
+    );
+    assert!(!report.can_apply, "the write path stays deferred");
+
+    // A damaged boot sector (spc not a power of two — the strict
+    // validator's class, FUN_1800637c0 :68186-68190): the boot finding.
+    let (state2, img2, _m2) = setup("repair-damaged");
+    let mut bytes = std::fs::read(&img2).unwrap();
+    // The seed image is MBR-wrapped: the NTFS boot sector sits at the
+    // partition start (LBA 1), not at byte 0.
+    bytes[512 + 0x0D] = 3; // sectors-per-cluster: not a power of two
+    let dir = std::env::temp_dir().join(format!("dw-ipc-{}-repair-damaged2", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let img2 = dir.join("damaged.raw");
+    std::fs::write(&img2, &bytes).unwrap();
+    let target2 = state2.register_image(&img2).unwrap();
+    let report2 = dry_run_repair(&state2, &target2).unwrap();
+    assert!(
+        report2
+            .findings
+            .iter()
+            .any(|f| f.kind == "boot-sector-mismatch"),
+        "the strict validator's spc class must surface: {:?}",
+        report2.findings
+    );
+}

@@ -520,7 +520,14 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
     );
 
     let mut image = vec![0u8; (total_clusters * CS) as usize];
-    image[0..512].copy_from_slice(&boot_sector(total_clusters, mft_lcn, mirr_lcn));
+    let boot = boot_sector(total_clusters, mft_lcn, mirr_lcn);
+    image[0..512].copy_from_slice(&boot);
+    // The NTFS backup boot sector at the volume's LAST sector — the
+    // real-volume shape the reference's dual DBR probe checks
+    // (FixFromDBR's backup source at GetTotalSectors()−1,
+    // worklog/REF-VOLUME-CHECK.md §4.2).
+    let last = image.len() - 512;
+    image[last..last + 512].copy_from_slice(&boot);
 
     // Metadata records
     let in_use_dir = 0x0001 | 0x0002;

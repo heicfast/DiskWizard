@@ -1133,39 +1133,161 @@ pub fn open_path(path: &str) -> IpcResult<()> {
     }
 }
 
-/// Real repair dry-run: boot sector, backup DBR and MFT record 0 checks
-/// against the actual volume. The WRITE path (apply/undo) is deliberately
-/// deferred — the engine never writes to a scanned source (docs/ROADMAP.md).
+/// Real repair dry-run, reference-derived: RawFixer's strict DBR validator,
+/// CCheckNTFSVolume's 6-step check, the CheckMFT re-derivation, and the
+/// backup-DBR probe at the $Bitmap-re-derived last sector
+/// (worklog/REF-VOLUME-CHECK.md; the port notes the contract-kind mapping).
+/// The WRITE path (apply/undo = FixFromDBR/UpdateDBR/Undo) is deliberately
+/// deferred — the engine never writes to a scanned source
+/// (docs/ROADMAP.md: precise scope).
 pub fn dry_run_repair(state: &AppState, device_id: &str) -> IpcResult<RepairDryRun> {
+    use diskwizard_core::ntfs::volume_check as vc;
+
     let (dev, volume, _, _) = state.find_volume(device_id)?;
     let offset = volume.offset;
+    let partition_sectors = volume.size / 512;
     let mut findings = Vec::new();
     let mut boot = vec![0u8; 512];
     dev.read_at(offset, &mut boot).map_err(IpcError::from)?;
-    let boot_ok = &boot[3..11] == b"NTFS    " && boot[510] == 0x55 && boot[511] == 0xAA;
-    if !boot_ok {
+    // RawFixer's strict DBR validator (FUN_1800637c0 @ R :68170-68246).
+    let strict = vc::strict_dbr_validate(&boot).err();
+    if let Some(e) = strict {
         findings.push(RepairFinding {
             id: "boot".into(),
             kind: "boot-sector-mismatch".into(),
-            where_: "partition byte 0".into(),
+            where_: format!("LBA 0 ({e})"),
             description_key: "repair.bootSectorMismatch".into(),
             fixable: false,
             severity: "critical".into(),
         });
+        // The BPB is structurally broken: the volume cannot be opened for
+        // the deep checks — the finding list is the honest report (the
+        // reference's CheckDBR damaged verdict short-circuits the same
+        // way, FUN_180062330 @ R :67391-67504).
+        return Ok(RepairDryRun {
+            device_id: device_id.to_string(),
+            findings,
+            can_apply: false,
+        });
     }
-    // Backup DBR at the last sector of the volume.
+    // The loose recognizer gate (CNtfsVolume::IsNtfsPartition): if even the
+    // loose triple fails, the deeper checks cannot run — report and stop.
+    if !vc::loose_ntfs_recognize(&boot) && strict.is_none() {
+        // Recognized at scan time (the volume is registered) but the triple
+        // no longer holds — treat as the boot finding rather than silence.
+        findings.push(RepairFinding {
+            id: "boot-loose".into(),
+            kind: "boot-sector-mismatch".into(),
+            where_: "LBA 0 (OEM/geometry triple)".into(),
+            description_key: "repair.bootSectorMismatch".into(),
+            fixable: false,
+            severity: "critical".into(),
+        });
+        return Ok(RepairDryRun {
+            device_id: device_id.to_string(),
+            findings,
+            can_apply: false,
+        });
+    }
+    // Open the volume at the partition offset for the deep checks. A
+    // boot-level-passed volume that still fails to bootstrap reports the
+    // $MFT-record finding (the 0x1008 class) instead of an error — a
+    // repair report must carry the verdict, not fail on it.
+    let vol = match NtfsVolume::open(Arc::new(OffsetDevice::new(
+        dev.clone(),
+        offset,
+        volume.size,
+    ))) {
+        Ok(v) => v,
+        Err(_) => {
+            findings.push(RepairFinding {
+                id: "mft0".into(),
+                kind: "mft-record-error".into(),
+                where_: "MFT record 0 (bootstrap)".into(),
+                description_key: "repair.mftRecordError".into(),
+                fixable: false,
+                severity: "critical".into(),
+            });
+            return Ok(RepairDryRun {
+                device_id: device_id.to_string(),
+                findings,
+                can_apply: false,
+            });
+        }
+    };
+    // The 6-step check (FUN_1800045a0 @ F :2758-3049) — the reference's
+    // error codes mapped onto the contract's finding kinds.
+    for code in vc::check_volume(&vol, partition_sectors) {
+        let (id, kind, where_, description_key, severity) = match code {
+            vc::VolumeCheckCode::SizeMismatch => (
+                "size",
+                "boot-sector-mismatch",
+                "total sectors @0x28",
+                "repair.bootSectorMismatch",
+                "warning",
+            ),
+            vc::VolumeCheckCode::MftRecord => (
+                "mft0",
+                "mft-record-error",
+                "MFT record 0",
+                "repair.mftRecordError",
+                "critical",
+            ),
+            vc::VolumeCheckCode::MftMirror => (
+                "mirr",
+                "mft-record-error",
+                "$MFTMirr first record",
+                "repair.mftRecordError",
+                "warning",
+            ),
+            vc::VolumeCheckCode::Bitmap => (
+                "bitmap",
+                "mft-record-error",
+                "$Bitmap",
+                "repair.mftRecordError",
+                "warning",
+            ),
+        };
+        findings.push(RepairFinding {
+            id: id.into(),
+            kind: kind.into(),
+            where_: where_.into(),
+            description_key: description_key.into(),
+            fixable: false,
+            severity: severity.into(),
+        });
+    }
+    // The CheckMFT re-derivation (FUN_180062bd0 @ R :67742-67966): the
+    // root-dir verdict is part of the assessment.
+    let assessment = vc::check_mft_assessment(&vol);
+    if !assessment.root_dir_ok {
+        findings.push(RepairFinding {
+            id: "root".into(),
+            kind: "mft-record-error".into(),
+            where_: "MFT record 5".into(),
+            description_key: "repair.mftRecordError".into(),
+            fixable: false,
+            severity: "critical".into(),
+        });
+    }
+    // The backup DBR at the $Bitmap-re-derived last sector
+    // (GetTotalSectors, FUN_180063410 @ R :68011-68030 — never the
+    // possibly-damaged DBR's own total).
+    let total = vc::total_sectors_from_bitmap(&vol, partition_sectors);
     let mut backup = vec![0u8; 512];
-    let backup_ok = volume
-        .size
-        .checked_sub(512)
-        .and_then(|o| dev.read_at(offset + o, &mut backup).ok())
-        .map(|_| &backup[3..11] == b"NTFS    " && backup[510] == 0x55 && backup[511] == 0xAA)
+    let backup_ok = total
+        .checked_sub(1)
+        .and_then(|last| {
+            dev.read_at(offset + last * 512, &mut backup)
+                .ok()
+                .map(|_| vc::loose_ntfs_recognize(&backup))
+        })
         .unwrap_or(false);
-    if boot_ok && !backup_ok {
+    if strict.is_none() && !backup_ok {
         findings.push(RepairFinding {
             id: "backup-dbr".into(),
             kind: "backup-dbr-stale".into(),
-            where_: "last sector of the volume".into(),
+            where_: "last sector of the volume ($Bitmap-derived)".into(),
             description_key: "repair.backupDbrStale".into(),
             fixable: false,
             severity: "warning".into(),
