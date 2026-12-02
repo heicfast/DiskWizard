@@ -468,3 +468,14 @@ Work Log:
 
 Stage Summary:
 - The clean-room port line is CLOSED: every P0/P1/P2 module of the Task-13 matrix is ported, tested, integrated, corpus-cited, and CI-proven; the deferred surfaces carry precise scopes. The next port-line session (if any) starts from ROADMAP items 1-2 (deep scan, $ATTRIBUTE_LIST following) or the recycle-flow port — not from discovery.
+
+---
+
+## Task ID: 18 (recycle-flow port session — RECYCLE-SEMANTICS + DEEPSCAN-SEMANTICS, then the engine port)
+Agent: main agent (Z.ai) — same clean-room port prompt lineage; continuation session opened on ee3bd46, rebased at push onto the parallel SMART session's chain (cbfc1e3…7228d75; e78b036 all-5-green verified: ci 46817759639, e2e 46817759605, fuzz 46817759581, bench-regression 46817759580, device-e2e 46817759588; ee3bd46 4/5 with e2e 46818940661 in flight at open).
+
+Work Log:
+- Evidence phase (two parallel dig agents, before any code):
+  - worklog/RECYCLE-SEMANTICS.md — the dedicated recycle-flow port is evidence-based for the ENGINE CORE: the $I reader algorithm (FUN_1800365f0 @ NTFSSearchDLL_decompiled.c:43318-43483, RetDec twin agrees): version dword ∈ {1,2}, reads min(0x400, filesize) into a 0x418 buffer, UTF-16 path located dynamically (backward scan from wchar 511 for the last L'\', forward gate ':'+'\\'), original name = substring after the last backslash (UTF-8 via CP 65001), set on the $R twin (slot 1 + node+0x74 |= 4); the $I's +8 size and +0x10 FILETIME are NEVER read. Twin pairing (FUN_1800362f0 @ :43170): names equal case-insensitively with char[1] flipped I↔R (full remainder incl. extension), linear first-match-wins, CONSUMING dedup; insert gate name[0] ∈ {'$','#'}; partitioner FUN_1800369e0 @ :43544 (recycle-descendant test via the 4-literal folder test FUN_18002e5b0, tree-walk merge). Pairing across SID subfolders. 15 UNRESOLVED markers incl. the walk→recycle bridge (D19 re-confirmed) and the result-group layout contract (prose-level only).
+  - worklog/DEEPSCAN-SEMANTICS.md — ROADMAP item 1's scope CORRECTED by evidence: no whole-volume FILE-signature stride scan exists anywhere in the vendor corpus (the only sector-strided vendor scan is the RSTR/$LogFile-anchored MFT locator FUN_18000c890 @ :9452-9880); the "orphaned-record sweep" reads records from CANDIDATE FILES' DATA RUNS (FUN_18001a980:20957-21046 → FUN_18001acc0:21095+); the FILE+fixup stride walk exists only in the external OSS prior art (ntfs-recover scanner.rs:314-358, mft-rescue). Complete-vs-quick pinned (CNTFSSearchController 0x940B dual-vtable + $Bitmap build + USN cross-check + $MFTMirr cross-ref vs CNTFSQuickSearch 0x4E0B); quick→deep transition AUTOMATIC on quick completion ([GT-LOG]:48-70); DetourDirectoryTree merge (structured wins; carved attaches as File Path Lost/Reconstructed).
+- Port target this session: the recycle-flow engine core (fully corpus-grounded). The deep-scan port is re-scoped by the evidence and recorded (below + ROADMAP).
