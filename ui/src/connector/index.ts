@@ -1,15 +1,6 @@
 /**
  * Connector factory — the ONLY place that decides which backend the UI talks to.
  *
-<<<<<<< HEAD
- * Real engine, or nothing: inside the Tauri shell the UI ALWAYS talks the real
- * Rust engine. Outside the shell there is NO silent fallback — the real adapter
- * cannot invoke there, and faking an engine with simulated disks/scans/results
- * is exactly what a production product must never do. The deterministic
- * simulator is reachable ONLY by explicit build-time opt-in
- * (VITE_CONNECTOR=mock — `build:mock` / vitest / Playwright builds), never by
- * omission, never at runtime in a shipped build.
-=======
  * Real first, and in SHIPPED builds real unconditionally:
  *   - Production build (import.meta.env.PROD) → the real engine bridge, no
  *     exceptions. The decision must not depend on WHEN (or whether) the
@@ -23,17 +14,15 @@
  *     somehow missing the typed errors from the real bridge surface instead
  *     of simulated data.
  *   - Dev inside the Tauri shell → real adapter.
- *   - Dev in a plain browser → the deterministic, labeled SIMULATOR (the
- *     real adapter cannot invoke there). Never a silent default that fakes
- *     the engine: the dev panel labels it.
+ *   - Dev in a plain browser with NO opt-in → the module HARD-THROWS
+ *     (v1.1.0 hardening): no silent simulator fallback exists anywhere.
+ *     The simulator is reachable only by the explicit build-time opt-in.
  *   - VITE_CONNECTOR=mock → simulator even in a build that includes it
  *     (`build:mock`, the e2e preview build). The release build never sets it.
->>>>>>> 634077b
  *
  * Components and views import from src/queries — never from here directly
  * (enforced by eslint boundaries + scripts/arch-lint.mjs).
  */
-
 import type { MockScenarioId, RecoveryConnector, ScenarioControl } from './contract';
 import { MockConnector } from './mock/mock-connector';
 import { createTauriConnector } from './tauri/tauri-connector';
@@ -41,24 +30,6 @@ import { isTauriRuntime } from '../lib/runtime';
 
 export type ConnectorMode = 'mock' | 'tauri';
 
-<<<<<<< HEAD
-/** True only when the build EXPLICITLY opted into the simulator. */
-function simulatorOptedIn(): boolean {
-  const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
-  return v === 'mock';
-}
-
-export function connectorMode(): ConnectorMode {
-  if (isTauriRuntime()) return 'tauri';
-  if (simulatorOptedIn()) return 'mock';
-  // No shell and no explicit opt-in: the honest hard stop. Returning a
-  // simulator here is the "fake disks / fake scan" failure mode — it
-  // must never happen silently.
-  throw new Error(
-    'DiskWizard requires the desktop shell: no real engine is available in a plain browser ' +
-      '(VITE_CONNECTOR=mock is a build-time opt-in for tests/dev preview only).',
-  );
-=======
 export function connectorMode(): ConnectorMode {
   const v = (import.meta.env as { readonly VITE_CONNECTOR?: unknown }).VITE_CONNECTOR;
   // Explicit opt-in only (dev preview / the e2e mock build). A shipped build
@@ -66,11 +37,19 @@ export function connectorMode(): ConnectorMode {
   if (v === 'mock') return 'mock';
   if (v === 'tauri') return 'tauri';
   // A shipped build talks the real engine, unconditionally — no runtime
-  // detection here (see the header: the marker's timing is not a contract).
+  // detection here (the marker's timing is not a contract: v1.0.0's late
+  // marker shipped the simulator; v1.0.1's exclusion made it a blank
+  // window). If the shell is somehow absent, the real bridge's typed
+  // errors surface — never simulated data.
   if (import.meta.env.PROD) return 'tauri';
-  // Dev: inside the shell the real adapter; in a browser the labeled simulator.
-  return isTauriRuntime() ? 'tauri' : 'mock';
->>>>>>> 634077b
+  // Dev inside the shell: the real adapter.
+  if (isTauriRuntime()) return 'tauri';
+  // Dev in a plain browser with NO opt-in: the honest hard stop (v1.1.0) —
+  // a silent simulator here is the "fake disks / fake scan" failure mode.
+  throw new Error(
+    'DiskWizard requires the desktop shell: no real engine is available in a plain browser ' +
+      '(VITE_CONNECTOR=mock is a build-time opt-in for tests/dev preview only).',
+  );
 }
 
 /**
