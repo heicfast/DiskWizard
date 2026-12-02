@@ -40,6 +40,7 @@ fn lock_writer<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---- device registry ----------------------------------------------------
 
+#[derive(Clone)]
 struct RegisteredVolume {
     id: String,
     partition_index: Option<usize>,
@@ -132,16 +133,20 @@ fn kind_of(kind: &str) -> &'static str {
     }
 }
 
-/// Real used bytes from the volume's $Bitmap (allocated clusters × cluster
-/// size); None when the volume cannot be opened (reported as unknown).
-fn volume_used_bytes(
+/// Used bytes (from $Bitmap) and the real volume label (record 3's
+/// $VOLUME_NAME) of one candidate volume — one open, two facts, both real;
+/// each independently None on failure (never a guessed label).
+fn volume_stats(
     dev: &Arc<dyn diskwizard_core::device::Device>,
     offset: u64,
     size: u64,
-) -> Option<u64> {
+) -> Option<(u64, Option<String>)> {
     let vol = NtfsVolume::open(Arc::new(OffsetDevice::new(dev.clone(), offset, size))).ok()?;
     let bitmap = diskwizard_core::ntfs::bitmap::ClusterBitmap::load(&vol).ok()?;
-    Some(bitmap.allocated_count() * vol.boot.cluster_size)
+    Some((
+        bitmap.allocated_count() * vol.boot.cluster_size,
+        vol.volume_label(),
+    ))
 }
 
 /// Discover the NTFS volumes of an already-open whole-disk device: a
@@ -157,14 +162,19 @@ fn discover_volumes(
     let prefix = dev.descriptor().id;
     if partitions::probe_ntfs(&**dev, 0) {
         let size = dev.size();
+        let (used, label) = volume_stats(dev, 0, size)
+            .map(|(u, l)| (Some(u), l))
+            .unwrap_or((None, None));
         return vec![RegisteredVolume {
             id: format!("{prefix}:volume-0"),
             partition_index: None,
             offset: 0,
             size,
-            label: format!("{label_prefix} (whole disk)"),
+            // Real volume label when the volume carries one (record 3's
+            // $VOLUME_NAME); the device-identity fallback otherwise.
+            label: label.unwrap_or_else(|| format!("{label_prefix} (whole disk)")),
             fs: "ntfs".into(),
-            used: volume_used_bytes(dev, 0, size),
+            used,
         }];
     }
     let Ok(parts) =
@@ -175,14 +185,19 @@ fn discover_volumes(
     parts
         .iter()
         .filter(|p| p.ntfs)
-        .map(|p| RegisteredVolume {
-            id: format!("{prefix}:volume-{}", p.index),
-            partition_index: Some(p.index),
-            offset: p.offset_bytes,
-            size: p.size_bytes,
-            label: format!("{label_prefix} partition {}", p.index + 1),
-            fs: "ntfs".into(),
-            used: volume_used_bytes(dev, p.offset_bytes, p.size_bytes),
+        .map(|p| {
+            let (used, label) = volume_stats(dev, p.offset_bytes, p.size_bytes)
+                .map(|(u, l)| (Some(u), l))
+                .unwrap_or((None, None));
+            RegisteredVolume {
+                id: format!("{prefix}:volume-{}", p.index),
+                partition_index: Some(p.index),
+                offset: p.offset_bytes,
+                size: p.size_bytes,
+                label: label.unwrap_or_else(|| format!("{label_prefix} partition {}", p.index + 1)),
+                fs: "ntfs".into(),
+                used,
+            }
         })
         .collect()
 }
@@ -279,6 +294,64 @@ impl AppState {
             "device-gone",
             "target device/volume not found",
         ))
+    }
+
+    /// Re-open a loaded session's source volume **by identity**: enumerate
+    /// the current devices, probe each volume's boot serial, attach the one
+    /// that matches the session's persisted `VolumeContext`. Reference
+    /// semantics (corpus rsf-format--scan-session.md §5.5, workflow §7 step
+    /// 5): a restored session's recovery reads through the re-opened volume,
+    /// and the persisted volume identity is what makes that safe — a serial
+    /// mismatch means NO attach (preview/recovery then fail with their
+    /// existing typed errors), never a silent wrong-volume read. Enumeration
+    /// ids drift across reboots; the serial does not.
+    fn attach_session_volume(&self, job: &Arc<ScanJobHandle>, ctx: &VolumeContext) {
+        // Physical enumeration is a boot-sector probe per drive — refresh so
+        // a load right after app start still sees the disks (the registry is
+        // otherwise populated lazily by list_devices). Images keep their
+        // registrations through refresh.
+        let _ = self.refresh_devices();
+        // Snapshot candidates, then probe WITHOUT the registry lock (device
+        // IO under the state lock would serialize every UI call behind it).
+        let candidates: Vec<(Arc<dyn diskwizard_core::device::Device>, u64, u64)> = {
+            let Ok(inner) = lock(&self.inner) else {
+                return;
+            };
+            inner
+                .devices
+                .iter()
+                .flat_map(|d| d.volumes.iter().map(|v| (d.open.clone(), v.offset, v.size)))
+                .collect()
+        };
+        for (dev, offset, size) in candidates {
+            let volume_dev: Arc<dyn diskwizard_core::device::Device> =
+                Arc::new(OffsetDevice::new(dev, offset, size));
+            let Ok(opened) = NtfsVolume::open(volume_dev) else {
+                continue;
+            };
+            if opened.boot.volume_serial != ctx.volume_serial {
+                continue;
+            }
+            {
+                let mut v = lock_writer(&job.volume);
+                *v = Some(Arc::new(opened));
+            }
+            {
+                let mut sp = lock_writer(&job.source_path);
+                *sp = ctx.source_path.clone();
+            }
+            tracing::info!(
+                scan_id = %job.scan_id,
+                serial = ctx.volume_serial,
+                "session source volume re-attached by identity"
+            );
+            return;
+        }
+        tracing::warn!(
+            scan_id = %job.scan_id,
+            serial = ctx.volume_serial,
+            "session source volume not found — preview/recovery from this session will report the volume as unavailable"
+        );
     }
 
     // ---- devices domain -------------------------------------------------
@@ -516,17 +589,21 @@ impl AppState {
 
     pub fn save_session(&self, scan_id: &str, path: Option<String>) -> IpcResult<SessionMeta> {
         let job = self.get_scan_job(scan_id)?;
+        let label = job
+            .volume
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().and_then(|v| v.volume_label()))
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| job.target_label.clone());
         let file = path.map(PathBuf::from).unwrap_or_else(|| {
-            self.sessions_dir.join(format!(
-                "auto_{}_{}.rsf",
-                job.params.target_id.replace([':', '/', '\\'], "_"),
-                now_iso8601().replace(':', "")
-            ))
+            self.sessions_dir
+                .join(session_auto_name(&label, &now_iso8601()))
         });
         std::fs::create_dir_all(&self.sessions_dir)
             .map_err(|_| IpcError::new("unknown", "cannot create sessions directory"))?;
         let session = crate::state::SessionFile {
-            version: 1,
+            version: 2,
             meta: SessionMeta {
                 id: job.scan_id.clone(),
                 file_name: file
@@ -540,6 +617,12 @@ impl AppState {
                 completed: job.status() == "completed",
             },
             params: job.params.clone(),
+            volume_context: job
+                .volume_context
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_default(),
             nodes: lock(&job.nodes)?.clone(),
             paths: lock(&job.paths)?.clone(),
         };
@@ -566,7 +649,11 @@ impl AppState {
                 "session file is not a valid .rsf document",
             )
         })?;
-        if session.version != 1 {
+        // v2 adds the volume-context record; v1 files still load (results
+        // browsable) but carry no volume identity, so their volume is never
+        // auto-attached — a documented incompatibility, not a silent
+        // wrong-volume attach (the session rules forbid guessing).
+        if session.version > 2 {
             return Err(IpcError::new(
                 "session-corrupt",
                 "unsupported session version",
@@ -600,6 +687,16 @@ impl AppState {
                 .collect();
             let mut paths = lock(&job.paths)?;
             *paths = session.paths;
+        }
+        // Reference semantics (corpus rsf-format §5.5 / workflow §8): a
+        // restored session re-materializes the tree AND recovery reads
+        // through the re-opened volume — re-attach it by identity (v2 only).
+        if session.version >= 2 && session.volume_context.volume_serial != 0 {
+            self.attach_session_volume(&job, &session.volume_context);
+        }
+        {
+            let mut ctx = lock(&job.volume_context)?;
+            *ctx = Some(session.volume_context);
         }
         job.set_status("completed");
         job.set_stage("done");
@@ -641,7 +738,15 @@ impl AppState {
     }
 
     pub fn get_session_meta(&self, path: &str) -> IpcResult<SessionMeta> {
-        let text = std::fs::read_to_string(path)
+        // Bare names resolve against the sessions directory — the same rule
+        // load_session applies (listSessions exposes file names; the UI never
+        // holds absolute paths). The two used to disagree; one rule now.
+        let file = if path.contains('/') || path.contains('\\') {
+            PathBuf::from(path)
+        } else {
+            self.sessions_dir.join(path)
+        };
+        let text = std::fs::read_to_string(&file)
             .map_err(|_| IpcError::new("session-not-found", "session file not found"))?;
         let session: SessionFile = serde_json::from_str(&text).map_err(|_| {
             IpcError::new(
@@ -672,6 +777,40 @@ impl AppState {
 
 // ---- session file format -------------------------------------------------
 
+/// Volume identity + partition context persisted in a v2 `.rsf` — the
+/// semantic alignment to the reference's records 2 + 3 (corpus
+/// rsf-format--scan-session.md §2.2: record 2 = volume identity + stats,
+/// record 3 = partition context incl. the 512-byte boot-sector snapshot).
+/// It is what lets `load_session` re-open the source volume by identity
+/// instead of an unstable enumeration index, and what the volume-match
+/// check verifies against (the serial; the boot snapshot preserves the
+/// disk-identity bytes the way the reference's record 3 does).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+pub struct VolumeContext {
+    /// Source device path (e.g. `\\.\PhysicalDrive0` or the image path).
+    #[serde(default)]
+    pub source_path: String,
+    /// Partition offset/size the volume device windows (0/whole for
+    /// whole-disk volumes).
+    #[serde(default)]
+    pub offset_bytes: u64,
+    #[serde(default)]
+    pub size_bytes: u64,
+    /// Geometry: logical sector size + cluster size.
+    #[serde(default)]
+    pub sector_size: u32,
+    #[serde(default)]
+    pub cluster_size: u32,
+    /// The NTFS volume serial (boot sector +0x48) — the identity a loaded
+    /// session must match before its volume is re-attached.
+    #[serde(default)]
+    pub volume_serial: u64,
+    /// The 512-byte boot-sector snapshot (reference record 3). `None` when
+    /// the snapshot read failed — an honest absence, never a fabricated one.
+    #[serde(default)]
+    pub boot_sector: Option<Vec<u8>>,
+}
+
 /// The `.rsf` session document (versioned; written by `save_session`).
 ///
 /// Casing note (intentional, audit N-13): `meta` and `params` are bridge DTOs
@@ -681,13 +820,48 @@ impl AppState {
 /// types, and the format is frozen (`SessionFile` is a persisted format:
 /// casing changes are format changes, and the session rules forbid those).
 /// New fields follow their owning type's domain.
+///
+/// Version 2 (wiring session, 2026-12-02) adds `volume_context` — reference
+/// records 2+3 semantics. v1 files deserialize with the default context and
+/// load exactly as before (results browsable; volume NOT auto-attached
+/// because v1 carries no identity to verify against — documented, never a
+/// silent wrong-volume attach).
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct SessionFile {
     pub version: u32,
     pub meta: SessionMeta,
     pub params: ScanParams,
+    #[serde(default)]
+    pub volume_context: VolumeContext,
     pub nodes: Vec<FileNode>,
     pub paths: BTreeMap<u64, String>,
+}
+
+/// Reference-aligned auto-save name: `auto_<volume>_<MM>_<DD>_<HH>_<MM>_<SS>.rsf`
+/// (corpus rsf-format--scan-session.md §5.5, FUN_140273940 enumerates exactly
+/// this shape). The volume part is the real volume label when the volume
+/// carries one, else the scan's target label; sanitized per FUN_140286930
+/// (`/ * : ? " < > |` → `_`). Divergence (documented): the clock is UTC —
+/// the reference uses local SYSTEMTIME; `list_sessions` sorts by the
+/// embedded `savedAt` timestamp, so the filename clock is presentation only.
+fn session_auto_name(label: &str, now: &str) -> String {
+    const SANITIZED: &[char] = &['/', '*', ':', '?', '"', '<', '>', '|'];
+    let volume: String = label
+        .chars()
+        .map(|c| if SANITIZED.contains(&c) { '_' } else { c })
+        .collect();
+    // now is this crate's own ISO-8601 UTC output: YYYY-MM-DDTHH:MM:SS.mmmZ
+    let (date, time) = now.split_once('T').unwrap_or((now, ""));
+    let month_day = date.get(5..10).map(|s| s.replace('-', "_"));
+    let hhmmss = time.get(0..8).map(|s| s.replace(':', "_"));
+    format!(
+        "auto_{}_{}.rsf",
+        volume,
+        match (month_day, hhmmss) {
+            (Some(md), Some(h)) => format!("{md}_{h}"),
+            _ => now.replace([':', '-', 'T', '.'], "").replace('Z', ""),
+        }
+    )
 }
 
 // ---- scan job -------------------------------------------------------------
@@ -709,6 +883,9 @@ pub struct ScanJobHandle {
     pub index: Mutex<BTreeMap<String, usize>>,
     /// The open source volume, kept for preview + recovery after the scan.
     pub volume: Mutex<Option<Arc<NtfsVolume>>>,
+    /// Persisted volume identity + boot snapshot (the .rsf v2 record;
+    /// captured at scan time, restored at load time).
+    pub volume_context: Mutex<Option<VolumeContext>>,
     /// Source device path (overlap guard for recovery destinations).
     source_path: Mutex<String>,
     sinks: Mutex<Vec<Weak<dyn ScanProgressSink>>>,
@@ -750,6 +927,7 @@ impl ScanJobHandle {
             paths: Mutex::new(BTreeMap::new()),
             index: Mutex::new(BTreeMap::new()),
             volume: Mutex::new(None),
+            volume_context: Mutex::new(None),
             source_path: Mutex::new(String::new()),
             sinks: Mutex::new(Vec::new()),
             summary: Mutex::new(ScanSummary::default()),
@@ -1054,6 +1232,7 @@ fn run_scan(
 
     let volume_dev: Arc<dyn diskwizard_core::device::Device> =
         Arc::new(OffsetDevice::new(dev.clone(), volume.offset, volume.size));
+    let snapshot_dev = volume_dev.clone();
     let ntfs = match NtfsVolume::open(volume_dev) {
         Ok(v) => Arc::new(v),
         Err(e) => {
@@ -1065,6 +1244,33 @@ fn run_scan(
     {
         let mut v = lock_writer(&job.volume);
         *v = Some(ntfs.clone());
+    }
+    // Capture the volume identity + partition context + boot-sector snapshot
+    // for the .rsf (reference records 2+3 semantics). The snapshot is the
+    // actual boot sector just parsed — re-read from the volume device; a
+    // failed snapshot read stays None (honest absence). 512 bytes: the
+    // reference's record-3 snapshot size (a 4Kn sector truncates to the BPB
+    // region the parser consumes).
+    {
+        let mut sector = vec![0u8; ntfs.boot.bytes_per_sector as usize];
+        let snapshot = match snapshot_dev.read_at(0, &mut sector) {
+            Ok(()) => Some(sector[..512.min(sector.len())].to_vec()),
+            Err(e) => {
+                tracing::warn!(error = %e, "boot-sector snapshot read failed");
+                None
+            }
+        };
+        let ctx = VolumeContext {
+            source_path: job.source_path().unwrap_or_default(),
+            offset_bytes: volume.offset,
+            size_bytes: volume.size,
+            sector_size: ntfs.boot.bytes_per_sector as u32,
+            cluster_size: ntfs.boot.cluster_size as u32,
+            volume_serial: ntfs.boot.volume_serial,
+            boot_sector: snapshot,
+        };
+        let mut c = lock_writer(&job.volume_context);
+        *c = Some(ctx);
     }
     {
         let mut p = lock_writer(&job.progress);

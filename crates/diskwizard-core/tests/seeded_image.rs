@@ -66,6 +66,22 @@ fn scan_image(
 }
 
 #[test]
+fn volume_label_reads_record_3_volume_name() {
+    // Record 3's $VOLUME_NAME (0x70, UTF-16LE) — the label the .rsf
+    // auto-save name embeds (reference convention, corpus rsf-format §5.5).
+    let seeded = build(&specs());
+    let img = temp_path("volume-label").join("image.raw");
+    std::fs::write(&img, &seeded.image).unwrap();
+    let dev = Arc::new(ImageDevice::open(&img).unwrap());
+    let vol = NtfsVolume::open(dev).unwrap();
+    assert_eq!(
+        vol.volume_label().as_deref(),
+        Some(diskwizard_testkit::VOLUME_LABEL),
+        "the seeded label must read back from record 3"
+    );
+}
+
+#[test]
 fn quick_scan_finds_live_and_deleted_files() {
     let (_volume, nodes, summary, progress) = scan_image("scan");
     let seeded = specs();

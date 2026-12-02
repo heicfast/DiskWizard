@@ -298,6 +298,212 @@ fn session_save_list_load_roundtrip() {
     );
 }
 
+// ---- .rsf v2 (reference alignment, wiring session T6) --------------------
+
+/// The auto-save name follows the reference convention
+/// `auto_<volume>_<MM>_<DD>_<HH>_<MM>_<SS>.rsf` with the volume label
+/// sanitized per FUN_140286930 (corpus rsf-format--scan-session.md §5.5).
+/// The seeded image's record 3 carries the label "Seeded NTFS".
+#[test]
+fn session_auto_name_follows_the_reference_convention() {
+    let (state, img, _m) = setup("auto-name");
+    let scan_id = scan_seed(&state, &img);
+    let meta = state.save_session(&scan_id, None).unwrap();
+    assert!(
+        regex_auto_name(&meta.file_name).is_some(),
+        "auto-save name must be auto_<label>_<MM>_<DD>_<HH>_<MM>_<SS>.rsf, got {:?}",
+        meta.file_name
+    );
+    // get_session_meta resolves the SAME bare name load_session does.
+    let m = state.get_session_meta(&meta.file_name).unwrap();
+    assert_eq!(m.id, meta.id, "bare-name resolution must work for meta too");
+}
+
+/// Manual, dependency-free shape check for the reference name convention
+/// (a regex crate would be a new dependency for one assertion).
+fn regex_auto_name(name: &str) -> Option<()> {
+    let rest = name.strip_prefix("auto_Seeded NTFS_")?;
+    let stem = rest.strip_suffix(".rsf")?;
+    let parts: Vec<&str> = stem.split('_').collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    for p in &parts {
+        if p.len() != 2 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    // MM_DD_HH_MM_SS ranges (a stamp outside these is not a clock).
+    let n: Vec<u32> = parts.iter().map(|p| p.parse().unwrap()).collect();
+    let clock_ok =
+        (1..=12).contains(&n[0]) && (1..=31).contains(&n[1]) && n[2] < 24 && n[3] < 60 && n[4] < 60;
+    if clock_ok {
+        Some(())
+    } else {
+        None
+    }
+}
+
+/// v1 session files (pre-v2 tree, no volume context) still load: results
+/// are browsable; the volume is NOT auto-attached because v1 carries no
+/// identity to verify against — the documented v1 limitation, never a
+/// silent wrong-volume attach (preview fails its typed preview-missing-data).
+#[test]
+fn v1_session_file_loads_results_without_volume_attach() {
+    let (state, img, _m) = setup("v1-load");
+    let scan_id = scan_seed(&state, &img);
+    let meta = state.save_session(&scan_id, None).unwrap();
+    // Manufacture a v1 document: same tree, version 1, no volume_context.
+    let v2_text = std::fs::read_to_string(state.sessions_dir.join(&meta.file_name)).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&v2_text).unwrap();
+    v["version"] = serde_json::json!(1);
+    v.as_object_mut().unwrap().remove("volume_context");
+    let v1_name = "v1-session.rsf";
+    std::fs::write(
+        state.sessions_dir.join(v1_name),
+        serde_json::to_string(&v).unwrap(),
+    )
+    .unwrap();
+
+    let loaded = state.load_session(v1_name).unwrap();
+    let job = state.get_scan_job(&loaded).unwrap();
+    let page = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    assert!(page.total >= 9, "v1 results must load");
+    // The v1 limitation is honest: no identity → no volume → typed refusal.
+    let file_node = page
+        .nodes
+        .iter()
+        .find(|n| n.extension.as_deref() == Some("txt"))
+        .expect("seeded text file");
+    let err = results::request_preview(&job, &file_node.id).unwrap_err();
+    assert_eq!(err.code, "preview-missing-data");
+}
+
+/// The v2 regression for the loaded-session volume gap (archived
+/// CORE-STATE G4): a restored session re-opens its source volume by
+/// identity, so preview (and recovery) work after load — the reference's
+/// resume-without-rescan semantics (corpus workflow §7 step 5).
+#[test]
+fn loaded_v2_session_restores_volume_by_identity() {
+    let (state, img, _m) = setup("v2-attach");
+    let scan_id = scan_seed(&state, &img);
+    let before = results::query_results(
+        &state.get_scan_job(&scan_id).unwrap(),
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    let meta = state.save_session(&scan_id, None).unwrap();
+
+    // The persisted document carries the reference's record-2/3 semantics.
+    let text = std::fs::read_to_string(state.sessions_dir.join(&meta.file_name)).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["version"].as_u64(), Some(2), "save_session writes v2");
+    let ctx = &doc["volume_context"];
+    assert_eq!(ctx["volume_serial"].as_u64(), Some(0x1234_5678_9ABC_DEF0));
+    let boot = ctx["boot_sector"].as_array().unwrap();
+    assert_eq!(boot.len(), 512, "the boot-sector snapshot is 512 bytes");
+    let first2: Vec<u8> = boot[..2]
+        .iter()
+        .filter_map(|b| b.as_u64().map(|v| v as u8))
+        .collect();
+    assert_eq!(&first2, &[0xEB, 0x52], "snapshot bytes are the real DBR");
+
+    let loaded = state.load_session(&meta.file_name).unwrap();
+    let job = state.get_scan_job(&loaded).unwrap();
+    let after = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    assert_eq!(before.total, after.total, "tree survives the roundtrip");
+
+    // BEFORE the fix this failed preview-missing-data; now the volume is
+    // re-attached by identity and the real read succeeds.
+    let file_node = after
+        .nodes
+        .iter()
+        .find(|n| n.extension.as_deref() == Some("txt"))
+        .expect("seeded text file");
+    let payload = results::request_preview(&job, &file_node.id).unwrap();
+    match payload {
+        PreviewPayload::Hex { .. } | PreviewPayload::Text { .. } => {}
+    }
+}
+
+/// Identity is enforced, not assumed: a session whose stored serial matches
+/// no live volume attaches nothing — preview fails its typed refusal rather
+/// than reading a wrong volume.
+#[test]
+fn wrong_serial_session_attaches_no_volume() {
+    let (state, img, _m) = setup("wrong-serial");
+    let scan_id = scan_seed(&state, &img);
+    let meta = state.save_session(&scan_id, None).unwrap();
+    let text = std::fs::read_to_string(state.sessions_dir.join(&meta.file_name)).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v["volume_context"]["volume_serial"] = serde_json::json!(0xDEAD_BEEFu64);
+    let tampered = "tampered-serial.rsf";
+    std::fs::write(
+        state.sessions_dir.join(tampered),
+        serde_json::to_string(&v).unwrap(),
+    )
+    .unwrap();
+
+    let loaded = state.load_session(tampered).unwrap();
+    let job = state.get_scan_job(&loaded).unwrap();
+    let page = results::query_results(
+        &job,
+        &Default::default(),
+        &SortSpec {
+            field: "name".into(),
+            direction: "asc".into(),
+        },
+        &PageSpec {
+            offset: 0,
+            limit: 200,
+        },
+    )
+    .unwrap();
+    assert!(page.total >= 9, "results still browse without a volume");
+    let file_node = page
+        .nodes
+        .iter()
+        .find(|n| n.extension.as_deref() == Some("txt"))
+        .expect("seeded text file");
+    let err = results::request_preview(&job, &file_node.id).unwrap_err();
+    assert_eq!(
+        err.code, "preview-missing-data",
+        "a serial mismatch must never attach a volume"
+    );
+}
+
 #[test]
 fn wire_shapes_match_the_ts_contract_exactly() {
     // The TS adapter sends `{ kind: 'nodes', nodeIds: [...] }` and

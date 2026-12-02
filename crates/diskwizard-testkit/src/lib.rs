@@ -219,6 +219,21 @@ fn attr_resident_data(content: &[u8], id: u16) -> Vec<u8> {
     attr_resident_typed(0x80, content, id)
 }
 
+/// The volume label every seeded image carries in record 3's $VOLUME_NAME
+/// (read back by `NtfsVolume::volume_label`; asserted by the engine and
+/// bridge suites).
+pub const VOLUME_LABEL: &str = "Seeded NTFS";
+
+/// Resident `$VOLUME_NAME` (0x70): the volume label as UTF-16LE — the
+/// real on-disk form Windows writes (read by `NtfsVolume::volume_label`).
+fn attr_volume_name(name: &str) -> Vec<u8> {
+    let mut content = Vec::new();
+    for u in name.encode_utf16() {
+        content.extend_from_slice(&u.to_le_bytes());
+    }
+    attr_resident_typed(0x70, &content, 5)
+}
+
 /// Resident attribute of any type ($STANDARD_INFORMATION 0x10,
 /// $ATTRIBUTE_LIST 0x20, $DATA 0x80, ...).
 fn attr_resident_typed(attr_type: u32, content: &[u8], id: u16) -> Vec<u8> {
@@ -593,6 +608,10 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
         &[
             attr_standard_information(SI_META, 3),
             attr_file_name("$Volume", 5, 1),
+            // The real form: a resident $VOLUME_NAME (0x70) carrying the
+            // label as UTF-16LE (read by NtfsVolume::volume_label — the
+            // .rsf auto-save naming source).
+            attr_volume_name(VOLUME_LABEL),
             attr_resident_data(&[0u8; 8], 2),
         ],
     ));

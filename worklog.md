@@ -676,3 +676,35 @@ Stage Summary:
   'repaired', lost-partition canned scan, dev-panel parity, results local
   math, preview truthful disable), T15 defect list, T16 IPC-CONTRACT.md,
   T17–T18 CI sweep + release, T19–T20 OPEN-ITEMS + handoff.
+## Session wiring-stable-release (2026-12-02) — T6+T7+T8 complete: .rsf aligned to the reference session design
+
+- **Parallel-session coordination:** a sibling session landed T9-1 (the connector
+  default flip — real engine inside the shell, mock = labeled simulator outside it +
+  the settings/about truthful labeling, cfa54f6) while this session ran T4; adopted via
+  fetch+rebase, never force-pushed. This session took the Rust-side scope to avoid
+  collision; the sibling owns the UI batches.
+- **T6 (.rsf v2, corpus-cited):** `VolumeContext` in `SessionFile` (records 2+3
+  semantics: source path, partition offset/size, sector/cluster size, volume serial,
+  512-byte boot-sector snapshot — the actual DBR bytes read at scan time);
+  `auto_<volume>_<MM>_<DD>_<HH>_<MM>_<SS>.rsf` naming with the FUN_140286930 sanitizer
+  and the REAL volume label (new `NtfsVolume::volume_label()` reading record 3's
+  $VOLUME_NAME — the seeded testkit images now write one); `load_session` re-opens the
+  source volume BY IDENTITY (boot-serial match over the enumerated volumes — the G4
+  loaded-session gap: preview/recovery now work after resume, a serial mismatch
+  attaches nothing, v1 files documentably do not attach); `get_session_meta` bare-name
+  resolution aligned with `load_session`. v1 back-compat: serde-default context, loads
+  unchanged.
+- **T7+T8 (verification + docs):** per-session lifecycle, glob enumeration, auto-save
+  on completion+cancel verified as already matching; crash tolerance and chunked-zlib
+  container recorded UNRESOLVED-preserved (Decision B1.3); in-memory filtering
+  confirmed to BE the reference's query model with junk/priority ordering pinned by
+  the existing bridge test; paging labeled beyond-reference improvement. Evidence:
+  worklog/REF-DATABASE.md §8; PARITY-DELTAS D27.
+- **Tests:** 4 new bridge tests (auto-name convention incl. bare-name meta; v1 loads
+  without attach; v2 identity attach with real preview — the G4 regression;
+  wrong-serial never attaches) + 1 core test (volume_label reads record 3) + testkit
+  writes the real $VOLUME_NAME fixture. Full gates green locally: fmt, clippy -D
+  warnings, 153 core + 18 seeded_image + 4 fragmented + 16 bridge + 1 ipc unit,
+  scripts/dev/check-windows.sh OK.
+- **Docs:** REF-DATABASE §8, PARITY-DELTAS D27 (divergences: UTC stamp clock,
+  app-data sessions dir vs SaveScan, JSON container, v1 no-attach).

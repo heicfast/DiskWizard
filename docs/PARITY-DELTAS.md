@@ -620,3 +620,27 @@ vs T17-SEMANTICS Q3/Q4". This entry is that reconciliation:
      from its own $DATA runs; the product's MFT bootstrap (T5) performs
      the identical validation at open, and the assessment reads the
      run[0] LCNs from the records themselves (mft_lcn/mirr_lcn).
+
+## D27 — .rsf session alignment (wiring session T6, 2026-12-02)
+
+Aligned to the corpus-documented reference design (rsf-format--scan-session.md):
+record decomposition (v2 `VolumeContext` = records 2+3 incl. the boot snapshot),
+`auto_<volume>_<MM_DD_HH_MM_SS>.rsf` naming with the FUN_140286930 sanitizer and
+the real `$VOLUME_NAME` label, identity-verified volume re-attach on load.
+Divergences, all deliberate and evidence-based:
+
+1. **Stamp clock is UTC, not local time** — the reference embeds local
+   SYSTEMTIME in the file name; DiskWizard's chrono-free civil clock is UTC.
+   Presentation-only: `list_sessions` sorts by the embedded `savedAt` meta
+   timestamp, not the file name.
+2. **Store location** — `app_data_dir/sessions` (platform-correct) instead of
+   the reference's module-dir `SaveScan` folder. Same semantics: per-session
+   files, glob enumeration, auto-save accumulation.
+3. **Container format** — pretty JSON, not the reference's 4 KB-chunked
+   zlib with per-chunk stored/deflate fallback and corrupt-chunk → raw
+   tolerance. UNRESOLVED-preserved per Decision B1.3: byte-format mimicry of
+   a proprietary container is out of scope; a corrupt file fails loudly
+   (`session-corrupt`), never partially loads.
+4. **v1 sessions** — no volume identity → no auto-attach (preview/recovery
+   refuse with their typed errors). The alternative — attaching by
+   enumeration index — risks a silent wrong-volume read; forbidden.

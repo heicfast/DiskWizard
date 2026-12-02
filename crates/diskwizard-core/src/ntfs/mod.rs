@@ -27,6 +27,8 @@ use std::sync::Arc;
 
 pub const ROOT_RECORD: u64 = 5;
 pub const BITMAP_RECORD: u64 = 6;
+/// The `$Volume` metadata record (volume name + version/flags).
+pub const VOLUME_RECORD: u64 = 3;
 
 /// MFT record reference: low 48 bits record number, high 16 sequence
 /// (REF-FORENSIC.md — TSK; REF-NTFS-DEEP.md — parent-ref decoding).
@@ -94,5 +96,51 @@ impl NtfsVolume {
 
     pub fn read_record(&self, record: u64, buf: &mut Vec<u8>) -> Result<()> {
         self.mft.read_record(&*self.device, record, buf)
+    }
+
+    /// The volume label: record 3's resident `$VOLUME_NAME` (type 0x70),
+    /// UTF-16LE. `None` when the volume carries no label (an unnamed
+    /// volume is a legal real-world state) or the record is unreadable.
+    /// Used for the `.rsf` auto-save name the same way the reference uses
+    /// the volume name (corpus rsf-format--scan-session.md §5.5,
+    /// sanitizer FUN_140286930).
+    pub fn volume_label(&self) -> Option<String> {
+        let mut buf = Vec::new();
+        self.mft
+            .read_record_with_mirr(&*self.device, VOLUME_RECORD, &mut buf)
+            .ok()?;
+        record::validate_and_fixup(&mut buf, self.boot.bytes_per_sector).ok()?;
+        let hdr = record::parse_header(&buf).ok()?;
+        let attrs =
+            attribute::iterate(&buf, hdr.attributes_offset as usize, hdr.used_size as usize)
+                .ok()?;
+        for a in attrs {
+            if a.attr_type != 0x70 {
+                continue;
+            }
+            if let AttrData::Resident(r) = a.data {
+                let start = r.content_offset;
+                let end = start
+                    .checked_add(r.content_len as usize)
+                    .unwrap_or(buf.len())
+                    .min(buf.len());
+                if start >= end || (end - start) % 2 != 0 {
+                    return None;
+                }
+                let units: Vec<u16> = buf[start..end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                let label = String::from_utf16_lossy(&units);
+                let trimmed = label.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+                if trimmed.is_empty() {
+                    return None;
+                }
+                return Some(trimmed.to_string());
+            }
+        }
+        None
     }
 }

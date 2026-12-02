@@ -108,3 +108,49 @@ DiskWizard today persists whole-file JSON `.rsf` sessions. The corpus supports t
 | Browse-while-scanning (live) | re-workspace/artifacts/UIUX/dynamic-ground-truth--scan-phase-captured.md:57,105 |
 | DRWCfg.bin AES config cache | rsf-format--scan-session.md §6 (lines 453–461) |
 | .rsf fully reversed, corrections (NOT CryptoAPI) | worklog.md:122,128,155; rsf artifact §1 |
+
+## 8. Alignment outcomes (wiring session T6–T8, 2026-12-02)
+
+Implemented per Decision B1 (WIRING-PLAN) — corpus-cited, tested in
+`crates/diskwizard-ipc/tests/bridge.rs`:
+
+1. **Naming (T6)** — `auto_<volume>_<MM>_<DD>_<HH>_<MM>_<SS>.rsf` with the
+   volume label sanitized per FUN_140286930 (`/ * : ? " < > |` → `_`), the
+   label itself now the REAL record-3 `$VOLUME_NAME` (new
+   `NtfsVolume::volume_label()`, core). Divergence: the stamp clock is UTC
+   (the crate's chrono-free civil clock), the reference uses local
+   SYSTEMTIME (PARITY-DELTAS D27).
+2. **Record decomposition (T6)** — `.rsf` v2 adds `VolumeContext`: source
+   path, partition offset/size, sector/cluster size, volume serial, and the
+   512-byte boot-sector snapshot = the reference's records 2+3 semantics
+   (§2.2); nodes+paths remain the record-4 tree (extents included — FileNode
+   carries runs). v1 files load unchanged (serde default context).
+3. **Volume re-attach on load (T6, G4 fix)** — `load_session` re-opens the
+   source volume **by identity** (boot serial match across the enumerated
+   volumes) so preview/recovery work after resume — the reference's
+   resume-without-rescan semantics (workflow §7 step 5). A serial mismatch
+   attaches nothing (typed refusal at use time), never a wrong-volume read.
+   v1 files carry no identity → documented non-attach.
+4. **Lifecycle (T7)** — per-session files accumulating side-by-side ✓;
+   `list_sessions` enumerates `*.rsf` sorted by savedAt (superset of the
+   reference's `auto_*` glob — user-saved files list too) ✓; auto-save on
+   completion AND on cancel ✓ (matches the observed auto-save samples);
+   `get_session_meta` now resolves bare names like `load_session` (was
+   inconsistent).
+5. **Crash tolerance (T7)** — reference documents corrupt-chunk → raw
+   fallback (§3.2). UNRESOLVED-PRESERVED: the corpus chunked-zlib container
+   is a proprietary byte format; DiskWizard's `.rsf` is JSON — semantic
+   alignment only, byte-format mimicry out of scope (Decision B1.3). A
+   mid-save interruption leaves a partial JSON file which fails
+   `session-corrupt` loudly at load — honest, never a partial fake load.
+6. **Mid-scan checkpoint (T7)** — the reference documents NO transactional
+   checkpoint machinery (§3); ours matches (none). "Resume" = load a
+   completed/partial auto-saved tree, as in the reference.
+7. **Query behavior (T8)** — in-memory filtering over the live tree IS the
+   reference model (§4: CSetClassify/Check/Filter/Sort/SelNode threads over
+   the tree, no SQL) — `query_results`/`count_results`/trees serve from the
+   in-memory job state with the FilterFolder junk lists and
+   PriorityDisplayType ordering ported (both pinned by the
+   `junk_filter_and_priority_ordering` bridge test). DiskWizard's paging
+   (200-row pages, count-only) is a beyond-reference improvement, labeled as
+   such per §6.7 — never presented as a reference match.
