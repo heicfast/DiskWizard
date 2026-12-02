@@ -23,6 +23,15 @@ fn specs() -> Vec<SeedFile> {
         SeedFile::new("deleted_doc.docx", 2000, false).deleted(),
         SeedFile::new("deleted_note.txt", 100, true).deleted(),
         SeedFile::new("tiny.dat", 1, true),
+        // Compressed $DATA fixtures (the LZNT1 read-through): on-disk runs
+        // carry the LZNT1 stream; recovery must decode back to the logical
+        // content byte-identically. 20000 bytes spans 3 compression units
+        // (8192 = 16 clusters × 512); the deleted variant proves the same
+        // path works for extents-intact deleted records.
+        SeedFile::new("compressed.txt", 20000, false).compressed(),
+        SeedFile::new("deleted_compressed.docx", 9000, false)
+            .compressed()
+            .deleted(),
     ]
 }
 

@@ -55,6 +55,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "config.json".into(),
@@ -63,6 +64,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "tiny.dat".into(),
@@ -71,6 +73,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "notes.md".into(),
@@ -79,6 +82,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "photo.jpg".into(),
@@ -87,6 +91,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "report.pdf".into(),
@@ -95,6 +100,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "archive.zip".into(),
@@ -103,6 +109,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "video.mp4".into(),
@@ -111,6 +118,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "fragmented.bin".into(),
@@ -119,6 +127,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: false,
             fragments: 2,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "deleted_doc.docx".into(),
@@ -127,6 +136,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: true,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
         SeedFile {
             name: "deleted_note.txt".into(),
@@ -135,6 +145,7 @@ pub fn e2e_specs() -> Vec<SeedFile> {
             deleted: true,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         },
     ]
 }

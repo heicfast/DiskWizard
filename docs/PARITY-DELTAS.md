@@ -60,12 +60,20 @@
   for holes).
 - Delta: preserved; recorded so the silence is not misread as parity.
 
-## D5 — Compressed $DATA (T10; PRESERVE)
+## D5 — Compressed $DATA (T10 PRESERVE → port-surface-ext DECOMPRESS; SUPERSEDED)
 
-- Reference: no decompression exists anywhere in the scan/recovery engine
-  (verified greps, REF-NTFS §10).
-- Product: raw extents copied as-is; flags surfaced at scan time.
-- Delta: preserved — reference-equal.
+- The original record (T10): the ENGINE copy (NTFSSearchDLL) decompresses
+  nothing — raw extents copied as-is; preserved — reference-equal.
+- SUPERSEDED by this session's port (worklog/REF-NTFSLIB.md §1/§7): the
+  corpus's .mo line (NTFSUtil decompress.cpp, FUN_1800213e0 @ :25865 +
+  the ntfscopy driver FUN_18005b3b0 @ :70491) documents LZNT1
+  decompression at algorithm level — the vendor DOES decompress, in the
+  partition-ops product line. The recovery read-through now LZNT1-decodes
+  compressed $DATA (ntfs/lznt1.rs + recover::read_compressed): a measured
+  improvement over the engine copy's raw stream (a compressed file
+  recovered as usable bytes instead of an opaque LZNT1 blob), grounded in
+  the corpus's own format library.
+- Interpretation boundaries recorded as D27.
 
 ## D6 — Tree cycles and live children of deleted parents (T13; PRESERVE)
 
@@ -493,3 +501,40 @@ vs T17-SEMANTICS Q3/Q4". This entry is that reconciliation:
 - The corpus documents both endpoints (the walk's recycle-family exemption, D19; the dedicated recycle surface) but NOT the bridge between them. The port bridges with a scan post-pass on the rebuilt paths (scan/recycle.rs): partition recycle descendants (any path component passing the four-literal folder test FUN_18002e5b0 @ :37355 — the reference walks the parent chain, the port tests the rebuilt path's components, the same ancestry), pair twins (FUN_1800362f0 @ :43170 — char[1] flipped I↔R, case-insensitive full remainder, first-match-wins consuming), parse the $I stream (FUN_1800365f0 @ :43318-43483 — version {1,2}, the ':'+'\\' forward gate, the backward last-backslash scan, the name after it; +8/+0x10 never read), restore the name onto the $R twin (node+0x74 |= 4 @ :43463 → FileNode::recycled + the ResultNode attributes' "recycled"), and drop the consumed $I (the consuming dedup).
 - Leftovers: an unpaired twin or a failed $I parse stays listed (the reference's failure path is UNRESOLVED — never invented). Orphans under "File Path Lost" never reach the flow (no resolved path ⇒ no ancestry test; the reference's orphan handling under the recycle surface is UNRESOLVED). The result-group presentation (the "Recycle Bin" group node, the "$Recycle Bin\" display-path insertion @ DRWUI:731226-731231, the empty-state copy @ :1650347-1650520) is prose-level in the corpus — NOT ported; the restored name + recycled flag are the ported surface.
 - The bridge divergence: the reference applies the flow inside its engine tree (FUN_1800369e0's tree-walk merge); the port applies it after build_paths — same observable results (the renamed $R, the consumed $I), a different pass structure.
+
+## D27 — LZNT1 decompression: the interpretation boundaries (port-surface-ext, this commit)
+
+- Corpus: REF-NTFSLIB §1 (`[NU] FUN_1800213e0 @ :25865-26080`,
+  `FUN_180020e90 @ :25644-25768`, encoder mirror `[NL] FUN_1800012b0 @
+  :143-560`); §7 (`FUN_18005b3b0 @ :70491-71000`); §3.1
+  (GetCompressionUnitSize @ [NL]:6854-6866).
+- Deliberate divergences, each with the corpus reason:
+  1. **Compression-unit derivation** — `2^field × bytes-per-cluster` (the
+     raw +0x22 field). The corpus's two own sites disagree in form:
+     FUN_180064d30 reads `field × bytes-per-cluster` from an item field of
+     UNRESOLVED provenance (§1.4); FUN_18005b3b0 pins the canonical 16
+     clusters (`getter << 4`). They reconcile ONLY under the exponent
+     reading (field 4 → 16 clusters); the port takes that reading. A
+     field of 0 on a compressed attribute is the driver's `:0x1D`
+     refusal; a field ≥ 64 is an out-of-range parse error (shift bound).
+  2. **Malformed token stream stop** — the reference's 8-iteration token
+     loop has no documented in-chunk bound (C++ would read past the
+     chunk); the port stops at the chunk boundary (typed tolerance, not
+     an error).
+  3. **Copy zero-fill guard** — the sheet's `(src+i−1 < 1) ? 0` guard is
+     the decompile's 1-based pointer form; in 0-based terms the port
+     zero-fills only NEGATIVE source indices (the "undersized history"
+     tolerance, :25942-25961). The encoder-mirror round-trip pins this
+     reading; a literal `< 1` reading would zero valid index-0 reads and
+     break the format's own overlap copies.
+  4. **Failure semantics on damaged streams** — the reference driver
+     returns failure codes; the port returns the typed parse error (the
+     honest "the content cannot be materialized" outcome — no partial
+     output invention). Sparse extents stage zeros into the stream
+     (FUN_18005b3b0's memset, :70870); a pure-zero window is the
+     zero-header unit, copied raw (:25710-25712).
+- The fixture encoder (`encode_chunk_for_fixtures`/`encode_stream_for_fixtures`)
+  uses the corpus's format constants but a greedy match strategy — NOT the
+  reference's LZNT1FindMatchStandard hash chain (§1.5); it is fixture/test
+  support only, never a recovery path. XPRESS/LZX: zero corpus hits —
+  not ported, not claimed.

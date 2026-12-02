@@ -37,6 +37,13 @@ pub struct NonResident {
     pub compressed: bool,
     pub encrypted: bool,
     pub sparse: bool,
+    /// Raw compression-unit field at non-resident header `+0x22`
+    /// (CNtfsFileRecordAttribute::GetCompressionUnitSize @
+    /// NTFSLib_decompiled.c:6854-6866 returns it verbatim — REF-NTFSLIB
+    /// §3.1; zero for resident attributes). Interpreted as
+    /// `2^field × bytes-per-cluster` by the recovery read-through (see
+    /// `recover` and PARITY-DELTAS for the corpus's own two unit sites).
+    pub compression_unit: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +161,7 @@ pub fn iterate(buf: &[u8], start: usize, end: usize) -> Result<Vec<Attribute>> {
                 compressed: flags & ATTR_FLAG_COMPRESSED != 0,
                 encrypted: flags & ATTR_FLAG_ENCRYPTED != 0,
                 sparse: flags & ATTR_FLAG_SPARSE != 0,
+                compression_unit: read_u16(buf, off + 0x22)?,
             })
         };
         // $FILE_NAME gate (reference FUN_1800434f0 @ decompile :53397-53423,
@@ -335,7 +343,22 @@ mod tests {
                     &b[n.runlist_offset..n.runlist_offset + n.runlist_len],
                     &[0x11, 4, 5, 0]
                 );
+                assert_eq!(n.compression_unit, 0); // not set in the fixture
             }
+            AttrData::Resident(_) => panic!("expected non-resident"),
+        }
+    }
+
+    #[test]
+    fn compression_unit_field_decodes() {
+        // The raw +0x22 field (GetCompressionUnitSize @ [NL]:6854-6866) —
+        // typical real volumes carry 4 (log2 of the 16-cluster default).
+        let mut b = non_resident_record();
+        b[0x22] = 4;
+        b[0x23] = 0;
+        let attrs = iterate(&b, 0, b.len()).unwrap();
+        match &attrs[0].data {
+            AttrData::NonResident(n) => assert_eq!(n.compression_unit, 4),
             AttrData::Resident(_) => panic!("expected non-resident"),
         }
     }

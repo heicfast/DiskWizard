@@ -44,6 +44,14 @@ pub struct FileNode {
     pub initialized: u64,
     pub runs: Option<Vec<DataRun>>,
     pub resident: Option<(usize, u32)>,
+    /// The unnamed $DATA attribute carries the compressed flag (0x0001) and
+    /// is non-resident: the recovery read-through runs the LZNT1 decoder
+    /// over the staged stream (worklog/REF-NTFSLIB.md §1/§7 — the .mo line's
+    /// own compressed-copy driver).
+    pub compressed: bool,
+    /// Raw compression-unit field from the non-resident $DATA header
+    /// (+0x22, GetCompressionUnitSize @ [NL]:6854-6866).
+    pub compression_unit: u16,
     pub times: FileTimes,
     pub confidence: Confidence,
     pub category: String,
@@ -354,6 +362,8 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
     let mut size = 0u64;
     let mut initialized = 0u64;
     let mut sparse = false;
+    let mut compressed = false;
+    let mut compression_unit: u16 = 0;
     for a in &attrs {
         match a.attr_type {
             ATTR_FILE_NAME => {
@@ -401,6 +411,8 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
                         size = nr.real_size;
                         initialized = nr.initialized_size;
                         sparse = nr.sparse;
+                        compressed = nr.compressed;
+                        compression_unit = nr.compression_unit;
                     }
                 }
             },
@@ -465,6 +477,8 @@ fn record_outcome(n: u64, buf: &[u8], bitmap: Option<&ClusterBitmap>) -> RecordO
             initialized,
             runs,
             resident,
+            compressed,
+            compression_unit,
             times,
             confidence,
             category: classify::category(&best.name).to_string(),

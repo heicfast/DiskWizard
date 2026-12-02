@@ -33,6 +33,10 @@ pub struct SeedFile {
     pub deleted: bool,
     pub fragments: u32,
     pub reclaim: Reclaim,
+    /// Compressed $DATA: the on-disk runs hold an LZNT1 stream (the
+    /// fixture encoder: diskwizard-core ntfs::lznt1); the recovery
+    /// read-through must decode it back to the logical content.
+    pub compressed: bool,
 }
 
 impl SeedFile {
@@ -44,6 +48,7 @@ impl SeedFile {
             deleted: false,
             fragments: 1,
             reclaim: Reclaim::Freed,
+            compressed: false,
         }
     }
     pub fn deleted(mut self) -> Self {
@@ -66,6 +71,29 @@ impl SeedFile {
         self.reclaim = Reclaim::FirstRunOnly;
         self
     }
+    /// Compressed $DATA: the runs carry an LZNT1 stream built by the
+    /// fixture encoder; `size` stays the LOGICAL size (what recovery must
+    /// produce). The on-disk content is a repeating pattern so the stream
+    /// carries real copy tokens.
+    pub fn compressed(mut self) -> Self {
+        self.compressed = true;
+        self
+    }
+}
+
+/// Deterministic, compressible content for the compressed-$DATA fixtures:
+/// a repeating 64-byte cycle (real copy tokens in the LZNT1 stream, unlike
+/// the incompressible xorshift bytes).
+fn content_bytes_compressible(seed: u64, len: usize) -> Vec<u8> {
+    let cycle: Vec<u8> = (0..64u8)
+        .map(|i| i.wrapping_add(seed as u8) ^ 0xA5)
+        .collect();
+    let mut out = Vec::with_capacity(len);
+    while out.len() < len {
+        let take = (len - out.len()).min(cycle.len());
+        out.extend_from_slice(&cycle[..take]);
+    }
+    out
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -270,6 +298,41 @@ fn attr_nonres_data_at(
     out
 }
 
+/// Compressed non-resident $DATA: flags 0x0001 (ATTR_FLAG_COMPRESSED),
+/// the compression-unit field at +0x22 set to `compression_unit` (the
+/// default real-volume value is 4 = 16 clusters — REF-NTFSLIB §3.1;
+/// the recover read-through derives the unit as 2^field × cluster size).
+#[allow(clippy::too_many_arguments)]
+fn attr_nonres_data_compressed(
+    runs: &[(u64, u64)],
+    allocated: u64,
+    real: u64,
+    init: u64,
+    compression_unit: u16,
+    id: u16,
+) -> Vec<u8> {
+    let runlist = encode_runs(runs);
+    let total_clusters: u64 = runs.iter().map(|r| r.1).sum();
+    let last_vcn = if total_clusters > 0 {
+        total_clusters - 1
+    } else {
+        0
+    };
+    let mut out = Vec::new();
+    let len = 0x40 + runlist.len();
+    attr_header_common(&mut out, 0x80, len as u32, true, 0x0001, id);
+    out.extend_from_slice(&0u64.to_le_bytes()); // start VCN
+    out.extend_from_slice(&last_vcn.to_le_bytes()); // last VCN
+    out.extend_from_slice(&0x40u16.to_le_bytes()); // runlist offset
+    out.extend_from_slice(&compression_unit.to_le_bytes()); // compression unit
+    out.extend_from_slice(&0u32.to_le_bytes()); // padding
+    out.extend_from_slice(&allocated.to_le_bytes());
+    out.extend_from_slice(&real.to_le_bytes());
+    out.extend_from_slice(&init.to_le_bytes());
+    out.extend_from_slice(&runlist);
+    out
+}
+
 /// Assemble one MFT record with the given attributes, then apply the USA
 /// fixup (USN at the tail of each 512-byte sector, originals in the USA).
 /// The base-record reference defaults to 0 (a base record).
@@ -396,15 +459,34 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
 
     // Data allocation. Fragmented files split into two runs; second fragments
     // are placed after all first fragments (true fragmentation).
+    // Compressed files allocate for their LZNT1 streams (typically smaller
+    // than the logical size); the unit is 16 clusters × cluster size (the
+    // default real-volume form, REF-NTFSLIB §1.4/§7).
+    let unit = (16 * CS) as usize;
+    let mut compressed_streams: Vec<Option<Vec<u8>>> = Vec::with_capacity(files.len());
+    for (idx, f) in files.iter().enumerate() {
+        if f.compressed && !f.resident && f.size > 0 {
+            let content = content_bytes_compressible(idx as u64 + 1, f.size as usize);
+            let stream = diskwizard_core::ntfs::lznt1::encode_stream_for_fixtures(&content, unit);
+            compressed_streams.push(Some(stream));
+        } else {
+            compressed_streams.push(None);
+        }
+    }
     let mut runs_per_file: Vec<Option<Vec<(u64, u64)>>> = Vec::new();
     let mut next1 = data_lcn;
     let mut next2;
-    for f in files {
+    for (idx, f) in files.iter().enumerate() {
         if f.resident || f.size == 0 {
             runs_per_file.push(None);
             continue;
         }
-        let clusters = f.size.div_ceil(CS);
+        let on_disk_len: u64 = if let Some(s) = &compressed_streams[idx] {
+            s.len() as u64
+        } else {
+            f.size
+        };
+        let clusters = on_disk_len.div_ceil(CS);
         if f.fragments >= 2 && clusters >= 2 {
             let first = clusters.div_ceil(2);
             let second = clusters - first;
@@ -574,7 +656,11 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
     let mut manifest = Vec::new();
     for (i, f) in files.iter().enumerate() {
         let record_no = (first_file_record + i) as u64;
-        let content = content_bytes(record_no, f.size as usize);
+        let content: Vec<u8> = if f.compressed {
+            content_bytes_compressible(i as u64 + 1, f.size as usize)
+        } else {
+            content_bytes(record_no, f.size as usize)
+        };
         let mut attrs = vec![
             attr_standard_information(SI_FILE, 3),
             attr_file_name(&f.name, 5, 1),
@@ -582,6 +668,19 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
         if f.resident {
             assert!(f.size as usize <= 400, "resident seed too large");
             attrs.push(attr_resident_data(&content, 2));
+        } else if f.compressed {
+            let runs = runs_per_file[i].clone().unwrap_or_default();
+            let total: u64 = runs.iter().map(|r| r.1).sum();
+            // The unit field: log2(16 clusters) = 4 — the default
+            // real-volume compression unit (REF-NTFSLIB §1.4).
+            attrs.push(attr_nonres_data_compressed(
+                &runs,
+                total * CS,
+                f.size,
+                f.size,
+                4,
+                2,
+            ));
         } else {
             let runs = runs_per_file[i].clone().unwrap_or_default();
             let total: u64 = runs.iter().map(|r| r.1).sum();
@@ -597,19 +696,26 @@ fn build_impl(files: &[SeedFile], fragment1_records: Option<u64>, recycle: bool)
             deleted: f.deleted,
             resident: f.resident,
         });
-        // Write data at its runs (deleted files too: extents remain intact)
+        // Write data at its runs (deleted files too: extents remain intact).
+        // Compressed files write their LZNT1 STREAM at the runs — the
+        // logical content is what recovery must decode back.
+        let on_disk: &[u8] = if f.compressed {
+            compressed_streams[i].as_deref().unwrap_or(&content)
+        } else {
+            &content
+        };
         if !f.resident {
             if let Some(runs) = &runs_per_file[i] {
                 let mut pos = 0usize;
                 for (lcn, clusters) in runs {
-                    if pos >= content.len() {
+                    if pos >= on_disk.len() {
                         break;
                     }
                     // Write only what this run covers (cursor walk: the last
                     // cluster of a file is usually partially filled).
-                    let want = ((*clusters as usize) * (CS as usize)).min(content.len() - pos);
+                    let want = ((*clusters as usize) * (CS as usize)).min(on_disk.len() - pos);
                     let off = (lcn * CS) as usize;
-                    image[off..off + want].copy_from_slice(&content[pos..pos + want]);
+                    image[off..off + want].copy_from_slice(&on_disk[pos..pos + want]);
                     pos += want;
                 }
             }

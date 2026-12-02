@@ -114,6 +114,13 @@ pub fn read_data(
         .as_ref()
         .ok_or_else(|| Error::parse("file has no data runs", 0))?;
     let cs = volume.cluster_size();
+    if node.compressed {
+        // Compressed $DATA: the LZNT1 read-through (REF-NTFSLIB §1/§7 —
+        // the .mo line's compressed-copy driver: stage the stream in VCN
+        // order — sparse extents contribute zeros — then decode one
+        // compression unit at a time; a zero-header unit is stored raw).
+        return read_compressed(volume, node, runs, cs, budget, sink);
+    }
     let mut remaining = budget;
     for run in runs {
         if remaining == 0 {
@@ -139,6 +146,63 @@ pub fn read_data(
         remaining -= want;
     }
     Ok((total, hex::encode(hasher.finalize())))
+}
+
+/// Compressed-$DATA read-through: stage the run stream (VCN order, sparse
+/// runs staging zeros — the reference's memset semantics, REF-NTFSLIB §7
+/// `FUN_18005b3b0 @ :70491-71000`), then LZNT1-decode unit by unit
+/// (`FUN_180020e90`, `ntfs/lznt1.rs`). The compression unit is
+/// `2^field × bytes-per-cluster`: the field on default real volumes is 4
+/// and the corpus's own ntfscopy site pins the canonical 16-cluster unit
+/// (`FUN_1800799f0(ctx) << 4` @ :70557/:70583) — the two corpus sites
+/// reconcile only under the exponent reading (PARITY-DELTAS).
+fn read_compressed(
+    volume: &NtfsVolume,
+    node: &crate::scan::FileNode,
+    runs: &[crate::ntfs::DataRun],
+    cs: u64,
+    budget: u64,
+    sink: &mut dyn Write,
+) -> Result<(u64, String)> {
+    use crate::ntfs::lznt1;
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    // Stage the compressed stream in VCN order.
+    let mut stream: Vec<u8> = Vec::new();
+    for run in runs {
+        let want = (run.clusters * cs) as usize;
+        match run.lcn {
+            Some(lcn) => {
+                let phys = lcn * cs;
+                let start = stream.len();
+                stream.resize(start + want, 0);
+                volume.device.read_at(phys, &mut stream[start..])?;
+            }
+            None => {
+                // Sparse extents stage zeros (memset semantics, :70870).
+                stream.resize(stream.len() + want, 0);
+            }
+        }
+    }
+    // The corpus's zero-unit refusal (`:0x1D`) fires for a compressed
+    // attribute whose header carries no unit field — a damaged record. The
+    // upper bound keeps the shift in-range for a u64 (implausible fields on
+    // damaged records must not become a panic).
+    if node.compression_unit == 0 || node.compression_unit >= 64 {
+        return Err(Error::parse(
+            "compressed $DATA carries an implausible compression-unit field",
+            0,
+        ));
+    }
+    let unit = (1u64 << node.compression_unit) * cs;
+    let mut out: Vec<u8> = Vec::new();
+    lznt1::decompress_stream(&stream, unit as usize, &mut out)?;
+    // The logical size wins: intact streams decode to real_size; damage
+    // can only yield less (or a typed error above), never more.
+    let emit = (out.len() as u64).min(budget) as usize;
+    sink.write_all(&out[..emit])?;
+    hasher.update(&out[..emit]);
+    Ok((emit as u64, hex::encode(hasher.finalize())))
 }
 
 /// Recover one file to `dest_dir`. Writes to a temp file, renames atomically,
