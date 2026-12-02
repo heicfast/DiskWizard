@@ -870,3 +870,25 @@ Stage Summary:
 - Evidence: worklog/VALIDATION/STABLE-RELEASE/CI-STATUS-v1.0.1.md. Next: the v1.0.1 version
   bump (Cargo workspace + dep pin + tauri.conf + ui/package.json — the last was left at 0.3.4
   by the v1.0.0 bump) + the truthful corrections release body in release.yml, then the tag.
+
+## Session wiring-stable-release (2026-12-02, turn 2) — v1.0.1 tagged, release build in flight (honest cutoff)
+
+- **T17/Batch D complete:** all 6 workflows GREEN on the merged line — 9a26cb3 (the wiring/v1.0.0
+  merge: ci 46897260381, fuzz 46897260374, e2e 46897260689, device-e2e 46897260336, smart-e2e
+  46897260878, bench-regression 46897260800) and 5d682b2 (docs: ci 46897645721, fuzz 46897645370,
+  e2e 46897645317, device-e2e 46897645301, smart-e2e 46897645287, bench-regression 46897645401).
+- **T18/Batch E:** ba79cf4 = the v1.0.1 bump (4 version files; ui/package.json had been left at
+  0.3.4 by the v1.0.0 bump) + the truthful corrections release body + CI evidence
+  (worklog/VALIDATION/STABLE-RELEASE/CI-STATUS-v1.0.1.md). **Tag v1.0.1 pushed**; the release
+  workflow is IN FLIGHT (run 46900367133) + bench-release (46900367136). At cutoff ba79cf4 had
+  ci/fuzz/device-e2e/smart-e2e green, e2e + bench-regression in flight (version-strings-only
+  delta on the fully-green 5d682b2 tree; the release run itself is a full Windows workspace
+  build that re-validates everything).
+- **Next session (precise):** verify release run 46900367133 → GitHub release v1.0.1 with
+  assets (installer/checksums/signing-note) + the corrections body; confirm ba79cf4's e2e +
+  bench-regression conclusions; append the release result to CI-STATUS-v1.0.1.md + write
+  STABLE-RELEASE-REPORT-v1.0.1.md; remaining OPEN-ITEMS are scoped in docs/OPEN-ITEMS.md
+  (production signing, repair write path, deep scan, preview beyond hex/text, native dialog,
+  USB/SD SAT evidence, clean-Windows manual install — the Linux sandbox cannot perform the
+  last; Windows CI + real-hardware e2e are the evidence channels).
+- User-facing handoff: my-project download/SESSION-HANDOFF-wiring-stable-release-2.md.
