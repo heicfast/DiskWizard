@@ -3,11 +3,12 @@
 Phase-0 study, **extraction agent D**. Purpose: ground truth for the DiskWizard clean-room Rust
 port on (1) the MOM module system, (2) engine selection/dispatch, (3) parser→UI chaining,
 (4) parse-boundary validation philosophy, (5) the utility layer, (6) pending-ops/RawFixer
-boundary, (7) loader protections. Corpus root: `/home/z/my-project/repos/easeus-drw-research`
+boundary, (7) loader protections. Corpus root: `/home/z/my-project/repos/DiskWizard_research`
 (read-only). Citation key: `artifact-path (FUN_NAME @ 0xADDR)` = verified in the named
 decompile; `artifact-path §section` = doc claim; "doc-only, unverified in code" = no code cite
 found; UNRESOLVED = corpus does not document. **CORRECTIONS.md was read first; every erratum
 touching a claim below is marked [CORRECTED].**
+Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content; the re-upload de-brands file names — EU*→DW*, EaseUS-x64→DiskWizard-x64 — content identical, checksums verified); 59/60 corpus citations resolve (58 by cited path + 1 via that de-branding rename: EUUserData→DWUserData; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ---
 

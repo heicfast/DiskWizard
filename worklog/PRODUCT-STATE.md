@@ -1,10 +1,16 @@
-# PRODUCT-STATE — DiskWizard current product state (Phase-0, Task-13 port session)
+# PRODUCT-STATE — DiskWizard current product state (Phase-0 + Task-13/15 port sessions)
 
-Extraction agent A, 2026-12-01. Tree read at HEAD b4f03b1 ("worklog: Task-13 session open",
-product baseline 30c0943, corpus baseline be0cfe9 — worklog.md:259-270). Every claim is
-`path:line` against the current tree; nothing is copied from older worklog sheets (they are
-superseded — this sheet re-verified everything). Purpose: the exact inventory a clean-room
-port session needs to decide where reference algorithms plug in.
+Refresh agent P, 2026-12-02. Tree read at HEAD fc80187 ("fix(ntfs/phase3): recycle twin
+grammar + the quick-format phantom contract" — the clean-room port line T5-T16,
+95af35b..fc80187, over product baseline 30c0943; the pre-port sheet read b4f03b1 is
+superseded). Corpus = heicfast/DiskWizard_research @ 0a2f26a — the user's re-upload of
+the former easeus-drw-research corpus (be0cfe9), same content and layout (worklog.md:351;
+the original session baselines at worklog.md:259-270). Every claim is `path:line` against
+the current tree: the port-era modules (ntfs/*, scan, classify, testkit, ipc/results) were
+re-read in full at fc80187, and the untouched surfaces were re-verified to still hold
+(git diff b4f03b1..fc80187 touches only the port line + tests/bench/scripts/run_bench.ps1).
+Purpose: the exact inventory a clean-room port session needs to decide where reference
+algorithms plug in.
 
 ---
 
@@ -17,7 +23,7 @@ Root `Cargo.toml` (workspace, resolver 2):
 | `crates/diskwizard-core` | Pure-Rust NTFS recovery engine — no Tauri, no FFI parsers (crates/diskwizard-core/Cargo.toml:1-4) |
 | `crates/diskwizard-ipc` | Connector-contract bridge: DTOs, scan/recovery job machinery, result queries, sessions; Tauri-free, tested on Linux (crates/diskwizard-ipc/Cargo.toml:1-5) |
 | `crates/diskwizard-testkit` | Deterministic seeded NTFS image builder + ground-truth manifest + dw-e2e runner (test-only, never shipped) (crates/diskwizard-testkit/Cargo.toml:1-5) |
-| `src-tauri` | Tauri 2 shell (`diskwizard-app`), thin typed commands over diskwizard-ipc only — diskwizard-core is deliberately NOT a direct dep (src-tauri/Cargo.toml:16-24) |
+| `src-tauri` | Tauri 2 shell (`diskwizard-app`), thin typed commands over diskwizard-ipc only — diskwizard-core is deliberately NOT a direct dep (src-tauri/Cargo.toml:15-22) |
 
 - Workspace `members` at Cargo.toml:6; `default-members` = the three pure-Rust crates, because
   Linux CI cannot build src-tauri (webkit2gtk) — Cargo.toml:8-12.
@@ -34,13 +40,19 @@ Root `Cargo.toml` (workspace, resolver 2):
 - `scripts/dev/check-windows.sh` — type-check + clippy the cfg(windows) code for
   x86_64-pc-windows-msvc from Linux before every push (scripts/dev/check-windows.sh:1-26).
 - `docs/` — ROADMAP.md, ADR/0001 (engine foundation), ADR/0002 (privilege model),
-  WINDOWS-API.md (Win32 surface inventory), BENCHMARKS.md (placeholder), LICENSING-ARCHITECTURE.md
-  (mock-era licensing posture, product-intent only).
-- `worklog/` — prior session sheets (superseded by this file where they overlap).
+  ADR/0003 (clean-room port discipline, new this port line), WINDOWS-API.md (Win32 surface
+  inventory), BENCHMARKS.md (placeholder), LICENSING-ARCHITECTURE.md (mock-era licensing
+  posture, product-intent only), PARITY-DELTAS.md (new: the D1-D19 divergence/preserve
+  ledger for every port).
+- `worklog/` — prior session sheets plus two new port-line documents:
+  worklog/PORT-MATRIX.md (the T5-T20 port gate: every decision cited to corpus
+  artifacts, PORT-MATRIX.md:1-34) and worklog/VALIDATION/p0/ (the per-port test matrix,
+  worklog/VALIDATION/p0/README.md:1-23).
 
 Engine modules exported by core: `classify, device, error, ntfs, partitions, recover, scan`
-(crates/diskwizard-core/src/lib.rs:8-16). NTFS submodules: `attribute, bitmap, boot, filename,
-mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
+(crates/diskwizard-core/src/lib.rs:8-16). NTFS submodules: `attribute, bitmap, boot,
+filename, metafiles (new this port line), mft, record, runlist`
+(crates/diskwizard-core/src/ntfs/mod.rs:7-14).
 
 ---
 
@@ -62,40 +74,65 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
   per unit (0 invalid); 0x80-0xFF = `1u64 << (256 - v)` bytes; shift > 16 rejected.
   (The bench harness had this exact decode wrong until 8e76fa1 — see §7.)
 
-### 2.2 src/ntfs/record.rs — MFT record header + USA fixup
+### 2.2 src/ntfs/record.rs — MFT record header + USA fixup (T6 port: the reference tolerance model)
 
-- Constants: `RECORD_MAGIC = "FILE"` (record.rs:13), `FLAG_IN_USE = 0x0001` (record.rs:14),
-  `FLAG_DIRECTORY = 0x0002` (record.rs:15).
+- Constants: `RECORD_MAGIC = "FILE"` (record.rs:26), `FLAG_IN_USE = 0x0001` (record.rs:27),
+  `FLAG_DIRECTORY = 0x0002` (record.rs:28).
 - `parse_header(buf) -> RecordHeader { usa_offset, usa_count, sequence, attributes_offset,
   in_use, is_directory, used_size, allocated_size, base_record, next_attr_id }`
-  (record.rs:18-29, parse at 31-74). Validations: len>=48, magic, usa_offset>=48, usa_count>=1,
+  (record.rs:30-42, parse at 44-87). Validations: len>=48, magic, usa_offset>=48, usa_count>=1,
   attributes_offset within record, used_size<=allocated_size, allocated within record.
-- **USA fixup semantics (quote for port diffing)** — `apply_fixup(buf, sector_size)`
-  (record.rs:79-103): USA[0] is the USN; the last u16 of every sector must equal the USN —
-  `if read_u16(buf, tail)? != usn { return Err(Error::TornRecord); }` (record.rs:94-97) —
-  a mismatched USN rejects the record as torn, never swallows it (the module doc explicitly
-  names ntfs-recover's swallowed-FixupMismatch bug as the thing NOT to reproduce,
-  record.rs:3-8). usa_count must equal sectors+1 (record.rs:88-91). Original tail values are
-  restored from USA[1+i] (record.rs:98-100). Record size must be a sector multiple (record.rs:85-87).
+- **USA fixup semantics (quote for port diffing)** — `validate_and_fixup(buf, sector_size)
+  -> Result<Fixup>` (record.rs:112-173; module doc 1-21 cites the chain). The pre-port
+  strict model (any tail mismatch → `Error::TornRecord`, the ntfs-recover bug class) is
+  superseded by the reference's bounded tolerance — PARITY-DELTAS D1:
+  - Header-plausibility gates precede the fixup (reference FUN_180046160 @ :55187-55227):
+    usa_count < 0x11, allocated_size a 0x400 multiple and <= 0x1000,
+    allocated/0x200 >= usa_count-1, usa_offset <= 0x100 (record.rs:122-140); record size
+    must be a sector multiple (record.rs:118-120).
+  - The USN is compared on **only the first two covered sector tails**
+    (FUN_1800411f0 @ :52129-52134; record.rs:143-151).
+  - Apply replaces every covered sector tail with USA[1+i] — but only when the check
+    passed (FUN_180041a20 @ :52442-52468; record.rs:152-160).
+  - **The attribute walk is the acceptance gate** (FUN_180041bb0 @ :52513-52543;
+    record.rs:161-167): valid iff the walk validates. A USN mismatch with a valid walk
+    returns `Fixup::ToleratedRaw` (record.rs:90-102) — the record is accepted in its
+    on-disk form, tails still carrying the USN bytes (salvage-over-purity). A failed walk
+    rejects the record regardless of its USNs.
+  - Partial-USA coverage is reference-tolerated: apply is bounded by usa_count-1, not by
+    the buffer (FUN_180041a20 @ :52457-52463; test record.rs:277-297).
 
-### 2.3 src/ntfs/attribute.rs — attribute headers
+### 2.3 src/ntfs/attribute.rs — attribute headers + the $FILE_NAME gate
 
-- Type constants: `ATTR_STANDARD_INFORMATION=0x10, ATTR_FILE_NAME=0x30, ATTR_DATA=0x80,
-  ATTR_BITMAP=0xB0` (attribute.rs:8-11); flags `COMPRESSED=0x0001, ENCRYPTED=0x4000,
-  SPARSE=0x8000` (attribute.rs:13-15); `MAX_ATTRIBUTES = 1024` (attribute.rs:17).
-- `pub fn iterate(buf, start, end) -> Result<Vec<Attribute>>` (attribute.rs:76-170): walks
+- Type constants: `ATTR_STANDARD_INFORMATION=0x10, ATTR_ATTRIBUTE_LIST=0x20 (new this port
+  line), ATTR_FILE_NAME=0x30, ATTR_DATA=0x80, ATTR_BITMAP=0xB0` (attribute.rs:8-12); flags
+  `COMPRESSED=0x0001, ENCRYPTED=0x4000, SPARSE=0x8000` (attribute.rs:14-16);
+  `MAX_ATTRIBUTES = 1024` (attribute.rs:18).
+- `Resident { content_offset (absolute in-record), content_len }` (attribute.rs:20-25);
+  `NonResident { start_vcn, last_vcn, runlist_offset (absolute), runlist_len,
+  allocated_size, real_size, initialized_size, compressed, encrypted, sparse }`
+  (attribute.rs:27-40); `Attribute::is_unnamed()` (attribute.rs:56-60).
+- `pub fn iterate(buf, start, end) -> Result<Vec<Attribute>>` (attribute.rs:77-196): walks
   from the record's attributes offset to used_size, stops at 0xFFFFFFFF end marker
-  (attribute.rs:87-89), enforces minimum attribute length 0x18 (attribute.rs:93-96), decodes
-  non-resident header (>=0x40: start_vcn@+16, last_vcn@+24, runlist offset@+32,
-  allocated@+40, real@+48, initialized@+56 — attribute.rs:127-157). Produces
-  `Attribute { attr_type, id, name: Option<String>, data: AttrData::{Resident,NonResident} }`.
-  `NonResident` carries `compressed/encrypted/sparse` bools from the flags (attribute.rs:153-155).
-- Does NOT interpret $ATTRIBUTE_LIST content (that is mft.rs; following is deferred — see §9).
+  (attribute.rs:84-90), enforces minimum attribute length 0x18 (attribute.rs:91-97),
+  decodes non-resident header (>=0x40: start_vcn@+16, last_vcn@+24, runlist offset@+32,
+  allocated@+40, real@+48, initialized@+56 — attribute.rs:127-157). `NonResident` carries
+  `compressed/encrypted/sparse` bools from the flags (attribute.rs:153-156). The walk
+  bound is the record's used_size, NOT the reference's 0x3F7 cap (1-KiB-record-shaped;
+  PARITY-DELTAS D2).
+- **$FILE_NAME gate inside the walk (T7 port, quote for port diffing)** — every resident
+  $FILE_NAME must parse and carry none of the invalid filename characters
+  `" * / : < > ? \ |`; a violation fails the WHOLE walk, taking the record with it
+  (rejected, never listed under a corrupt name) — attribute.rs:159-183 (validator
+  FUN_1800433a0 @ :53355-53381, gated per attribute by FUN_1800434f0 @ :53397-53423 into
+  every walk via FUN_180041370 @ :52190-52192; PARITY-DELTAS D14).
+- Does NOT interpret $ATTRIBUTE_LIST content — the $MFT-bootstrap chain lives in mft.rs
+  (§2.5); per-file following is deferred (§9).
 
 ### 2.4 src/ntfs/runlist.rs — runlist decode
 
-- `pub const MAX_RUNS: usize = 16_384` (runlist.rs:24). `DataRun { vcn, lcn: Option<u64>
-  (None = sparse), clusters }` (runlist.rs:25-31).
+- `pub const MAX_RUNS: usize = 16_384` (runlist.rs:23). `DataRun { vcn, lcn: Option<u64>
+  (None = sparse), clusters }` (runlist.rs:26-31).
 - `pub fn decode(buf) -> Result<Vec<DataRun>>` (runlist.rs:45-124): header nibbles
   (low=length-field size 1..=8, high=offset-field size 0..=8); **both fields little-endian**
   (module doc records that the original decoder read big-endian and passed every synthetic
@@ -107,102 +144,216 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
 - `physical_offset(runs, cluster_size, byte_offset) -> Result<Option<u64>>` (runlist.rs:133-164):
   byte→VCN→run mapping; None for sparse; errors beyond the mapped size.
 
-### 2.5 src/ntfs/mft.rs — $MFT bootstrap + record addressing + $ATTRIBUTE_LIST entries
+### 2.5 src/ntfs/mft.rs — $MFT bootstrap + $ATTRIBUTE_LIST chain + record addressing (T5 port)
 
 - `AttrListEntry { attr_type, vcn, base_reference, attr_id }` and
-  `parse_attr_list(content) -> Vec<AttrListEntry>` (mft.rs:24-66): 0x1A-byte entries, bounded
-  at 4096 entries (mft.rs:58-62). **Parse only — following/merging is NOT implemented**
-  (mft.rs:10-13 and scan/mod.rs:189-192).
+  `parse_attr_list(content) -> Result<Vec<AttrListEntry>>` (mft.rs:49-91): 0x1A-byte
+  entries, entry/name bounds validated, bounded at 4096 entries (mft.rs:82-87).
+- `parse_record0(buf, sector_size) -> Record0 { runs, attr_list }` (mft.rs:100-138):
+  fixup + header + attribute walk, then the **record-0 $MFT name sanity gate** — the
+  record must BE $MFT: hidden+system $STANDARD_INFORMATION AND a $FILE_NAME "$MFT"
+  (`metafiles::is_named_metafile`, mft.rs:112-117; [SD] FUN_1800411d0 @ :52109,
+  FUN_180040d70 @ :51895-51940) — a buffer that parses but is not $MFT never bootstraps
+  the MFT. Takes the unnamed non-resident $DATA runlist; resident $MFT $DATA rejected
+  outright (mft.rs:131-133).
+- **Fragmented-$MFT $ATTRIBUTE_LIST chain following — implemented this port line**
+  (mft.rs:212-308; previously entries were parsed only): `attr_list_content` reads the
+  $ATTRIBUTE_LIST content — resident from the record, non-resident through the
+  attribute's OWN runlist, bounded at `MAX_ATTR_LIST_BYTES` = 1 MiB (mft.rs:45, 144-182);
+  `install_runs` drops runs whose VCN range is already covered (dedupe-on-install) and
+  rebases the rest to the segment's start VCN, keeping the map sorted by VCN
+  (mft.rs:187-203); `follow_mft_attribute_list` reads every $DATA entry referencing an
+  extension record (base reference != 0) through the extent map built so far, re-validates
+  (fixup + header + walk, base must be record 0), installs the segment, and repeats until a
+  full pass installs nothing new — merge-until-stable, bounded at
+  `MAX_EXTENSION_FOLLOWS` = 1024 (mft.rs:39, 240-307). Reference FUN_18001a540 @
+  :20769-20870; general per-file $ATTRIBUTE_LIST following stays deferred (§9).
 - `MftReader { runs, record_size, cluster_size, total_records, mirr_lcn, mirr_records }`
-  (mft.rs:68-75).
-- `from_boot(dev, boot)` (mft.rs:101-130): reads record 0 at `mft_lcn * cluster_size`;
-  if torn/unparsable, retries the same record from `mftmirr_lcn` (mft.rs:109-117). Extracts
-  the unnamed non-resident $DATA runlist of $MFT itself; `total_records = real_size /
-  record_size` (mft.rs:118). Resident $MFT $DATA rejected outright (mft.rs:92-94).
-- `read_record(dev, n, buf)` (mft.rs:133-165): extent-addressed; a record straddling two
-  $MFT extents is REFUSED, not stitched (mft.rs:153-157); sparse $MFT run rejected (mft.rs:160).
-- `read_record_with_mirr` (mft.rs:168-181): $MFTMirr fallback only for records 0..4
-  (`mirr_records = 4`, mft.rs:128).
+  (mft.rs:345-352).
+- `from_boot(dev, boot)` (mft.rs:355-397): reads record 0 at `mft_lcn * cluster_size`;
+  **any primary failure (read, fixup, name gate, no $DATA) falls back to the same record
+  read from `mftmirr_lcn`** — the mirror twin rescues e.g. a name-corrupted primary
+  (mft.rs:363-375); the chain follow runs on the surviving record's map (mft.rs:377-380);
+  **total_records derives from the summed run lengths × cluster_size / record_size, not
+  the $DATA real size** (mft.rs:381-388; reference [SD] :17906-17908 — the runs are what
+  is actually addressable).
+- `read_record` (mft.rs:400-411) delegates to `read_through_map` (mft.rs:312-343):
+  extent-addressed; a record straddling two $MFT extents is REFUSED, not stitched
+  (mft.rs:332-337); a record mapped onto a sparse run refused (mft.rs:338-340).
+- `read_record_with_mirr` (mft.rs:414-427): $MFTMirr fallback only for records 0..4
+  (`mirr_records = 4`, mft.rs:395).
 
-### 2.6 src/ntfs/filename.rs — $FILE_NAME
+### 2.6 src/ntfs/metafiles.rs — metafile identification (new module, T5/T7)
+
+- `METAFILE_NAMES` — the 16 documented literals ($MFT, $MFTMirr, $LogFile, $Volume,
+  $AttrDef, $Bitmap, $Boot, $BadClus, $Secure, $UpCase, $Extend, $UsnJrnl, $TxfLog,
+  $RmMetadata, $Repair, "$Tops" — the last byte-exact oddity of the decompile, preserved;
+  metafiles.rs:23-40). The reference additionally drops any record whose chosen name
+  starts with `$` (FUN_18001acc0 @ :21186) — the catch-all beyond the table.
+- `SI_FLAG_SYSTEM = 0x4, SI_FLAG_HIDDEN = 0x2, SI_FLAG_METAFILE = 0x2|0x4`
+  (metafiles.rs:43-48; DOS permission flags at +0x20 of the resident $STANDARD_INFORMATION
+  content, FUN_180040d70 @ :51914-51918).
+- `standard_information_flags(buf, attrs) -> Option<u32>` (metafiles.rs:52-68);
+  `is_named_metafile(buf, attrs, name)` — the reference's TWO-SIGNAL test: hidden+system
+  flags AND a $FILE_NAME equal to `name` (metafiles.rs:73-79; FUN_180040e40 wrapping
+  FUN_180040d70 @ :51945-51955); `has_file_name` (metafiles.rs:83-101); `is_metafile_name`
+  (metafiles.rs:105-107). Used by the record-0 $MFT gate (§2.5), the $Bitmap name
+  location (§2.8), and the scan's listing filters (§2.10).
+
+### 2.7 src/ntfs/filename.rs — $FILE_NAME + the reference picker (T7 port)
 
 - Namespaces: `POSIX=0, WIN32=1, DOS=2, WIN32_AND_DOS=3` (filename.rs:10-13).
 - `parse(content) -> FileName { parent_reference, times: FileTimes{created,modified,
   mft_modified,accessed}, allocated_size, real_size, flags, name, namespace }`
-  (filename.rs:23-72); layout: parent@0, 4×timestamps@8/0x10/0x18/0x20, allocated@0x28,
+  (filename.rs:38-72); layout: parent@0, 4×timestamps@8/0x10/0x18/0x20, allocated@0x28,
   real@0x30, flags@0x38, name-length@0x40, namespace@0x41, UTF-16LE name@0x42.
-- **Display-name choice (decision constant)** — `namespace_rank`: Win32=0, POSIX=1,
-  Win32+DOS=2, DOS=3, unknown=4 (filename.rs:77-85); `choose` = min by
-  `(namespace_rank, name.is_empty())` (filename.rs:87-91). The module doc notes mft-rescue
-  uses a different ordering — this engine documents its own choice (filename.rs:74-76).
+- **Display-name choice (quote for port diffing)** — `choose(candidates)` (filename.rs:74-108)
+  is now the reference picker (FUN_1800448b0 @ :54124-54162; the old min-by-namespace-rank
+  model is superseded): only the FIRST TWO $FILE_NAME attributes are considered; a WIN32
+  second name wins outright; two POSIX names → the LONGER name wins; DOS first + POSIX
+  second → the POSIX name; everything else keeps the first; a single candidate is
+  returned as-is; the namespace byte is clamped to 4 when >= 4 (FUN_180043330 @
+  :53338-53350). Third-and-later names never influence the choice.
+- **Invalid-char gate** — `INVALID_NAME_CHARS = " * / : < > ? \ |` (filename.rs:113) +
+  `has_invalid_name_char(name)` (filename.rs:116-118) (FUN_1800433a0 @ :53355-53381);
+  enforced inside the attribute walk (§2.3).
 - `ntfs_to_unix_millis`: 100ns since 1601-01-01; `t/10_000 - 116_444_736_000`
-  (ntfs/mod.rs:34-43).
+  (ntfs/mod.rs:36-44).
 
-### 2.7 src/ntfs/bitmap.rs — $Bitmap
+### 2.8 src/ntfs/bitmap.rs — $Bitmap (T9 port + the real-volume carrier fix + structural fallback)
 
-- `MAX_BITMAP_BYTES = 256 MiB` (bitmap.rs:8). `ClusterBitmap::load(volume)` (bitmap.rs:15-68):
-  reads record 6 (with $MFTMirr fallback), fixup, finds the unnamed non-resident **0xB0**
-  attribute, reads its runs, sizes the bit vector from
-  `total_sectors / sectors_per_cluster`, sparse bitmap runs leave bits zero (free)
-  (bitmap.rs:56).
-- `is_allocated(cluster) -> Option<bool>` (None = beyond bitmap) (bitmap.rs:76-82);
-  `free_ratio(runs) -> Option<(free, total)>` — per-cluster walk, None if any extent is
-  beyond the bitmap (bitmap.rs:85-102). Used only for deleted-file confidence today.
+- `MAX_BITMAP_BYTES = 256 MiB` (bitmap.rs:11). `ClusterBitmap::load(volume)`
+  (bitmap.rs:39-43) — **three-stage location, most-cited first**:
+  1. record 6 passing the two-signal name test (`from_record`, bitmap.rs:94-122 —
+     `is_named_metafile "$Bitmap"`) — the fast path on every healthy volume;
+  2. the bounded MFT name scan (`scan_for_named_bitmap`, bitmap.rs:45-58) — survives a
+     renumbered or swapped MFT;
+  3. record 6 STRUCTURALLY (`from_record_structural`, bitmap.rs:64-92): a bitmap-sized
+     unnamed non-resident carrier (real_size within ceil(clusters/8) .. + two clusters of
+     formatter slack), name signals not required — the pre-T9 record-6-by-number surface,
+     preserved as the last resort (PARITY-DELTAS D18).
+- **Carrier shape (quote for port diffing; D15)** — `carriers_bits` (bitmap.rs:137-197):
+  real NTFS stores the cluster bits in the record's UNNAMED non-resident **$DATA (0x80)**
+  — the shape every real Windows volume carries (proven by device-e2e run 46596436834 on
+  the real 768 MB VHD; carrier fix d788437 confirmed on hardware by run 46796720820; TSK
+  `ntfs_load_bmap` @ ntfs.c:3287-3303; mkntfs's record-6 builder and the kernel ntfs3
+  reader agree); a typed **0xB0** attribute is accepted as the legacy/alternate
+  ($I30-style typed) form; first matching unnamed non-resident carrier wins; sparse runs
+  leave bits zero = free (bitmap.rs:183). Bits sized from total_sectors /
+  sectors_per_cluster.
+- `data_locations()` — volume-absolute (offset, byte-length) of every non-sparse segment
+  actually read (bitmap.rs:202-204) — the surgical-delete tooling's map into the VHD;
+  `allocated_count()` (bitmap.rs:208-210); `is_allocated(cluster) -> Option<bool>` (None =
+  beyond bitmap, bitmap.rs:212-218); `free_ratio(runs) -> Option<(free, total)>`
+  (bitmap.rs:221-238).
+- **`ClaimMap`** (bitmap.rs:246-288) — the secondary live-extent claim layer
+  (FUN_18001acc0 @ :21224-21229 — claimed = $Bitmap bit OR the secondary map; the
+  cross-record extent checks FUN_18001bf30 @ :22233-22252): `new(total_clusters)` returns
+  None beyond the engine bound (claim layer skipped, $Bitmap decides alone,
+  bitmap.rs:255-263); `mark_runs` marks live records' runs during the walk
+  (bitmap.rs:267-274); `is_claimed(cluster)` feeds the viability gate (bitmap.rs:284-287).
+  On a healthy volume $Bitmap already covers every live extent — this layer only adds
+  claims when $Bitmap is stale or damaged.
 
-### 2.8 src/ntfs/mod.rs — volume facade
+### 2.9 src/ntfs/mod.rs — volume facade
 
-- `ROOT_RECORD = 5`, `BITMAP_RECORD = 6` (ntfs/mod.rs:25-26).
+- `ROOT_RECORD = 5`, `BITMAP_RECORD = 6` (ntfs/mod.rs:26-27).
 - `record_number(reference) = reference & 0x0000_FFFF_FFFF_FFFF` — low 48 bits record,
-  high 16 sequence (ntfs/mod.rs:28-32).
-- `NtfsVolume::open(device)` (ntfs/mod.rs:80-86): read sector 0 → BootSector::parse →
-  MftReader::from_boot. `read_record` delegates to MftReader (ntfs/mod.rs:92-94).
+  high 16 sequence (ntfs/mod.rs:29-33).
+- `NtfsVolume::open(device)` (ntfs/mod.rs:81-87): read sector 0 → BootSector::parse →
+  MftReader::from_boot. `read_record` delegates to MftReader (ntfs/mod.rs:93-95);
+  `cluster_size()` helper (ntfs/mod.rs:89-91) used by the bitmap loaders.
 
-### 2.9 src/scan/mod.rs — quick scan, node emission, confidence, tree build
+### 2.10 src/scan/mod.rs — quick scan, listing filters, viability, confidence, tree build
 
-- `PROGRESS_INTERVAL_RECORDS = 128` (scan/mod.rs:23).
+- `PROGRESS_INTERVAL_RECORDS = 128` (scan/mod.rs:24).
 - `FileNode { record, sequence, parent_record, name, is_directory, deleted, size,
   initialized, runs: Option<Vec<DataRun>>, resident: Option<(usize,u32)>, times,
-  confidence: Confidence, category: String }` (scan/mod.rs:25-47). `initialized` is
-  informational only — Windows zeroes it on deleted records (device-e2e run 46526525092
-  evidence, scan/mod.rs:33-41).
-- `Confidence::{High,Medium,Low}` (scan/mod.rs:49-54); `Stage::{Quick,Deep}` — only Quick
-  is ever produced today (scan/mod.rs:56-60, quick_scan emits `Stage::Quick` at scan/mod.rs:172).
-- `ScanControl { cancel: AtomicBool, pause: AtomicBool }` (scan/mod.rs:84-88).
-- `quick_scan(volume, control, cb) -> ScanSummary` (scan/mod.rs:104-181): loads $Bitmap
-  best-effort (`ClusterBitmap::load(volume).ok()` — scan/mod.rs:110); loops n in 0..total:
-  pause spins in 25 ms sleeps while cancel doesn't win (scan/mod.rs:120-122); cancel sets
-  `summary.cancelled` and breaks (scan/mod.rs:123-126); read failure → `corrupt+=1`
-  (scan/mod.rs:127-134); **all-zero first 16 bytes → `unused`** (real volumes carry
-  thousands of never-used slots — scan/mod.rs:135-141); fixup failure → `torn+=1`
-  (scan/mod.rs:142-146); no-node outcome is corrupt if in_use, else unused (scan/mod.rs:147-163).
-  Progress every 128 records + the final record (scan/mod.rs:170-177).
-- `node_from_record` (scan/mod.rs:183-292): **`hdr.base_record != 0` → None (extension
-  records dropped; $ATTRIBUTE_LIST following deferred, scan/mod.rs:189-192)**; collects all
-  resident $FILE_NAMEs, $STANDARD_INFORMATION times (wins over $FILE_NAME times,
-  scan/mod.rs:264-267), unnamed $DATA resident offset/len or non-resident runs+real_size+
-  initialized_size+sparse flag; `filename::choose` picks the display name;
-  **a non-directory with neither runs nor resident data is dropped** ("metadata records
+  confidence: Confidence, category: String }` (scan/mod.rs:26-48). `initialized` is
+  informational only — NOT the extraction budget; Windows zeroes it on deleted records
+  (device-e2e run 46526525092 evidence, scan/mod.rs:34-41).
+- `Confidence::{High,Medium,Low}` (scan/mod.rs:50-55); `Stage::{Quick,Deep}` — only Quick
+  is ever produced today (scan/mod.rs:57-61, quick_scan emits `Stage::Quick` at
+  scan/mod.rs:200-205).
+- `ScanSummary { total_records, live, deleted, corrupt, unused, skipped, destroyed, torn,
+  cancelled, elapsed_ms }` (scan/mod.rs:71-95): **`skipped`** = structurally valid records
+  carrying nothing listable/recoverable on their own ($Bitmap-style typed-attribute
+  metadata, extension records, nameless records) — NOT corruption (scan/mod.rs:78-85; the
+  healthy-volume "corrupt 8" observation that motivated the split); **`destroyed`** =
+  deleted non-directory records whose every run's first cluster is claimed — destroyed by
+  the reference viability model, not listed (scan/mod.rs:86-91).
+- `ScanControl { cancel, pause }` (scan/mod.rs:99-103; pause holds the loop, cancellation
+  always wins).
+- **quick_scan** (scan/mod.rs:119-210): loads $Bitmap best-effort
+  (`ClusterBitmap::load(volume).ok()`, scan/mod.rs:125) and builds the `ClaimMap`
+  (scan/mod.rs:126-134); loops n in 0..total: pause spins in 25 ms sleeps while cancel
+  doesn't win (scan/mod.rs:140-142); cancel sets `summary.cancelled` and breaks
+  (scan/mod.rs:143-146); read failure → `corrupt` (scan/mod.rs:147-154); all-zero first
+  16 bytes → `unused` (real volumes carry thousands of never-used slots,
+  scan/mod.rs:155-161); fixup failure → `torn` (scan/mod.rs:162-169 — with the T6 model a
+  USN mismatch alone no longer tears: the walk is the gate, §2.2); record_outcome dispatch
+  (scan/mod.rs:170-198): live nodes claim their runs into the map (173-175), deleted nodes
+  pass the viability gate (179-189); Contentless → skipped (195), Uninterpretable →
+  corrupt (197). Progress every 128 records + the final record (scan/mod.rs:199-206).
+- **`RECYCLE_FOLDER_NAMES`** (scan/mod.rs:217-218): `["Recycler", "Recycled",
+  "$Recycle.Bin", "$RECYCLE.BI0"]` — byte-exact and case-insensitive, directories only
+  ("$RECYCLE.BI0" is the reference's corrupted-name variant, preserved like "$Tops";
+  FUN_18002e5b0 @ :37388-37403).
+- **`is_recycle_family_name(name, is_directory)`** (scan/mod.rs:242-258) — the
+  recycle-family exemption from the listing filters (PARITY-DELTAS D19): a recycle-folder
+  directory, an `S-`-prefixed name >= 4 bytes (FUN_180044490 @ :53987), or a `$R`/`$I`
+  twin FILE carrying the **observed twin name grammar** — an extension dot and/or >= 8
+  total bytes (`$RRGKMVX.jpg` shape; $R/$I + 6-char random segment + original extension).
+  Without the grammar the twin branch over-matched the `$RmMetadata/$Repair` metafile FILE
+  and surfaced it as a quick-format phantom (device-e2e run 46798738685, phase 3;
+  scan/mod.rs:224-235).
+- **Deleted-record viability walk (quote for port diffing)** — `viability(node, bitmap,
+  claims)` (scan/mod.rs:279-312; FUN_18001acc0 @ :21190-21263, errata #1/#2/#7): applies
+  to deleted NON-DIRECTORY files with runs; directories and files `size <= 0x3FF` are
+  listed unconditionally (the STRICT gate — erratum #7); resident / no-runs listed (no
+  extents to lose); sparse runs excluded from BOTH counters; every remaining run counts
+  toward `total` and toward `claimed` when its first cluster is allocated in $Bitmap OR
+  claimed by a live extent (the secondary map); DESTROYED (not listed) only when
+  `0 < total && claimed == total` — partially overwritten files stay listed.
+- `record_outcome` (scan/mod.rs:329-468): `hdr.base_record != 0` → Contentless (extension
+  records dropped; per-file $ATTRIBUTE_LIST following is a documented roadmap item,
+  scan/mod.rs:334-337); collects resident $FILE_NAMEs (353-361), $STANDARD_INFORMATION
+  times (362-382), unnamed $DATA resident offset/len or runs+real_size+initialized+sparse
+  (383-400); no usable name → Contentless (404-410); **the listing filters**
+  (scan/mod.rs:411-432): the recycle family is exempt (is_recycle_family_name), then
+  `$`-prefix OR (metafile name-table match AND hidden+system) OR (record != ROOT_RECORD
+  AND system flag) → Contentless — metafiles, system-flagged records, and nameless
+  records never appear in results ([SD] FUN_18001acc0 @ :21186, name-table test
+  FUN_180040f20 @ :52006-52011); the volume-root record (5, ".") is exempt from the
+  system-flag filter — it IS hidden+system on every real volume and stays as the tree's
+  structural root (corpus silent on its fate — PORT-MATRIX §5.11, PARITY-DELTAS D13);
+  a non-directory with neither runs nor resident data → Contentless ("metadata records
   like $Bitmap keep their data in typed attributes (0xB0) — no $DATA, nothing to list or
-  recover" — scan/mod.rs:257-262); category = classify::category(name).
-- **Deleted-detection + confidence heuristic (quote for port diffing)** —
-  `confidence_for(runs, resident, sparse, bitmap)` (scan/mod.rs:297-329):
-  `if resident { High }` ; `if sparse { Low }` ; no runs → `Medium` ; no bitmap or
-  beyond-bitmap → `Medium` ; else with (free,total): `free==total → High`,
-  `free*2 >= total → Medium`, else `Low`. Deleted = `!hdr.in_use` (scan/mod.rs:281).
-- `build_paths(nodes) -> (Vec<PathEntry>, TreeStats { orphans, cycles, resolved })`
-  (scan/mod.rs:333-387): memoized parent-chain resolution; `MAX_DEPTH = 128`
-  (scan/mod.rs:350); root record resolves to "" and is not emitted (scan/mod.rs:374);
-  orphans (missing parent) → `Lost Files/<name>` (scan/mod.rs:379-383); cycles count into
-  `stats.cycles` and ALSO surface as `Lost Files/<name>` — the module doc's
-  "cycles break to `Lost Files/Cycle`" (scan/mod.rs:346-348) does NOT match the code
-  (both orphan shapes land in `Lost Files/<name>`; port session should diff this).
-  Output sorted by path (scan/mod.rs:385).
+  recover", scan/mod.rs:433-438); $STANDARD_INFORMATION times win over $FILE_NAME times
+  (439-442); `filename::choose` picks the display name; deleted = `!hdr.in_use`
+  (scan/mod.rs:457); live nodes are `Confidence::High` (444-446); category =
+  classify::category(name) (464).
+- **Confidence (T11 verified rules)** — `confidence_for(runs, resident, sparse, bitmap,
+  size)` (scan/mod.rs:481-520; DRWUI FUN_14038ac90 @ :605686, FUN_14038b0e0 @
+  :605920-605925): `size < 1 → Low` (nothing to recover); resident → High (data in the
+  record); `size < 0x400 → High` (the small-file fast path — verified input); sparse →
+  Low; no runs → Medium; no bitmap / beyond-bitmap → Medium; else (free,total):
+  `free==total → High`, `free*2 >= total → Medium`, else Low. The middle bands are the
+  product's bitmap-verified stand-in — the reference's deep-pass probes behind them are
+  UNRESOLVED (PORT-MATRIX §5.5, PARITY-DELTAS D7); grade placement is engine-side here,
+  UI-side in the reference (D8).
+- **build_paths(nodes) -> (Vec<PathEntry>, TreeStats { orphans, cycles, resolved })**
+  (scan/mod.rs:541-579): memoized parent-chain resolution; `MAX_DEPTH = 128`
+  (scan/mod.rs:542); root record resolves to "" and is not emitted (scan/mod.rs:565-569);
+  orphans (missing parent) AND cycles both land in **`File Path Lost/<name>`** — the
+  reference engine's lost-file root (FUN_180037ea0 @ :44708-44713; scan/mod.rs:571-575),
+  the T13 port of the label. Output sorted by path (scan/mod.rs:577).
 
-### 2.10 src/recover/mod.rs — extent reader + writer
+### 2.11 src/recover/mod.rs — extent reader + writer
 
 - `RecoveryOutcome { path, bytes, sha256, verified }` (recover/mod.rs:15-21).
 - `assert_no_overlap(dest, source)` — canonical-path equality only; volume-level check is
-  a roadmap deferral (recover/mod.rs:23-35).
+  a roadmap deferral (recover/mod.rs:22-35).
 - `sanitize_name` — replaces `< > : " / \ | ? *`, control chars <0x20, 0x7F with `_`;
   empty → "_" (recover/mod.rs:38-54).
 - `collision_free_path` — `name (2).ext`, `name (3).ext` … up to 10_000 then
@@ -211,9 +362,9 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
   **extraction budget = `node.size` (real_size), NOT initialized_size** — module doc quotes
   device-e2e run 46526525092 (every deleted file recovered as 0 bytes when budget was
   initialized_size; the references budget real_size only — recover/mod.rs:79-86). Resident:
-  re-reads the record, fixup, extracts resident $DATA. Non-resident: walks runs, reads
-  `want = min(run.clusters*cs, remaining)` per run, sparse runs write zeros
-  (recover/mod.rs:131-137). SHA-256 computed over the streamed bytes.
+  re-reads the record, `validate_and_fixup`, extracts resident $DATA (recover/mod.rs:91).
+  Non-resident: walks runs, reads `want = min(run.clusters*cs, remaining)` per run, sparse
+  runs write zeros (recover/mod.rs:131-137). SHA-256 computed over the streamed bytes.
   (Note: compressed files are flagged at scan time but NOT decompressed — raw extents are
   copied as-is; see §9.)
 - `recover_file(volume, node, dest_dir, source)` (recover/mod.rs:146-188): refuses
@@ -221,16 +372,43 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
   re-reads the written file, verifies SHA-256 + byte count (`verified`)
   (recover/mod.rs:167-181).
 
-### 2.11 src/classify/mod.rs
+### 2.12 src/classify/mod.rs — the reference's classification/filtering layer (T15+T16 ports)
 
-- `category(name) -> &'static str` — extension table: images/video/audio/documents/
-  archives/applications/no-extension/other (classify/mod.rs:5-23). Explicitly
-  "categorization, NOT carving — no recovery decisions derive from it" (classify/mod.rs:1-3).
-- `sniff(head) -> Option<&'static str>` — magic bytes for png/jpeg/pdf/zip only, None
-  otherwise ("never a guess") (classify/mod.rs:27-41). This is the placeholder signature
-  registry; full carving is deferred (docs/ROADMAP.md:84-86).
+Four ported tables + a corpus-fidelity test — functional data derived from the corpus
+config per ADR 0003 (classify/mod.rs:1-17; REF-SIGNATURES §5-§6):
+- **FileFilter.xml membership** — `category(name) -> &'static str` (classify/mod.rs:75-389):
+  1,481 unique extensions across the 8 reference categories (graphics 319, document 432,
+  email 19, audio 281, video 216, archive 213, bookmarks 1; "other" lists zero extensions
+  by design — the reference's catch-all; per-category counts at the table's section
+  comments, e.g. classify/mod.rs:87, 154, 263, 268, 308, 344, 385). Lowercased name,
+  last-dot split; empty stem or extension → the product's "no-extension" bucket
+  (".gitignore"-style lead-dot names have no extension — classify/mod.rs:76-85;
+  PARITY-DELTAS D16). Cross-category duplicates (.ari, .md) resolve to the FIRST category
+  in config document order (classify/mod.rs:527-534). `classify/filefilter_pairs.rs` (373
+  lines) carries the mechanically generated census — 1,481 (extension, category) pairs —
+  `include!`d by the fidelity test `membership_matches_the_corpus_census`
+  (classify/mod.rs:604-643, census at 618-628).
+- **FilterFolder.ini junk lists** — `JUNK_FOLDERS` (Config.Msi, $Windows.~BT/WS/TMP;
+  classify/mod.rs:20-25), `JUNK_FILES` (desktop.ini, .DS_Store, $UsnJrnl,
+  IndexerVolumeGuid, WPSettings.dat, MountPointManagerRemoteDatabase; classify/mod.rs:28-36),
+  `JUNK_FOLDER_NAMES` (the localized "New Folder" set + System Volume Information +
+  BitLocker artifacts; classify/mod.rs:41-56); `is_junk_folder` / `is_junk_file`
+  (classify/mod.rs:61-68): **EQUALITY matching, never substring** (D10); junk folders are
+  suppressed as nodes, children keep their own paths (D17).
+- **PriorityDisplayType.xml ordering** — `priority_rank(ext) -> (tier, key)`
+  (classify/mod.rs:417-461): Picture 0 / Video 1 / Document 2 / Audio 3 / Archive 4 with
+  the 2-digit within-tier keys over the 35 alias extensions; everything else tier 5 /
+  key 0 — outside every display tier (D16 records the tier-5 tie-break as a divergence).
+- **SumaryFileType unification** — `summary_group(ext) -> Option<&'static str>`
+  (classify/mod.rs:394-409): families the summary view counts as ONE type (jpeg/jpg,
+  docx/pptx/xlsx/zip, …), member order preserving the config's listing order.
+- `sniff(head)` — magic bytes for png/jpeg/pdf/zip only, None otherwise ("never a guess";
+  classify/mod.rs:465-479) — still the 4-signature placeholder; the raw_signs.json
+  139-entry registry + 8 grammar validators (T17) are deferred (§8, §9).
+- Category is classification, NOT carving — no recovery decision derives from it; the
+  surfaces that consume it: results filtering/type tree (§4), junk + priority (§4).
 
-### 2.12 src/device/ — device abstraction
+### 2.13 src/device/ — device abstraction
 
 - `trait Device: Send + Sync { size, sector_size, physical_sector_size, read_at, descriptor }`
   (device/mod.rs:67-75). `read_at` "Never zero-fills silently" (device/mod.rs:72-73).
@@ -247,7 +425,7 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
   written exactly once across scratch spans (regression-tested for the >1 MiB zero-fill/
   panic bug class, device/mod.rs:416-441).
 
-### 2.13 src/device/raw.rs — Windows raw layer (cfg(windows))
+### 2.14 src/device/raw.rs — Windows raw layer (cfg(windows))
 
 - `PHYSICAL_DRIVE_PROBE_COUNT = 32` (raw.rs:58); `SCRATCH_TRANSFER_BYTES = 1 MiB` (raw.rs:65).
 - `RawDevice::open` (raw.rs:94-166): CreateFileW GENERIC_READ only, share read|write,
@@ -261,7 +439,7 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
 - `enumerate_physical_drives()` (raw.rs:377-393): probes PhysicalDrive0..=31, classifying
   access-denied separately — never a silent empty list (AUDIT-PRIVILEGE §1, raw.rs:372-376).
 
-### 2.14 src/partitions.rs — MBR + GPT
+### 2.15 src/partitions.rs — MBR + GPT
 
 - `MBR_SIGNATURE = 0xAA55` (partitions.rs:15), `MBR_NTFS_OR_IFS = 0x07` (partitions.rs:18),
   `MBR_GPT_PROTECTIVE = 0xEE` (partitions.rs:20), `GPT_BASIC_DATA` GUID string
@@ -272,10 +450,11 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
 - `parse_gpt` (partitions.rs:108-158): header at LBA1 "EFI PART", entries LBA@72,
   count@80, entry size@84; mixed-endian GUID formatting via `guid_le` (partitions.rs:187-204).
 - `probe_ntfs(device, offset)` — authoritative NTFS detection: OEM "NTFS    " + 0x55AA at
-  the partition start (partitions.rs:163-183); MBR 0x07 alone is NOT authoritative
-  (also IFS/exFAT — partitions.rs:16-18, 160-162).
+  the partition start (partitions.rs:173-183); invoked per entry by `with_ntfs_probes`
+  (partitions.rs:163-171); MBR 0x07 alone is NOT authoritative (also IFS/exFAT —
+  partitions.rs:160-166, 16-18).
 
-### 2.15 src/error.rs
+### 2.16 src/error.rs
 
 - `Error::{Io, Cancelled, Parse{context,offset}, Runlist{context,offset}, TornRecord,
   Device{context,offset}, DestinationOverlapsSource, PermissionDenied, Windows{code,message},
@@ -292,45 +471,48 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
    `(Arc<dyn Device>, RegisteredVolume{offset,size,...})` (state.rs:247-282); spawns a
    worker thread running `run_scan` (state.rs:377-379).
 2. **run_scan** (state.rs:811-932): wraps the device in `OffsetDevice` (state.rs:828-829) →
-   `NtfsVolume::open` (ntfs/mod.rs:80-86: sector-0 read → `BootSector::parse` →
-   `MftReader::from_boot` with $MFTMirr bootstrap fallback, mft.rs:101-130). The open
+   `NtfsVolume::open` (ntfs/mod.rs:81-87: sector-0 read → `BootSector::parse` →
+   `MftReader::from_boot` with the record-0 $MFT name gate, the $MFTMirr bootstrap
+   fallback, and the fragmented-$MFT $ATTRIBUTE_LIST chain, mft.rs:355-397). The open
    volume is kept on the job for preview + recovery (state.rs:837-841).
 3. **Stages/weights** (state.rs:845-853): `volume-analysis` 0.04 → `quick-index` 0.80 (the
    MFT walk) → `tree-build` 0.16; `overall = 0.04 + 0.80 * fraction` (state.rs:876);
    `bytes_total` from boot (state.rs:846); `bytes_scanned = records_done * 1024`
    (record_size_hint, state.rs:818-819, 877 — a synthetic estimate, on the METRICS.md ban
-   list; ipc-bench records it raw, ipc-bench.rs:161-162). ETA when elapsed>0.05s and
+   list; ipc-bench records it raw, ipc-bench.rs:159-162). ETA when elapsed>0.05s and
    fraction>0.02 (state.rs:879-882).
-4. **MFT walk** — `quick_scan` (core, scan/mod.rs:104-181) with `ScanCallbacks{on_node,
-   on_progress}` (scan/mod.rs:96-99). Core cadence: a progress event every 128 records
-   (scan/mod.rs:23,170); the library streams EVERY node; there is no node-batching op in
+4. **MFT walk** — `quick_scan` (core, scan/mod.rs:119-210) with `ScanCallbacks{on_node,
+   on_progress}` (scan/mod.rs:111-114). Core cadence: a progress event every 128 records
+   (scan/mod.rs:24, 199-206); the library streams EVERY node; there is no node-batching op in
    the contract (the CORE-SUPPORT-PLAN W2 `onScanNodes` op is NOT implemented — §9).
    IPC `on_node` (state.rs:856-872) appends node+DTO to parallel vectors, bumps
    files_found/data_found_bytes/current_path/throughput; `on_progress` (state.rs:873-885)
    updates stage/overall/bytes/ETA then `broadcast_progress()` to all live sinks
    (weak-refs pruned, send outside the lock — state.rs:734-747).
-5. **Classification** happens inside `node_from_record` per record (scan/mod.rs:288),
-   not as a separate pass.
-6. **Tree build** — after the walk, `build_paths(nodes)` (core scan/mod.rs:349; called at
-   state.rs:912-915) → record→path map attached to DTOs (state.rs:916-930).
+5. **Classification** happens inside `record_outcome` per record (scan/mod.rs:464) — the
+   FileFilter.xml port (§2.12) — not as a separate pass.
+6. **Tree build** — after the walk, `build_paths(nodes)` (core scan/mod.rs:541; called at
+   state.rs:911-915) → record→path map attached to DTOs (state.rs:916-930); orphan/cycle
+   roots are `File Path Lost/<name>` (scan/mod.rs:571-575).
 7. **Session persistence** — `finish_scan` (state.rs:954-977) sets stage done/1.0, then
    **auto-saves the session** via `save_session` (state.rs:974-976; save writes a
    version-1 `.rsf` JSON document `{version, meta, params, nodes: Vec<FileNode>,
-   paths: BTreeMap<u64,String>}` — state.rs:617-624, 450-484 — mixed serde casing is
-   frozen format, state.rs:609-616).
+   paths: BTreeMap<u64,String>}` — state.rs:617-625, 450-484 — mixed serde casing is
+   frozen format, state.rs:610-616).
 8. **Pause/resume/cancel**: `pause_scan` sets `control.pause` (state.rs:391-401);
    `cancel_scan` sets cancel AND clears pause so a paused scan can stop (state.rs:414-427);
-   core loop honors both (scan/mod.rs:120-126). Cancelled scans still auto-save partial
-   results (state.rs:973-976; test seeded_image.rs:146-165).
+   core loop honors both (scan/mod.rs:140-146). Cancelled scans still auto-save partial
+   results (state.rs:973-976; test seeded_image.rs:329-349).
 9. **Failure path**: any engine error → `scan_failed` (state.rs:934-952) with the mapped
    machine code + full human message in `FailureInfo` (code/reason_key/message,
-   dto.rs:100-108).
-10. **Recovery flow** (separate): `start_recovery` (ipc/src/results.rs:554-628) resolves
+   dto.rs:99-107).
+10. **Recovery flow** (separate): `start_recovery` (ipc/src/results.rs:588-662) resolves
     `RecoverySelection::{Nodes,All}` against the DTO index, validates the destination by
-    writing a probe file (results.rs:630-639), then `run_recovery` (results.rs:641-802):
-    per node → collision policy check against the real destination (skip/overwrite/rename,
-    results.rs:699-719) → `recover_file` (core) → items streamed at REPORT_ITEM_CAP=500
-    (results.rs:17); final status completed/completed-partial/cancelled (results.rs:772-782).
+    writing a probe file (`validate_destination_real`, results.rs:664-673), then
+    `run_recovery` (results.rs:675-836): per node → collision policy check against the
+    real destination (skip/overwrite/rename, results.rs:735-753) → `recover_file` (core)
+    → items streamed at REPORT_ITEM_CAP=500 (results.rs:17); final status
+    completed/completed-partial/cancelled (results.rs:806-816).
 
 ---
 
@@ -340,7 +522,7 @@ mft, record, runlist` (crates/diskwizard-core/src/ntfs/mod.rs:7-14).
 `From<diskwizard_core::Error>` maps every engine variant to a distinct machine code —
 destination-overlap, engine-io, engine-cancelled, engine-parse (Parse+Runlist),
 engine-torn-record, engine-device (Device+Windows), engine-limit, device-permission
-(lib.rs:57-85). `not_available()` = code "not-implemented" (lib.rs:51-54).
+(lib.rs:57-85). `not_available()` = code "not-implemented" (lib.rs:51-55).
 
 **Ops the bridge serves (the connector's 36 ops — ui/src/connector/contract.ts:637-645;
 the 36 dev-panel ops setScenario/getScenario/setSeed/reset at contract.ts:650-655 are
@@ -351,34 +533,42 @@ subscribe/unsubscribe pairs (src-tauri/src/commands.rs:1-3):**
 | --- | --- |
 | devices | `list_devices` AppState::list_devices (state.rs:286-338; refreshes physical set first, state.rs:347-351); `get_device_info` (state.rs:340-345); `refresh_devices` (state.rs:238-245 — keeps registered images, replaces physical set) |
 | scan | `start_scan` (state.rs:355-381); `pause_scan`/`resume_scan`/`cancel_scan` (state.rs:391-427); `get_scan_state` (state.rs:429-432); `onScanProgress` = `subscribe_scan`/`unsubscribe_scan` (state.rs:434-446, primes new subscribers with a snapshot) |
-| results | `get_result_tree` (results.rs:341-361 — modes "path"/"type"; any other mode → empty page, the "raw" deep-scan branch); `query_results` (results.rs:246-280); `get_node_detail` (results.rs:294-337); `count_results` (results.rs:282-292) |
-| preview | `request_preview` (results.rs:472-532); `get_thumbnail` — honest null, no renderer (commands.rs:177-186) |
+| results | `get_result_tree` (results.rs:375-396 — modes "path"/"type"; any other mode → empty page, the "raw" deep-scan branch results.rs:386-393); `query_results` (results.rs:280-314); `get_node_detail` (results.rs:328-373); `count_results` (results.rs:316-326) |
+| preview | `request_preview` (results.rs:506-585); `get_thumbnail` — honest null, no renderer (commands.rs:177-189) |
 | sessions | `save_session`/`load_session`/`list_sessions`/`get_session_meta` (state.rs:450-486; 486-551; 553-574; 576-586) |
-| recovery | `start_recovery` (results.rs:554-628); `cancel_recovery` (AtomicBool, commands.rs:254-259); `get_recovery_state` (commands.rs:261-268); `get_recovery_items` (results.rs:840-850); `onRecoveryProgress` = `subscribe_recovery_progress` (commands.rs:281-293); `get_recovery_report` (results.rs:852-858) |
-| health | `get_health` — typed `health-unavailable` (SMART deferred; commands.rs:306-317); `dry_run_repair` — REAL boot + backup-DBR checks (state.rs:1102-1142); `apply_repair`/`undo_repairs` — typed `not-implemented` (engine is read-only on sources; commands.rs:327-361); `get_undo_log` — empty (commands.rs:347-350) |
-| system | `get_driver_status` (no kernel driver, userspace raw access; commands.rs:371-381); `get_app_info` (commands.rs:383-392); `validate_destination` (real create+probe+free-space check; commands.rs:394-441); `pick_directory` — honest null (rfd/tauri conflict; commands.rs:443-451); `list_mount_points` (state.rs:1020-1077, GetLogicalDrives + GetDiskFreeSpaceExW, Windows-only); `open_path` (explorer; state.rs:1081-1097) |
+| recovery | `start_recovery` (results.rs:588-662); `cancel_recovery` (AtomicBool, commands.rs:255-260); `get_recovery_state` (commands.rs:262-269); `get_recovery_items` (commands.rs:271-280 → `RecoveryJobHandle::items`, results.rs:874-884); `onRecoveryProgress` = `subscribe_recovery_progress` (commands.rs:282-294); `get_recovery_report` (commands.rs:296-305 → `RecoveryJobHandle::report`, results.rs:886-893) |
+| health | `get_health` — typed `health-unavailable` (SMART deferred; commands.rs:306-318); `dry_run_repair` — REAL boot + backup-DBR checks (state.rs:1102-1142); `apply_repair`/`undo_repairs` — typed `not-implemented` (engine is read-only on sources; commands.rs:327-362); `get_undo_log` — empty (commands.rs:347-351) |
+| system | `get_driver_status` (no kernel driver, userspace raw access; commands.rs:371-382); `get_app_info` (commands.rs:383-393); `validate_destination` (real create+probe+free-space check; commands.rs:394-447); `pick_directory` — honest null (rfd/tauri conflict; commands.rs:443-451); `list_mount_points` (state.rs:1020-1077, GetLogicalDrives + GetDiskFreeSpaceExW, Windows-only); `open_path` (explorer; state.rs:1081-1097) |
 
 **Results storage**: **in-RAM, not SQLite** — `ScanJobHandle` keeps parallel
 `nodes: Vec<FileNode>` / `dtos: Vec<ResultNode>` / `paths` / `index` under mutexes
-(state.rs:639-643); queries clone + filter + sort each time (results.rs:252-262). The
+(state.rs:639-643); queries clone + filter + sort each time (results.rs:280-314). The
 core-side SQLite SessionStore was removed as dead code; the shipped persistence is the
 bridge's `.rsf` JSON (docs/ROADMAP.md:21-24). Sessions dir = Tauri app_data_dir/sessions
 (src-tauri/src/lib.rs:49-57).
 
 **Filter/sort model** — `ResultsFilter { node_id (dir:/cat: scopes), tree_mode, search
 (name+path substring, case-insensitive), categories, date_from/to (day-granularity,
-approximate millis — results.rs:111-119), size_min/max, extensions, origins,
-hide_empty_files }` (dto.rs:153-167; matching at results.rs:126-202). Sort fields
-name/modified/type/size/confidence (+id tiebreak; results.rs:214-242). Page: offset +
-limit clamped 1..=10_000 (results.rs:266). Trees: path tree caps at 500 children
-(results.rs:402-408); node ids `mft-<record>`, `dir:<path>`, `cat:<category>`
-(results.rs:70, 409-412, 448). Confidence grade: size==0 → "poor"; High→good,
-Medium→fair, Low→poor (results.rs:31-40) — contract names excellent/good/fair/poor/unknown
-(dto.rs:124) but only good/fair/poor are produced.
+approximate millis — results.rs:117-129), size_min/max, extensions, origins,
+hide_empty_files }` (dto.rs:153-167; matching at results.rs:132-222). **Junk suppression
+(T15 port)** is wired into `filter_matches` (results.rs:159-172): junk FOLDER/FILE nodes
+never appear in results (FilterFolder.ini equality port; children of junk folders keep
+their own paths — PARITY-DELTAS D17). Sort fields name/modified/type/size/confidence
+(+id tiebreak; results.rs:243-278); the "type" sort is category-major, then
+**priority-minor** — `priority_of` (results.rs:236-241) applies PriorityDisplayType
+tier+key (Picture 0 … Archive 4, 5 = outside every tier), extension name as the stable
+tie-break (results.rs:255-266; D16). Page: offset + limit clamped 1..=10_000
+(results.rs:300). Trees: path tree caps at 500 children (results.rs:436-441); node ids
+`mft-<record>` (results.rs:76), `dir:<path>` (results.rs:401-451), `cat:<category>`
+(results.rs:482). `category_id` now maps the FileFilter port's output directly to the 8
+contract ids; "no-extension" carries no category in the DTO (results.rs:19-35).
+Confidence grade: size==0 → "poor"; High→good, Medium→fair, Low→poor (results.rs:37-46)
+— contract names excellent/good/fair/poor/unknown (dto.rs:124) but only good/fair/poor
+are produced.
 
 **Preview**: bounded at `PREVIEW_MAX_BYTES = 256 KiB` (results.rs:16); text extension list
-(results.rs:467-470) → Text payload, others → Hex; both truncated at 64 KiB
-(results.rs:516-531); directories → `preview-unsupported` (results.rs:481-486).
+`TEXT_EXTENSIONS` (results.rs:501-504) → Text payload, others → Hex; both truncated at
+64 KiB (results.rs:547-568); directories → `preview-unsupported` (results.rs:516-519).
 **`ipc-bench`** (ipc/src/bin/ipc-bench.rs): drives the real AppState with a timed sink —
 first-event latency, complete latency, cadence median/p95/max, session save/load/resume
 correctness, cancellation responsiveness (report blocks at ipc-bench.rs:42-99).
@@ -389,73 +579,117 @@ correctness, cancellation responsiveness (report blocks at ipc-bench.rs:42-99).
 
 37 `#[tauri::command]`s registered in `generate_handler!` (src-tauri/src/lib.rs:59-97),
 bodies in commands.rs:45-461. All delegate to diskwizard-ipc; `src-tauri` has no engine
-logic and no direct diskwizard-core dependency (src-tauri/Cargo.toml:16-24).
+logic and no direct diskwizard-core dependency (src-tauri/Cargo.toml:15-22).
 `AppError` serializes `{kind:"ipc", code, message, reasonKey}` — reasonKey must survive for
 i18n (src-tauri/src/lib.rs:21-44). High-frequency streams use `tauri::ipc::Channel<T>`
 adapted into `ChannelScanSink`/`ChannelRecoverySink` (commands.rs:27-41); the TS side maps
 `onScanProgress` to invoke('subscribe_scan_progress', {channel}) (ui/src/connector/tauri/
 tauri-connector.ts:214-219). Elevation: `requireAdministrator` manifest
 (src-tauri/windows-app-manifest.xml:23), asserted embedded in the built exe by e2e.yml.
-Config: frameless window 1280×800, NSIS bundle (src-tauri/tauri.conf.json:10-33).
+Config: frameless window 1280×800, NSIS bundle (src-tauri/tauri.conf.json:10-31).
 
 ---
 
 ## 6. Tests, fixtures, runners
 
-### Rust (54 tests counted statically with `#[test]`)
+### Rust (85 tests counted statically with `#[test]`)
 
 | File | # | What it asserts |
 | --- | --- | --- |
 | core src/ntfs/boot.rs tests (97-151) | 4 | boot parse round-trip, OEM reject, bogus record size reject, positive clusters-per-record path |
-| core src/ntfs/record.rs tests (105-164) | 4 | fixup restores originals, torn record → Error::TornRecord, header fields/magic, bad USA count rejected |
-| core src/ntfs/attribute.rs tests (172-257) | 3 | resident/non-resident decode, length-overrun rejected |
+| core src/ntfs/record.rs tests (175-298) | 7 | fixup restores originals, **torn tail + valid walk → ToleratedRaw (the T6 salvage rule)**, torn + broken walk rejected, clean-USN broken walk rejected, header fields/magic, plausibility bounds, partial-USA tolerance |
+| core src/ntfs/attribute.rs tests (198-342) | 6 | resident/non-resident decode, length-overrun rejected, **$FILE_NAME gate: valid names pass, all 9 invalid chars fail the walk, unparsable content fails** |
 | core src/ntfs/runlist.rs tests (166-254) | 8 | single run, **multi-byte LE fields (the real-volume failure shape)**, negative delta rejection (2), sign-extension, sparse, physical_offset mapping, bad field sizes/terminator |
-| core src/ntfs/filename.rs tests (93-138) | 3 | name/parent/namespace parse, Win32-over-DOS choose, truncated name rejected |
-| core src/ntfs/mft.rs tests (184-211) | 1 | $ATTRIBUTE_LIST entry decode + bounds |
+| core src/ntfs/filename.rs tests (120-218) | 5 | name/parent/namespace parse, Win32-over-DOS choose, **the reference picker matrix (first-two rules, longer-POSIX, DOS+POSIX, third-never-counts)**, invalid-char detector, truncated name rejected |
+| core src/ntfs/mft.rs tests (430-559) | 3 | $ATTRIBUTE_LIST entry decode + bounds, **install_runs dedupe/rebase**, read_through_map straddling/sparse refusal |
 | core src/partitions.rs tests (219-341) | 3 | MBR entry + NTFS boot probe, GPT entry + probe, non-MBR rejected not guessed |
-| core src/classify/mod.rs tests (43-56) | 1 | categories + magic sniff |
+| core src/classify/mod.rs tests (481-643) | 7 | FileFilter membership spot checks per category + cross-category duplicates, junk lists (equality, never substring), priority tiers + 2-digit keys, summary groups, magic sniff — plus the **fidelity mod (604-643): membership_matches_the_corpus_census — ALL 1,481 extensions against the generated census pairs** |
+| core src/scan/mod.rs tests (623-658) | 1 | **recycle_family_name_matrix** — the recycle-folder/SID/twin-grammar vs metafile-phantom matrix (the $Repair phantom) |
 | core src/recover/mod.rs tests (190-197) | 1 | name sanitization |
 | core src/device/mod.rs tests (309-464) | 6 | AlignedBuf, access-denied classification, fully_denied signature, image bounds, **clamped_read regression over scratch spans (the >1 MiB zero-fill bug class)**, bad geometry/error propagation |
-| **core tests/seeded_image.rs (integration, 310 lines)** | 7 | live+deleted found w/ sizes/parent/confidence, monotonic progress, tree paths, torn skipped-not-swallowed, cancellation preserves partials, recovery roundtrip byte-identical vs manifest + collision "(2)", **deleted file with zeroed initialized_size recovers fully (real-Windows regression)**, deleted-with-intact-extents recovery |
+| **core tests/fragmented_mft.rs (integration, NEW, 165 lines)** | 4 | the $ATTRIBUTE_LIST chain walks BOTH fragments (total_records from the merged map; every seed found incl. fragment-2 records; extension record skipped not corrupt), fragment-2 recovery byte-identical (SHA-256 verified), **record-0 $MFT name gate falls back to the $MFTMirr twin**, gate rejects when both copies fail |
+| **core tests/seeded_image.rs (integration, 727 lines)** | 16 | live+deleted found w/ sizes/parent/confidence + **metafiles-with-$DATA never listed ($-prefix + name-table filters) + volume root kept + skipped-not-corrupt (corrupt==0, skipped>=1)**, monotonic progress, tree paths, **torn-but-valid-walk salvaged (listed, torn==0), torn+broken-walk rejected (torn==1)**, **fully-reallocated deleted destroyed (destroyed==1, not listed), partially-overwritten stays listed, size-1023/resident fast path**, cancellation preserves partials, recovery roundtrip byte-identical vs manifest + collision "(2)", **deleted file with zeroed initialized_size recovers fully (real-Windows regression)**, deleted-with-intact-extents recovery, **$Bitmap located by name when record 6 is swapped with a file record, $Bitmap loads from the real unnamed-$DATA carrier (data_locations non-empty, allocated_count>0), the legacy typed-0xB0 form via reverse patch, the structural fallback when record 6's name is corrupt, the recycle-bin subtree stays in results ($RECYCLE.BIN/SID/$R+$I/desktop.ini with the $R twin byte-identically recoverable; "System Volume Information" stays filtered)** |
 | ipc src/lib.rs tests (163-183) | 1 | iso8601 known instants incl. negative time |
-| **ipc tests/bridge.rs (integration, 505 lines)** | 8 | monotonic streamed progress + completion, honest pause/resume/cancel state machine, filter/sort/tree/detail, text/hex preview + bounds, session save/list/load roundtrip + corrupt-file rejection, **wire shapes pinned exactly (nodeIds/nodeIds casing)**, recover-all byte-identical vs manifest, skip/overwrite collision policies |
-| testkit src/lib.rs classify_tests (506-547) | 4 | classify_recovered: identical / exactly-sized zero buffer (TrimmedZero) / wrong-size zeros / garbage |
+| **ipc tests/bridge.rs (integration, 580 lines)** | 9 | monotonic streamed progress + completion, honest pause/resume/cancel state machine, filter/sort/tree/detail, text/hex preview + bounds, session save/list/load roundtrip + corrupt-file rejection, **wire shapes pinned exactly (nodeIds/nodeIds casing)**, recover-all byte-identical vs manifest, skip/overwrite collision policies, **junk_filter_and_priority_ordering (NEW: junk names never appear; priority tier+key monotonic within a category)** |
+| testkit src/lib.rs classify_tests (812-853) | 4 | classify_recovered: identical / exactly-sized zero buffer (TrimmedZero) / wrong-size zeros / garbage |
 
-Totals: core unit 34, core integration 7, ipc 1+8, testkit 4 = **54**. No tests in src-tauri
-(shell is thin by design). `cargo test` on Linux runs the three default members; `cargo
-test --workspace` (e2e.yml) adds the shell compile.
+Totals: core unit 51, core integration 20, ipc 1+9, testkit 4 = **85** (was 54 at the
+pre-port sheet). No tests in src-tauri (shell is thin by design). `cargo test` on Linux
+runs the three default members; `cargo test --workspace` (e2e.yml) adds the shell
+compile. worklog/VALIDATION/p0/README.md records the per-port matrix (T5-T13 rows) and
+the 73-test green state at the Task-13 close.
 
 ### Fixture generation (testkit)
 
-- `build(files: &[SeedFile]) -> SeededImage` (testkit/src/lib.rs:254-470): writes REAL
-  NTFS structures — boot sector, $MFT records 0-6 ($MFT/$MFTMirr/$LogFile/$Volume/$AttrDef/
-  root/$Bitmap), 1024-byte records with USA fixup applied (lib.rs:208-235), little-endian
-  runlists with sign-bit reservation (lib.rs:83-118 — the encoder was rewritten to LE after
-  the endianness divergence, lib.rs:84-90), 8-cluster $Bitmap marked for live+metadata
-  clusters, deleted files = in-use bit cleared + clusters freed (bit-level surgery; the
-  FS's own bookkeeping is not replayed — documented limitation lib.rs:8-11). Deterministic
-  content via xorshift64* per record number (lib.rs:65-81). Manifest carries name/size/
-  sha256/deleted/resident (lib.rs:45-52).
+- `build(files: &[SeedFile]) -> SeededImage` (testkit/src/lib.rs:332-334) delegates to
+  `build_impl(files, None, false)` (lib.rs:361-776): writes REAL NTFS structures — boot
+  sector, $MFT records 0-6 ($MFT/$MFTMirr/$LogFile/$Volume/$AttrDef/root/$Bitmap) + the
+  extension record (fragmented images), 1024-byte records with USA fixup applied
+  (build_record/build_record_with_base, lib.rs:276-313), little-endian runlists with
+  sign-bit reservation (encode_runs, lib.rs:121-145 — the encoder was rewritten to LE
+  after the endianness divergence, lib.rs:110-119), 8-cluster $Bitmap marked for
+  live+metadata clusters (marking incl. the reclaim modes, lib.rs:708-766), deleted
+  files = in-use bit cleared + clusters freed (bit-level surgery; the FS's own
+  bookkeeping is not replayed — documented limitation lib.rs:8-11). Deterministic
+  content via xorshift64* per record number (content_bytes, lib.rs:92-108). Manifest
+  carries name/size/sha256/deleted/resident (lib.rs:71-78).
+- **$STANDARD_INFORMATION flags are real now** — metafiles carry hidden|system (0x06),
+  regular files archive (0x20) — the flags the engine's metafile tests read
+  (attr_standard_information, lib.rs:207-217).
+- **Record 6 is built in the REAL shape NATIVELY** — $Bitmap's cluster data as the
+  record's unnamed non-resident $DATA (0x80), the shape Windows/mkntfs/ntfs3 write; the
+  typed 0xB0 encoding is a legacy alternate covered by byte-patching (lib.rs:527-549;
+  PARITY-DELTAS D18).
+- **`build_with_recycle_bin(files)`** (lib.rs:343-345) — NEW: models the post-recycle
+  state of a real Windows volume — a hidden+system "$RECYCLE.BIN" directory, an
+  "S-1-5-21-100-200-300-1000" SID subfolder, the "$RKRNLBY1.jpg" restore twin (1 KiB of
+  real, recoverable non-resident content) + the "$IKRNLBY1.jpg" resident info twin (the
+  544-byte Vista+ $I shape, not parsed by the engine) + desktop.ini, and a hidden+system
+  "System Volume Information" directory as the non-recycle control group (records
+  built at lib.rs:621-692; twin runs allocated lib.rs:428-432).
+- **`build_fragmented_mft(files, fragment1_records)`** (lib.rs:347-359) — NEW: splits the
+  $MFT across two fragments; record 0's own $DATA runlist covers fragment 1 only, an
+  $ATTRIBUTE_LIST entry points at a nameless extension record (base record 0, carrying
+  fragment 2's $DATA segment continuing at the fragment-2 start VCN —
+  attr_attribute_list lib.rs:221-234, attr_nonres_data_at lib.rs:243-271, extension
+  record lib.rs:553-571). This is the fragmented-$MFT bootstrap shape the engine
+  follows (reference FUN_18001a540 @ :20769).
+- `SeedFile` builders: `.deleted() .fragmented() .reclaimed() .reclaimed_first_run()`
+  (lib.rs:49-68) — the `Reclaim::{Freed, All, FirstRunOnly}` matrix for the viability
+  fixture classes (lib.rs:21-27).
 - `seed.rs`: `wrap_mbr` (single 0x07 partition at LBA 1, seed.rs:30-44), the 11-file e2e
-  seed set (resident tinies → 5 MB video, fragmented, 2 deleted — seed.rs:49-129),
-  `write_seed(dir)` → image.raw + manifest.json with `expect: live|deleted`
-  (seed.rs:131-157).
+  seed set (resident tinies → 5 MB video, fragmented, 2 deleted — seed.rs:49-137, now
+  carrying the reclaim field), `write_seed(dir)` → image.raw + manifest.json with
+  `expect: live|deleted` (seed.rs:140-168).
 - `RecoveredClass::{Identical, TrimmedZero, Mismatch}` + `classify_recovered`
-  (lib.rs:473-504) — the honest physics classifier for trim-enabled runners
-  (runs 46529066159/46531558524 evidence, lib.rs:479-487).
+  (lib.rs:779-810) — the honest physics classifier for trim-enabled runners
+  (runs 46529066159/46531558524 evidence, lib.rs:781-790).
 
 ### dw-e2e runner (crates/diskwizard-testkit/src/bin/dw-e2e.rs)
 
-4 subcommands: `plan` (geometry + LBA0 hexdump + partition JSON, lines 260-304), `scan`
-(volume info + summary + nodes JSON, 306-366), `recover` (manifest-driven validation,
-422-716), `seed` (writes the local seed, 251-258). Expectation classes: `live`, `deleted`
-(byte-identical), `recycle` ($R twin located case-insensitively — run 46529066159 lesson,
-635-683), `gone`, `deleted-or-trimmed` (identical OR exactly-sized all-zero — 546-623).
-Exit: 0 success / 1 failed expectations / 2 usage (dw-e2e.rs:204-249). Works against
-ImageDevice locally or RawDevice on Windows (\\.\ paths, dw-e2e.rs:36-44).
-Windows staging lives in `crates/diskwizard-testkit/windows-e2e/`:
-common.ps1, phase1.ps1 (MBR VHD + permanent/recycle/folder deletions), phase2.ps1 (GPT +
-engine-located MFT record corruption), phase3.ps1 (quick format rescan), selfcheck.ps1.
+4 subcommands: `plan` (geometry + LBA0 hexdump + partition JSON, 303-347), `scan`
+(volume info + summary + nodes JSON, 349-461), `recover` (manifest-driven validation,
+466-760), `seed` (writes the local seed, 294-301). Exit: 0 success / 1 failed
+expectations / 2 usage (dw-e2e.rs:18, 229-231, 247-302). Works against ImageDevice
+locally or RawDevice on Windows (\\.\ and \\?\ paths, dw-e2e.rs:36-43).
+- **NEW JSON surface for the surgical-delete scenario**: `volume_info` emits
+  `bitmap_data` — the volume-absolute (offset, bytes) of every loaded $Bitmap data
+  segment (dw-e2e.rs:84-95, 140-166) — and `node_out` emits each node's non-resident
+  $DATA runs (dw-e2e.rs:108-116, 206-216); together they let the Windows phase-1 script
+  simulate a REAL deletion through the detached VHD.
+- Expectation classes: `live`, `deleted` (byte-identical), `recycle` ($R twin located
+  case-insensitively — run 46529066159 lesson, dw-e2e.rs:668-733), `gone` (529),
+  `deleted-or-trimmed` (identical OR exactly-sized all-zero — 590-667).
+- Windows staging lives in `crates/diskwizard-testkit/windows-e2e/`:
+  common.ps1, phase1.ps1 (MBR VHD + permanent/recycle/folder deletions; **the surgical
+  delete now clears the in-use bit AND frees the victim's clusters in $Bitmap through
+  the VHD — the exact on-disk state a real deletion leaves, and required since the
+  viability model destroys fully-claimed deleted records — phase1.ps1:103-172, the
+  bitmap_data guard at 128-129, the free-loop at 142-166**), phase2.ps1 (GPT +
+  engine-located MFT record corruption), phase3.ps1 (quick format rescan; **the phantom
+  contract now knows the ported-filters semantics: SVI itself is filtered so its
+  post-format mount artifacts (WPSettings.dat) surface as "File Path Lost/*" orphans —
+  excluded with the full run-46798738685 rationale, phase3.ps1:46-66**), selfcheck.ps1.
 
 ### UI tests
 
@@ -468,8 +702,10 @@ responsive.spec.ts (4 cases). UI tests run against the mock connector (e2e.yml:2
 
 ### Fuzz (3 targets, 60 s each in CI)
 
-fuzz_mft_record (apply_fixup + parse_header on 1024-byte inputs), fuzz_attribute
-(iterate), fuzz_runlist (decode) — crates/diskwizard-core/fuzz/fuzz_targets/*.rs:1-12.
+fuzz_mft_record (validate_and_fixup + parse_header on 1024-byte inputs — the T6
+tolerance path renamed from apply_fixup, fuzz_targets/fuzz_mft_record.rs:10),
+fuzz_attribute (iterate), fuzz_runlist (decode) —
+crates/diskwizard-core/fuzz/fuzz_targets/*.rs:1-12.
 
 ---
 
@@ -482,7 +718,7 @@ fuzz_mft_record (apply_fixup + parse_header on 1024-byte inputs), fuzz_attribute
 | device-e2e.yml | push(main)/dispatch | windows-latest, 45 min: build dw-e2e → selfcheck.ps1 (raw-device read path through \\?\ + RawDevice + partitions) → phase1 (MBR VHD 768 MB) → phase2 (GPT VHD 512 MB) → phase3 (quick format) — real formatting, real deletions, engine-located MFT corruption; artifacts always uploaded |
 | fuzz.yml | push(main)/dispatch | ubuntu: nightly + cargo-fuzz 0.13.2, RUSTUP_TOOLCHAIN=nightly, 60 s per target × 3 |
 | bench-smoke.yml | **PR** + dispatch | windows: 3 scenarios (recent_permanent_delete, delete_folder_with_contents, mft_record_damage) via run_bench.ps1 (CLI + IPC), clean-detach contract check, linux reference pass (records honest deferral when smoke keeps no VHD), metrics job computes + gates |
-| bench-regression.yml | push(main) | smoke subset vs tests/bench/baseline.json — **currently a bootstrap baseline: schema-only, all values null by design (tests/bench/baseline.json:1-9, BASELINE-CHANGELOG.md:3-5); the gate records every metric as a record-candidate, never silent pass/fail (bench-smoke.yml metrics step name says "bootstrap — record, never silent-pass")** |
+| bench-regression.yml | push(main) | smoke subset vs tests/bench/baseline.json — **still a bootstrap baseline: schema-only, all values null by design (tests/bench/baseline.json:1-9, BASELINE-CHANGELOG.md:3-5); the gate records every metric as a record-candidate, never silent pass/fail (bench-smoke.yml metrics step name says "bootstrap — record, never silent-pass")**; the gate itself has run green on four consecutive commits since the Task-14 session (46579905699/46579465525/46582847053/46586641170 — worklog.md:313) |
 | bench-full.yml | nightly + dispatch | 13 scenarios in 2 groups (g1: 7 decay/control, g2: 6 incl. overwrites) with -KeepVhd; linux reference runs (TSK/ntfs-recover/mft-rescue against the same image bytes); metrics merge + gate; 90-day artifacts |
 | bench-release.yml | tags v* | full 13-scenario matrix against the tagged tree; metrics for docs/BENCHMARKS.md |
 
@@ -492,19 +728,34 @@ tests/bench/README.md:5-7), takes engine-independent cluster-level ground truth 
 the detached VHD, and since 8e76fa1 sets manifest expectations post-decay from that
 ground truth (live/'recycle'/'deleted'/'deleted-or-trimmed') and decodes the boot 0x40
 record-size byte as signed (the old decode computed 2^118 for 0xF6 — run 46578209564,
-git show 8e76fa1).
+git show 8e76fa1). Task-14's follow-ups are in the current script: a TRUE full format is
+impossible on thinly-provisioned VHDs (Format-Volume -Full "Not Supported",
+format.com /P:1 not allowed) so 'full_format' = quick format + zero-fill of every free
+cluster (run_bench.ps1:214-247), and overwrite_100 treats a disk-full on the final fill
+write as target-REACHED, never a crash (run_bench.ps1:287-299).
 
-**Known-open gates per worklog.md**: bench-regression baseline bootstrap (Task 10 close:
-no green bench-full yet → baseline.json values null, worklog/COMPARISON.md and
-docs/BENCHMARKS.md committed placeholders; validation gates 8-14 open — worklog.md:213-226);
-Task 11 recorded ci/e2e/device-e2e/fuzz all green at 46552365948-46552366128 and named
-bench-regression as the benchmarking session's open gate (worklog.md:227-243).
+**Device-e2e status through the port line (the failure chain the worklog records)**:
+T9's run 46596436834 failed at phase 1 — the real record 6 carries $Bitmap as unnamed
+$DATA, not typed 0xB0 (root cause: PARITY-DELTAS D15; fix d788437 CONFIRMED on hardware
+by run 46796720820 — the surgical delete freed 75 clusters, bitmap_data populated,
+worklog.md:338-345); the recycle-expectation failure that run exposed was the T7
+listing filters dropping $RECYCLE.BIN (first red run 46594623153 on 143f466; fix =
+the D19 exemption, confirmed on hardware by 6591e64 with phases 1+2 green, run
+46796720820's follow-up, worklog.md:346-357); the phase-3 quick-format layer fixed the
+$Repair twin-grammar phantom and the "File Path Lost/*" orphan contract at fc80187
+(device-e2e run 46798738685 evidence, worklog.md:358-367 — the fc80187 device-e2e run
+was in flight at the parallel session's close; its result is the next session's first
+input). Known-open gates per worklog.md: bench-regression baseline bootstrap (no green
+bench-full yet → baseline.json values null; bench-full 46586651874's conclusion is the
+recorded next input for baseline population — worklog.md:313); Task 11 recorded
+ci/e2e/device-e2e/fuzz all green at 46552365948-46552366128 (worklog.md:227-243);
+Task-15's session-open CI reality: ci/e2e/fuzz/bench-regression green (worklog.md:322).
 
 ---
 
-## 8. docs/ROADMAP.md + ADRs
+## 8. docs/ROADMAP.md + ADRs + PARITY-DELTAS
 
-### ROADMAP.md (state as of 2026-11-30)
+### ROADMAP.md (state as of 2026-12-02)
 
 **Implemented today (do not re-scope)** (ROADMAP.md:11-50): core engine list (matches §2
 exactly — verified line by line), partition layer, Windows device layer, the full 36-op
@@ -516,16 +767,18 @@ connector bridge, testkit. Notes the core SQLite SessionStore removal (ROADMAP.m
    merged with quick scan via weighted monotonic progress, streamed, cancellable,
    checkpointed in .rsf; fills the `raw` tree branch and raw-origin nodes the connector
    models. **Code reality: nothing exists — `Stage::Deep` is an empty enum variant
-   (scan/mod.rs:56-60); the "raw" tree mode returns an empty page (results.rs:355-359).**
-2. **$ATTRIBUTE_LIST following** (62-66): entry parsing implemented + unit-tested
-   (mft.rs:31-66); scope is following to extension records for $DATA runs with depth
-   limit 4 + visited-set + start_vcn sort. **Code reality: extension records are dropped
-   (base_record != 0 → None, scan/mod.rs:189-192) — deferral matches code.**
+   (scan/mod.rs:57-61); the "raw" tree mode returns an empty page (results.rs:386-393).**
+2. **$ATTRIBUTE_LIST following** (62-66): **partially landed — the $MFT-bootstrap chain
+   IS implemented + unit/integration-tested (mft.rs:212-308; tests/fragmented_mft.rs);
+   the deferred remainder is per-file following (extension records' $DATA runs with
+   depth limit 4 + visited-set + start_vcn sort). Code reality: extension records are
+   dropped (base_record != 0 → Contentless, scan/mod.rs:334-337) — the deferral matches
+   code.**
 3. **Native folder picker** (67-71): pickDirectory honestly null (commands.rs:443-451) —
    rfd conflicts with tauri 2.13 webkit2gtk on Linux.
 4. **Overlapped sliding-window reader + unbuffered sweep** (72-75): FILE_FLAG_NO_BUFFERING
    + N-slot OVERLAPPED reads; the current handle is deliberately buffered-but-aligned
-   (raw.rs:27-34) so this is a flag change, not a semantics change.
+   (raw.rs:30-38) so this is a flag change, not a semantics change.
 
 **Deferred explicitly** (ROADMAP.md:77-105): other filesystems (FAT/exFAT/ext*/HFS+/Btrfs/
 ZFS/ReFS — partition enumeration first, then one at a time behind the same Device traits);
@@ -535,6 +788,19 @@ intent only, no code); VSS/LVM-LDM/SMART/imaging/preview-thumbnails/licensing-Bi
 (the v0.3.4 contract has no home for them — decision needed); Windows 7 SP1 target
 (stable Rust tier-1 floor is Win10 — CI-limited, documented); MSIX/NSIS bundling + UI
 screenshot tours (removed with the old layout).
+
+**NEW: "Clean-room port session deferrals" (ROADMAP.md:108-154)** — the Task-13/15
+follow-up scope, each a coherent unit for a follow-up session: T14 result groups
+("Reconstructed" + "File Path Lost" grouping semantics; needs deep scan + the USN
+backfill chain, ROADMAP.md:113-119); **T15 DONE @ 5857c2d** (junk filter + priority
+ordering, ROADMAP.md:120-123); **T16 DONE @ 5857c2d** (the 1,481-extension classifier,
+ROADMAP.md:124-127); **T17** signature registry + grammar validators (raw_signs.json 139
+entries, dual magic registries, the 8 validators — ROADMAP.md:128-132); the T11
+middle-band probes (UNRESOLVED) + preview-time up-only re-grade + parent propagation
+(ROADMAP.md:133-136); **a dedicated recycle-bin flow** (recycle result group + $I-record
+parsing to restore ORIGINAL paths — the Vista+ 544-byte $I format: version, file size,
+deletion time, original path UTF-16 — ROADMAP.md:137-151); USN backfill / deep scan /
+other filesystems / carving / imaging unchanged deferrals.
 
 ### ADR/0001-engine-foundation.md
 
@@ -552,49 +818,91 @@ and the first screen IS enumeration (ADR-0002:62-77, 91). Access-denied is a typ
 `device-permission` state, never a silent empty list (ADR-0002:96-100). Evolution triggers
 for an out-of-process elevated helper are explicit (ADR-0002:132-140).
 
+### ADR/0003-clean-room-port.md (NEW this port line)
+
+The port discipline the T5-T16 commits follow: the corpus (heicfast/DiskWizard_research,
+re-upload of easeus-drw-research — no open license, never a build input) is ground truth
+for BEHAVIOR only; algorithms/semantics/functional constants cross over as fresh
+idiomatic Rust, every port cites the corpus artifact in its commit, every port is proven
+by a test pinning the reference's observable behavior; decompiled text and
+vendor-copyrightable expression never ported (ADR-0003:37-99). Divergence policy:
+docs/PARITY-DELTAS.md, one entry per divergence or preserve-where-undocumented
+(ADR-0003:92-99).
+
+### docs/PARITY-DELTAS.md (NEW this port line)
+
+The D1-D19 ledger (PARITY-DELTAS.md:1-269): D1 the torn-tolerance port decision; D2 the
+0x3F7 attribute-walk cap divergence (product walks to used_size); D3-D6/D9 preserves
+(chunked MFT reads, sparse-hole semantics, compressed-$DATA, tree cycles, sparse
+representation); D7/D8 the recovery-chance middle band + grading placement; D10
+junk-name equality scope; D11 data-provenance note; D12 boot-geometry strictness; D13
+the volume-root record; D14 the $FILE_NAME gate; D15 the $Bitmap unnamed-$DATA carrier;
+D16/D17 priority tie-break + junk suppression granularity; D18 the structural record-6
+fallback + native-shape fixture; D19 the recycle-family exemption + twin grammar.
+
 ---
 
-## 9. Open surfaces / known gaps (own reading, cross-checked with ROADMAP)
+## 9. Open surfaces / known gaps (own reading, cross-checked with ROADMAP + PARITY-DELTAS)
 
 1. **Deep scan does not exist** — no raw-sector orphan-record scan, no "raw"-origin
    nodes; `Stage::Deep` unused; the connector's raw tree mode returns an empty page
-   (results.rs:355-359). ROADMAP item 1.
-2. **$ATTRIBUTE_LIST following not implemented** — entries parsed only; extension
-   records (base_record != 0) are dropped from the scan entirely (scan/mod.rs:189-192);
-   large/fragmented files whose runs live in extension records recover no data runs.
-   ROADMAP item 2.
+   (results.rs:386-393). ROADMAP item 1. The USN-journal backfill chain (REF-NTFS §7)
+   belongs to this line and is likewise absent.
+2. **Per-file $ATTRIBUTE_LIST following not implemented** — entries parsed only; the
+   $MFT-BOOTSTRAP chain is implemented (mft.rs:212-308; proven by
+   tests/fragmented_mft.rs), but regular files' extension records (base_record != 0)
+   are still dropped from the scan entirely (scan/mod.rs:334-337) — large/fragmented
+   files whose runs live in extension records recover no data runs. ROADMAP item 2.
 3. **Results storage is unbounded in-RAM with full clone+filter+sort per query**
-   (state.rs:639-643, results.rs:252-262); the CORE-SUPPORT-PLAN workstreams (SQLite
+   (state.rs:639-643, results.rs:280-314); the CORE-SUPPORT-PLAN workstreams (SQLite
    results DB, SQL-pushed filters, 250-node/200 ms node streaming via an onScanNodes op,
    mid-scan tree building) are planned-not-built — the contract has no onScanNodes op and
    the UI receives progress events only, not streamed nodes.
 4. **bytes_scanned is a synthetic estimate** (`records_done * 1024`, state.rs:818-819,
    877) — on the METRICS.md ban list; no real byte accounting exists yet.
 5. **Compressed/encrypted $DATA is copied raw, not decoded** — flags parsed
-   (attribute.rs:153-155) and sparse affects confidence, but read_data never decompresses;
-   compressed files recover their raw compressed stream. (Scan doc admits sparse/compressed
-   "cannot be reconstructed from raw runs in this phase", scan/mod.rs:294-296.)
+   (attribute.rs:153-156) and sparse affects confidence, but read_data never decompresses;
+   compressed files recover their raw compressed stream. (Reference-equal: no
+   decompression exists in the reference engine either — PARITY-DELTAS D5.)
 6. **SMART/health, repair apply/undo, thumbnails, native folder picker, BitLocker,
    licensing gate** — all typed errors or honest nulls on the real connector
-   (commands.rs:177-186, 306-361, 443-451); no engine code exists behind them.
+   (commands.rs:177-189, 306-362, 443-451); no engine code exists behind them.
    LICENSING-ARCHITECTURE.md is mock-era product intent only.
 7. **MBR extended/EBR chains skipped** (partitions.rs:89-93); GPT is primary+basic-data
    only, no backup-GPT/MBR recovery; other filesystems entirely absent.
-8. **Carving is a 4-signature placeholder** (classify::sniff: png/jpeg/pdf/zip).
-9. **Metadata records without $DATA still inflate the corrupt counter** — the Task-11
-   known cosmetic item (worklog.md:242): in_use records that yield no node count as
-   corrupt (scan/mod.rs:156-158); e.g. $Bitmap on a real volume ("corrupt 8" observation).
-10. **Orphan/cycle naming**: both orphans and cycles land in `Lost Files/<name>`;
-    the module doc's `Lost Files/Cycle` (scan/mod.rs:346-348) does not match code
-    (scan/mod.rs:379-383) — resolve deliberately when porting tree logic.
-11. **Overlap guard is canonical-path equality only** (recover/mod.rs:23-35);
+8. **Carving is a 4-signature placeholder** (classify::sniff: png/jpeg/pdf/zip,
+   classify/mod.rs:465-479); the T17 signature registry (raw_signs.json 139 entries),
+   the 8 grammar validators, and the dual magic registries are deferred with precise
+   scope (ROADMAP.md:128-132; PORT-MATRIX §3).
+9. **No dedicated recycle-bin flow** — the recycle family is REACHABLE in results via
+   the D19 exemption, but there is no recycle result group, no $I-record parsing, no
+   original-path restoration for recycled files (the 544-byte $I twin is listed as a
+   plain resident file); the reference's recycle list partitioner + UI flow are corpus-
+   documented but the collection mechanics are not (ROADMAP.md:137-151; PARITY-DELTAS
+   D19 closing paragraph).
+10. **T14 result groups ("Reconstructed" + "File Path Lost" grouping) not ported** —
+    the lost-root LABEL is ported (File Path Lost, scan/mod.rs:571-575) but the reference's
+    result-group model (type 7 "Reconstructed", type 0x18 "File Path Lost",
+    "Unimportant Files" — REF-NTFS §8) has no engine-side counterpart; needs deep scan +
+    the USN chain first (ROADMAP.md:113-119).
+11. **Overlap guard is canonical-path equality only** (recover/mod.rs:22-35);
     recovery into a subdirectory of the source, or onto the same volume via a different
     path, is not volume-level guarded (Windows-platform-gated roadmap item).
 12. **Buffered, synchronous single-read device I/O** — no overlapped reader, no
     FILE_FLAG_NO_BUFFERING sweep, no measured throughput claims (ROADMAP item 4;
-    raw.rs:27-34). MFT walk reads records one at a time with no readahead.
-13. **Bench gates unproven**: baseline.json is bootstrap-null, bench-full has never run
-    green, COMPARISON.md / docs/BENCHMARKS.md are placeholders (worklog.md:213-226);
-    run_bench.ps1 itself was fixed after its first real runs (8e76fa1).
+    raw.rs:30-38); chunked MFT reads (the reference's ≤0x8000-unit batches) are a
+    measured-performance candidate, not ported (PARITY-DELTAS D3). MFT walk reads records
+    one at a time with no readahead.
+13. **Bench gates**: baseline.json remains bootstrap-null (tests/bench/baseline.json:1-9)
+    — the bench-regression gate has run green on four consecutive commits (worklog.md:313)
+    but the first green bench-full (46586651874's conclusion) is still the recorded next
+    input for baseline population; docs/BENCHMARKS.md and COMPARISON.md remain
+    placeholders; the fc80187 device-e2e run was in flight at session close
+    (worklog.md:366-367).
 14. **Windows 7 not supported** by the pinned toolchain (ROADMAP.md:98-102); bundling
     (MSIX/NSIS) beyond tauri.conf.json's NSIS target is not rebuilt.
+15. **T11 middle-band probes UNRESOLVED** — the DRWUI deep-pass device/fs probes behind
+    the recovery-chance middle bands are not corpus-documented; the product's
+    bitmap-verified band assignment stands in (PARITY-DELTAS D7). Preview-time up-only
+    re-grade + same-type-parent propagation likewise not ported (ROADMAP.md:133-136).
+

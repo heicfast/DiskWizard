@@ -5,6 +5,7 @@
 > FUNCTION address + line number in `DRWUI_decompiled.c` (the doc convention "605660+"
 > = decompile line numbers). Cross-checked against CORRECTIONS.md (9 errata; none
 > contradict the grading model except #7 and #9, both folded in below).
+> Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content; the re-upload de-brands file names — EUUserData now ships as DWUserData, content identical); 11/12 corpus citations resolve (10 by cited path + 1 via that rename; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ## 1. The grade scale and storage (VERIFIED IN CODE)
 

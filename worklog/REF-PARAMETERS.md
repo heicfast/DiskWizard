@@ -1,7 +1,7 @@
 # REF-PARAMETERS — numeric constants of the EaseUS DRW reference (scan/recovery path)
 
 > Sheet owner: extraction Agent C (reference-parity session).
-> Corpus: `/home/z/my-project/easeus-drw-research` (read-only, HEAD `be0cfe9`).
+> Corpus: `/home/z/my-project/repos/DiskWizard_research` (read-only, HEAD `be0cfe9`).
 > Scope: every numeric parameter / threshold / limit / buffer / retry / queue /
 > alignment / cluster assumption / file-count bound / time bound the reference uses
 > in its scan/recovery path, as evidenced by the corpus.
@@ -13,6 +13,7 @@
 > (62,394 lines), `re-workspace/reversed/ghidra-drwui/DRWUI_decompiled.c` (2.38M lines),
 > `re-workspace/reversed/ghidra-drivers/eprdtdrv_decompiled.c` (2,192 lines),
 > `re-workspace/reversed/ghidra-core/DRW_decompiled.c`.
+> Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content, new HEAD; the re-upload de-brands file names — EUUserData now ships as DWUserData, content identical); 23/24 corpus citations resolve (22 by cited path + 1 via that rename; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ## PARAMETER TABLE
 

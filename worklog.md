@@ -398,3 +398,17 @@ Work Log:
 
 Stage Summary:
 - T17 DONE pending CI confirmation on push. Remaining from the Task-13 matrix: T19 (the full-CI sweep with all ported modules — this push IS one; the CI runs are the evidence) and T20 (the final handoff entry). Every P0/P1/P2 row of PORT-MATRIX §1-§3 is now ported or explicitly deferred per §4/§5; the session-prompt's remaining TODO surface (T18 deferral documentation) was closed at c1684a9/6591e64.
+
+---
+
+## Task ID: 15 (continued — continuation session: phase-0 refresh + T17 signature registry)
+Agent: main agent (Z.ai) — continuation of the same clean-room port prompt (re-issued with the corpus at heicfast/DiskWizard_research, the user's re-upload of the same knowledge base; session-prompt re-issue note archived in worklog/session-clean-room-port-prompt.md).
+
+Work Log:
+- S1: sandbox had been recycled (prior clones/toolchain gone) — both repos re-cloned; product fc80187, corpus DiskWizard_research 0a2f26a. Push auth via repo-local git-config http extraheader (token never in URLs/commits/logs). Toolchain rustc 1.100.1 rebuilt under /home/z/my-project/.rustup/.cargo + x86_64-pc-windows-msvc target.
+- CI state at open: ALL FIVE workflows green on fc80187 (ci 46799646792, e2e 46799647015, fuzz 46799647080, bench-regression 46799646584, device-e2e 46799646774) — the prior session's phase-3 recycle-twin/quick-format fixes CONFIRMED on real hardware; the T5-T16 port chain is closed.
+- Phase-0 refresh (three parallel agents before any change):
+  - Agent P: worklog/PRODUCT-STATE.md refreshed to fc80187 (601→810 lines; 16 new ported surfaces; 413 path:line citations re-verified in-bounds).
+  - Agent R: corpus re-verification vs the re-upload — 413 citations across 10 sheets: 365 resolve directly, 40 via the re-upload's systematic de-branding (EU*→DW* renames; content md5-proven identical), 1 unresolved (re-workspace/artifacts/CORRECTIONS.md absent from the re-upload); all cited checksums verified identical (raw_signs.json bd6aef…, EUUserData/DWUserData bcc172…, FileFilter.xml, FilterFolder.ini + BUILDPE copies).
+  - Agent C: worklog/T17-SEMANTICS.md — the T17 evidence dig, code-pinned (G:line citations): the scan-time consumer chain (FUN_1800205b0 + flat matcher FUN_18001fd30 + singleton FUN_18001fae0); header match = compare at candidate+offset, records sorted sign-length-DESC/offset-ASC, first-match-wins; tail window arithmetic (sign lands (50−O) bytes before computed EOF — verified against 6 shipped entries); min/max are KILOBYTES (<<10) with the 500 MiB default cap; CONFIDENCE parsed nowhere/stored nowhere/applied nowhere (doc-level erratum); dispatch order = u32 4CC map → u16 map → analyser list (reverses the doc's [INFERRED] order); the COMPLETE u16 table from code (32 keys / 34 registrations, 4 doc corrections); all 8 grammar validators with exact offsets/widths/operators.
+- Parallel-session note: while this session refreshed Phase 0, a sibling session landed e0a347b (feat(T17): signature registry port). This session's T17-SEMANTICS findings post-date that port's evidence base — see the T17 fidelity-audit entry below for the deltas it pinned (confidence decorative, KB gates, tail arithmetic, dispatch order) and the follow-ups they imply.

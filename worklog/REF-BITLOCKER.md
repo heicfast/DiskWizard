@@ -1,11 +1,12 @@
 # REF-BITLOCKER — EaseUS Data Recovery Wizard: BitLocker behavior (reference ground truth)
 
-Date: 2026-12-01. Agent D, reference-parity session. Corpus: `/home/z/my-project/easeus-drw-research`
+Date: 2026-12-01. Agent D, reference-parity session. Corpus: `/home/z/my-project/repos/DiskWizard_research`
 (read-only, HEAD be0cfe9; og-codebase/ binaries never opened — only reversed/*.c decompiles,
 string dumps, artifacts). Evidence classes: **[DECODED]** (decompiled code w/ FUN_ address or
 verbatim string), **[DOC]** (artifact/architecture prose), **[GT]** (raw-evidence captures).
 `[UNRESOLVED]` = corpus does not document. CORRECTIONS.md read first — no BitLocker rows exist
 there, so no artifact claim below is superseded [DOC: re-workspace/artifacts/CORRECTIONS.md].
+Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content, new HEAD; the re-upload de-brands file names — e.g. pe-payload-census--buildpe-easeus-x64.md now pe-payload-census--buildpe-diskwizard-x64.md, content identical); 33/34 corpus citations resolve (32 by cited path + 1 via that rename; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ---
 

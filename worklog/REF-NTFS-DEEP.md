@@ -3,6 +3,7 @@
 Date: 2026-11-30. Scope: algorithm extraction from two reference repos for DiskWizard
 (Windows NTFS file-recovery engine, pure Rust). All citations are `file:line` against the
 read-only checkouts under `/home/z/my-project/refs/`. "NR" = ntfs-recover, "MR" = mft-rescue.
+Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content); 0/0 corpus citations resolve (this sheet cites only the external ntfs-recover / mft-rescue reference repos under `/home/z/my-project/refs/`, not the corpus).
 
 ---
 

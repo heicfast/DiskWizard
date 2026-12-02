@@ -1,7 +1,7 @@
 # REF-NTFS — NTFS line of the EaseUS DRW reference (engine internals, re-verified)
 
 > Extraction agent C2 (re-verification session over agent C's verified report).
-> Corpus: `/home/z/my-project/repos/easeus-drw-research` (read-only). Every claim below was
+> Corpus: `/home/z/my-project/repos/DiskWizard_research` (read-only). Every claim below was
 > re-verified against the decompilations this session unless marked doc-only or UNRESOLVED.
 > Decompile abbreviations (paths under the corpus root):
 > - `[SD]` = `re-workspace/reversed/ghidra-searchdll/NTFSSearchDLL_decompiled.c` (62,394 ln)
@@ -17,6 +17,7 @@
 > REF-GRADING.md (3-band recovery-chance model + viability asymmetry), REF-SCAN.md
 > (quick→deep transition), REF-SIGNATURES.md, REF-LOADERS.md, REF-PRODUCT-STATE.md,
 > REF-NTFS-DEEP.md (external ntfs-recover/mft-rescue reference repos).
+> Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content); 9/10 corpus citations resolve (1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ## 1. MFT bootstrap and walk
 

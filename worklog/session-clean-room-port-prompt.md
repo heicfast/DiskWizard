@@ -3,6 +3,14 @@
 > Archived token-redacted at session open (Task ID: 13). The GitHub token was passed in
 > the session prompt only; it is kept in the clone's git config, never committed, never
 > logged. (REDACTED where it appeared below.)
+>
+> **Re-issue (continuation session, 2026-12-02)**: the same prompt, re-issued with the
+> corpus at `https://github.com/heicfast/DiskWizard_research.git` (the user's re-upload
+> of the same research knowledge base; single commit 0a2f26a — re-verified this session:
+> raw_signs.json md5 identical; agent R's 413-citation re-verification in the sheet
+> headers). The user also confirmed the research repo is their own prior project, owned
+> by them, being ported to Rust. Token redacted as before; kept in the clone's
+> repo-local git config only.
 
 Senior systems engineer (25+ years), reverse engineering, clean-room re-implementation, NTFS recovery engines, Rust systems programming.
 

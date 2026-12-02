@@ -7,6 +7,16 @@
 > **Nothing in product code changes before this document is pushed.** Every port below
 > is a clean-room re-implementation from understanding (ADR 0003, T4); every behavior row
 > cites the corpus artifact that establishes it.
+> Corpus note (2026-12-02): the corpus was re-uploaded as heicfast/DiskWizard_research @
+> 0a2f26a (same content as easeus-drw-research @ be0cfe9, but de-branded file names —
+> og-codebase EU*→DW*, BUILDPE/EaseUS-x64→BUILDPE/DiskWizard-x64, e.g. EUUserData now
+> DWUserData, md5 unchanged — and re-workspace/artifacts/CORRECTIONS.md absent). All
+> Phase-0-sheet corpus citations re-verified this date: 405/413 resolve (365 by cited path
+> + 40 via that de-branding rename; 8 unresolved, all the missing CORRECTIONS.md; shipped
+> config checksums verified — raw_signs.json bd6aef646edff8eadd62397f5e794c29,
+> EUUserData/DWUserData bcc1724be0f8184fe8063d3398dba04d, FileFilter.xml and
+> FilterFolder.ini BUILDPE copies byte-identical). Per-sheet counts: each sheet's header
+> re-verification line.
 
 ## 0. Method
 

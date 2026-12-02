@@ -1,6 +1,7 @@
 # PRODUCT-BEHAVIOR.md — DiskWizard product behavior inventory (for reference-parity diff)
 
 Audit base: git HEAD `30c0943` (DiskWizard workspace, read-only audit). Every claim below was re-verified against the current tree by opening the cited file at the cited lines; comments were NOT trusted where code disagrees (two such cases are flagged inline). Citations are repo-relative `file:line`. "Bridge" = `crates/diskwizard-ipc` (real backend), "mock" = `ui/src/connector/mock/mock-connector.ts` (dev/browser-mode connector only). This sheet documents the product AS IT EXISTS TODAY, including gaps.
+Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content); 0/0 corpus citations resolve (this sheet cites only the DiskWizard product tree, no corpus paths).
 
 ---
 

@@ -1,8 +1,9 @@
 # REF-SIGNATURES — Reference format-identification surface (signatures, registries, grammars, filters)
 
-> Phase-0 read, extraction agent E. Source corpus: `/home/z/my-project/repos/easeus-drw-research` (read-only).
+> Phase-0 read, extraction agent E. Source corpus: `/home/z/my-project/repos/DiskWizard_research` (read-only).
 > Every table below is machine-reproduced from the shipped config file (no hand transcription); hex strings are verbatim.
 > Errata applied: `re-workspace/artifacts/CORRECTIONS.md` rows #5 (FileFilter recount) and #9 (EUUserData consumer) — see §5.7 and §7.
+> Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content; the re-upload de-brands file names, content identical — BUILDPE/EaseUS-x64/→BUILDPE/DiskWizard-x64/ and EUUserData→DWUserData, both md5s re-verified identical at the renamed paths); 26/27 corpus citations resolve (24 by cited path + 2 via that de-branding rename; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ## 1. raw_signs.json — the RAW extension-signature database (the crown jewel)
 

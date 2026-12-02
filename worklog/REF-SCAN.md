@@ -1,12 +1,13 @@
 # REF-SCAN — EaseUS Data Recovery Wizard: scan architecture extraction (reference ground truth)
 
-Date: 2026-12-01. Agent B, reference-parity session. Corpus: `/home/z/my-project/easeus-drw-research`
+Date: 2026-12-01. Agent B, reference-parity session. Corpus: `/home/z/my-project/repos/DiskWizard_research`
 (read-only, HEAD be0cfe9). Extraction only. Evidence classes: **[DECODED]** (decompiled code w/
 FUN_ address or verbatim UI string), **[DOC]** (artifact prose), **[GT]** (raw-evidence ground
 truth: dynamic captures, shipped vendor QA logs). `[UNRESOLVED]` = corpus does not document.
 CORRECTIONS.md read first; corrected claims marked **[CORRECTED]** and supersede the original line.
 Observed build: DRWUI `21.0.0.0_free easeus`, Oct 13 2026, commit `40504ccb…` [GT:
 og-codebase/log/DRWUI.log :2; qa-logs--session-forensics.md §1].
+Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content, new HEAD; the re-upload de-brands file names — EUUserData now ships as DWUserData, content identical); 31/32 corpus citations resolve (30 by cited path + 1 via that rename; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 ---
 

@@ -1,8 +1,9 @@
 # REF-INVENTORY — Exhaustive component inventory of the easeus-drw-research corpus
 
 > Phase-0 reference for the clean-room Rust NTFS-recovery port (DiskWizard).
-> Source corpus: `/home/z/my-project/repos/easeus-drw-research` (read-only).
+> Source corpus: `/home/z/my-project/repos/DiskWizard_research` (read-only).
 > Method: enumerated from `re-workspace/inventory.{json,csv}` (1,470 rows = 565 PE binaries + 905 data files), cross-checked against `architecture/00-INDEX.md`, the 114 per-binary artifacts, and the family deep-dives. `re-workspace/artifacts/CORRECTIONS.md` was read first; every affected claim below is marked "**corrected by errata #N**" with the corrected version stated.
+> Corpus re-verified 2026-12-02 against heicfast/DiskWizard_research @ 0a2f26a (re-upload of easeus-drw-research, same content; the re-upload de-brands file names — EU*→DW*, EaseUS-x64→DiskWizard-x64 — content identical, checksums verified); 213/214 corpus citations resolve (180 by cited path + 33 via that de-branding rename; 1 unresolved: re-workspace/artifacts/CORRECTIONS.md, absent from the re-upload); checksums verified.
 
 **Scope tags** (for the port-matrix triage session):
 - **[PORT]** — in current port scope: NTFS engine + loaders/utilities + signatures + grading.
