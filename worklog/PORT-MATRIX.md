@@ -243,3 +243,12 @@ T18 (P3 deferrals documented) · T19 (full E2E + CI sweep) · T20 (handoff)
   repo's windows-latest CI).
 - Artifacts and results under `worklog/VALIDATION/<module>/`; PARITY-DELTAS entries for
   every PRESERVE-where-undocumented or deliberate divergence, each with rationale.
+
+<!-- T17 continuation (2026-12-02): §3a/b/c rows are DONE (e0a347b + the
+fidelity-fix commit). The port's match semantics were corrected to the
+code-pinned T17-SEMANTICS.md (this repo): KiB gates, (50−O) tail placement,
+tail-required-when-present, sign-length ranking (confidence decorative),
+u32→u16→signs dispatch order. Remaining audit surface: signatures/validate.rs
+and signatures/magic.rs table rows vs T17-SEMANTICS Q3/Q4 (the doc's u16
+table has 4 code-corrected rows: 0xFFF8/0xFFF9 absent, 0x4D4D = New3DS not
+TIFF, 0x4449 = MP3Analyzer, 0x3939 missing from the doc). -->

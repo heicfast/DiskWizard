@@ -394,3 +394,39 @@
   corpus's documented constants/offsets and the real-format layouts they
   describe; the observable checks match the documents, and nothing
   beyond the documented set is invented.
+
+## D23 — T17 signature-engine semantics: the code-pinned corrections (T17 continuation; CORRECTION of the pre-dig reading)
+
+The T17 port (e0a347b) was written from REF-SIGNATURES.md's documented claims
+before worklog/T17-SEMANTICS.md (6e64e03) pinned the scan-time semantics in
+the decompile. Four divergences, all corrected in the fidelity commit (cites
+T17-SEMANTICS, the G:line references are ghidra-searchdll/RAWSearchDLL_decompiled.c):
+
+1. **min/max are KiB, not bytes** (§1.4, G:25269/:25318: every gate compares
+   `value << 10`; a `max` of 0 = the 500 MiB default cap 0x1f400000, G:25320).
+   The old byte-gate pruned every real file above 50 KiB for 46-of-139
+   entries — a hard fidelity bug, not a representation choice.
+2. **Tail placement**: a tail sign (offset O, length L) lands `(50 − O)`
+   bytes before the computed EOF (§1.3, G:25266: `SIZE = span − O + i + 50`),
+   verified against the shipped apk/dotx/uasset/lrprev/hxt/resw entries —
+   NOT at O bytes from the end.
+3. **Tail required when present** (§1.6, G:24941/:25186: the header gates
+   candidate creation; an entry with a tail block only reports after its
+   tail sign is found).
+4. **Confidence is decorative** (§1.5, G:23522 + the 0x48-stride record with
+   no field for it): parsed nowhere, stored nowhere, applied nowhere — the
+   docs' "confidence combination ranking" is an erratum. Ranking = the
+   reference's flat-record sort (header sign length DESC, offset ASC,
+   first-match-wins, §1.2, FUN_180024770 @ G:28391). The port keeps the
+   JSON confidence as carried data (`SignMatch::confidence`) and never
+   ranks by it.
+5. **Dispatch order**: u32 4CC map FIRST, then the u16 map, then the analyser
+   list (§2, FUN_18000cf60 @ G:9842-9892) — the dual-registry doc's "u16
+   first (cheap)" order claim is an erratum; the port's composed identify
+   follows the code order.
+
+The D20/D22 entries written by the pre-dig port (tail placement, consult
+order as open UNRESOLVED questions) are superseded by this entry's code-pinned
+answers. Remaining UNRESOLVED (T17-SEMANTICS §6): the 50-constant's origin,
+the `size = max<<10; if (max != 0) size = 0` intent, and the PDF
+version-digit window (the anchor is exactly `%PDF-`).

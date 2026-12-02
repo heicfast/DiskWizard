@@ -17,16 +17,23 @@
 //!   confidence parse/application site is UNRESOLVED (REF-SIGNATURES §9.1)
 //!   — the JSON carries it and this port keeps it as data.
 //!
-//! Match semantics (the documented parts only):
-//! - size gate: `min ≤ size ≤ max` — "size bounds (min/max) prune absurd
-//!   candidates" (config-data-reference.md, raw_signs.json section).
-//! - header sign: the magic is compared at `offset` from the candidate
-//!   START; tail sign: at `offset` from the candidate END (REF-SIGNATURES
-//!   §1.2's documented reading; the scan-time consumer is UNRESOLVED,
-//!   §9.2 — the tail placement is recorded in PARITY-DELTAS D20 with the
-//!   apk/EOCD structural cross-check).
-//! - signs within a block are alternative magics — any hit matches; every
-//!   hit carries its own confidence.
+//! Match semantics — code-pinned by worklog/T17-SEMANTICS.md (the agent-C
+//! dig into the decompile, which resolved REF-SIGNATURES §9.1/§9.2):
+//! - size gate: min/max are KiB — every reference gate compares the
+//!   candidate size against the JSON value `<< 10` (§1.4, G:25269/:25318);
+//!   a `max` of 0 means the 500 MiB default cap (0x1f400000, G:25320).
+//! - header sign: compared at `candidate + offset` (§1.2, G:24727).
+//! - tail sign (offset O, length L): lands `(50 − O)` bytes before the
+//!   computed end of file — sign window `[SIZE−(50−O), SIZE−(50−O)+L)`
+//!   (§1.3, G:25266) — verified against the shipped apk/dotx/uasset/
+//!   lrprev/hxt/resw entries.
+//! - a header hit gates the candidate; a tail block is REQUIRED when the
+//!   entry carries one (§1.6, G:24941/:25186).
+//! - overlapping candidates rank by header sign LENGTH descending — the
+//!   reference's flat-record sort (sign-length DESC, offset ASC,
+//!   first-match-wins — §1.2, FUN_180024770 @ G:28391). The JSON
+//!   confidence field is decorative: parsed nowhere, stored nowhere,
+//!   applied nowhere (§1.5) — carried here as data, never a rank.
 //!
 //! The full 139-entry table is the generated `raw_signs_data.rs` (mechanical
 //! extraction from the shipped JSON; the generator re-verifies the Phase-0
@@ -51,9 +58,11 @@ pub struct RawSignEntry {
     pub header: &'static [RawSign],
     /// Alternative tail magics (46 of 139 entries carry them).
     pub tail: &'static [RawSign],
-    /// Minimum plausible size in bytes.
+    /// Minimum plausible size in KiB (`<< 10` at every reference gate —
+    /// T17-SEMANTICS §1.4).
     pub min: u64,
-    /// Maximum plausible size in bytes.
+    /// Maximum plausible size in KiB; 0 = the 500 MiB default cap
+    /// (T17-SEMANTICS §1.4, G:25318-25327).
     pub max: u64,
 }
 
@@ -153,10 +162,13 @@ pub fn parse_sign(s: &str) -> Result<ParsedSign, SignParseError> {
 pub struct SignMatch {
     /// The entry's extension key.
     pub ext: &'static str,
-    /// The best confidence among the hit signs (header and tail hits both
-    /// carry one; the combination formula is UNRESOLVED — the max is the
-    /// recorded stand-in, PARITY-DELTAS D20).
+    /// The winning header sign's JSON confidence — carried DATA only: the
+    /// reference parses fields 0/1 and never reads the confidence
+    /// (T17-SEMANTICS §1.5). Never used for ranking.
     pub confidence: f32,
+    /// The winning header sign's length — the reference's ranking key
+    /// (sign-length DESC, T17-SEMANTICS §1.2).
+    pub header_sign_len: usize,
     /// At least one header sign matched.
     pub header_hit: bool,
     /// At least one tail sign matched (false for the 93 entries without a
@@ -180,37 +192,54 @@ fn sign_hits_at(start: usize, sign: &RawSign, window: &[u8]) -> bool {
 /// (described by its head window, its tail window — the file's LAST bytes
 /// in file order — and its total size) match?
 ///
-/// A candidate matches an entry when the size gate passes and at least one
-/// header sign hits. Tail hits are reported through `tail_hit` and feed the
-/// confidence; the header+tail combination formula is UNRESOLVED
-/// (REF-SIGNATURES §9.1) — this port takes the best hit confidence.
-/// Results are ranked by confidence descending, then extension ascending
-/// ("confidence ranks overlapping candidates" — the tie-break is D20).
+/// A candidate matches an entry when the KiB size gate passes, at least one
+/// header sign hits, and — when the entry carries a tail block — at least
+/// one tail sign hits (T17-SEMANTICS §1.4/§1.6). Results are ranked by the
+/// winning header sign's length descending (the reference's flat-record
+/// sort, §1.2); the carried confidence is data, never a rank (§1.5).
 pub fn identify(head: &[u8], tail: &[u8], size: u64) -> Vec<SignMatch> {
     let mut out: Vec<SignMatch> = Vec::new();
     for entry in RAW_SIGNS {
-        if size < entry.min || size > entry.max {
+        // KiB gates (T17-SEMANTICS §1.4): min/max compare `<< 10`; a max
+        // of 0 = the 500 MiB default cap. Below min or at/above the
+        // effective max ⇒ rejected.
+        let eff_max = if entry.max == 0 {
+            500 * 1024 * 1024
+        } else {
+            entry.max * 1024
+        };
+        if size < entry.min * 1024 || size >= eff_max {
             continue;
         }
-        let mut best = 0.0f32;
+        // Header match: compare at candidate + offset (§1.2, G:24727). The
+        // winning sign = longest matching magic (ties: smaller offset) —
+        // the flat-record sort key.
         let mut header_hit = false;
+        let mut best_len = 0usize;
+        let mut best_off = u32::MAX;
+        let mut confidence = 0.0f32;
         for sign in entry.header {
-            if sign_hits_at(0, sign, head) {
+            if sign_hits_at(0, sign, head)
+                && (sign.magic.len() > best_len
+                    || (sign.magic.len() == best_len && sign.offset < best_off))
+            {
                 header_hit = true;
-                if sign.confidence > best {
-                    best = sign.confidence;
-                }
+                best_len = sign.magic.len();
+                best_off = sign.offset;
+                confidence = sign.confidence;
             }
         }
         if !header_hit {
             continue;
         }
+        // Tail match (§1.3, G:25266): a tail sign (offset O, length L)
+        // lands (50 − O) bytes before the computed EOF — inside the tail
+        // window (the file's last W bytes) at position W − (50 − O),
+        // requiring W ≥ (50 − O) + L.
         let mut tail_hit = false;
         for sign in entry.tail {
-            // Tail offset measured from the candidate END to the magic's
-            // first byte (D20): position = len - offset, extending forward.
-            let pos_from_end = (sign.offset as usize).min(tail.len());
-            let Some(pos) = tail.len().checked_sub(pos_from_end) else {
+            let back = 50usize.saturating_sub(sign.offset as usize);
+            let Some(pos) = tail.len().checked_sub(back) else {
                 continue;
             };
             if pos + sign.magic.len() > tail.len() {
@@ -218,22 +247,23 @@ pub fn identify(head: &[u8], tail: &[u8], size: u64) -> Vec<SignMatch> {
             }
             if tail[pos..pos + sign.magic.len()] == *sign.magic {
                 tail_hit = true;
-                if sign.confidence > best {
-                    best = sign.confidence;
-                }
             }
+        }
+        // A tail block is REQUIRED when the entry carries one (§1.6).
+        if !entry.tail.is_empty() && !tail_hit {
+            continue;
         }
         out.push(SignMatch {
             ext: entry.ext,
-            confidence: best,
+            confidence,
+            header_sign_len: best_len,
             header_hit,
             tail_hit,
         });
     }
     out.sort_by(|a, b| {
-        b.confidence
-            .partial_cmp(&a.confidence)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        b.header_sign_len
+            .cmp(&a.header_sign_len)
             .then_with(|| a.ext.cmp(b.ext))
     });
     out
@@ -340,104 +370,128 @@ mod tests {
         assert_eq!(parse_sign("0,4B4B").unwrap().magic, b"KK");
     }
 
-    /// The identification matrix: size gate, header offset, tail offset,
-    /// confidence ranking. Fixture: the apk row — header PK\x03\x04 at 0,
-    /// tail PK\x05\x06 + zeros at 28 from the end (the EOCD + disk pair
-    /// that ends an APK, with 6 trailing comment bytes — the structural
-    /// cross-check recorded in D20).
+    /// The identification matrix: KiB size gates, header offset, the
+    /// (50 − O) tail placement, sign-length ranking. Fixture: the apk row —
+    /// header PK\x03\x04 at 0; tail "PK\x05\x06\x00\x00\x00\x00" = the
+    /// first 8 bytes of a 22-byte EOCD — O=28 ⇒ (50−28)=22 bytes before
+    /// EOF (T17-SEMANTICS §1.3's shipped-entry cross-check).
     #[test]
     fn identify_matrix_size_header_tail_and_ranking() {
-        // A 100-byte candidate: PK header at 0, an EOCD-shaped tail with the
-        // sign at 28 bytes from the end.
+        // A 4-KiB candidate (min 1 KiB): PK header at 0, EOCD-shaped tail.
         let mut head = vec![0u8; 64];
         head[0..4].copy_from_slice(b"PK\x03\x04");
         let mut tail = vec![0u8; 64];
-        let tpos = tail.len() - 28;
+        let tpos = tail.len() - 22;
         tail[tpos..tpos + 8].copy_from_slice(b"PK\x05\x06\x00\x00\x00\x00");
 
-        let mut hits = identify(&head, &tail, 100);
+        let hits = identify(&head, &tail, 4096);
         let apk_hit = hits
             .iter()
             .position(|h| h.ext == "apk")
             .expect("apk matches: header + tail, size in gate");
         assert!(hits[apk_hit].header_hit && hits[apk_hit].tail_hit);
-        assert_eq!(hits[apk_hit].confidence, 0.94); // the tail sign is the best
+        assert_eq!(hits[apk_hit].header_sign_len, 4);
+        assert_eq!(hits[apk_hit].confidence, 0.59); // header sign's carried conf
 
-        // Size gate: apk max is 51200 — a 60000-byte candidate is pruned.
-        hits = identify(&head, &tail, 60_000);
-        assert!(hits.iter().all(|h| h.ext != "apk"));
+        // KiB size gate: apk max 51200 = 50 MiB — a 60-MiB candidate is
+        // pruned; a 100-byte candidate fails the 1-KiB min.
+        assert!(identify(&head, &tail, 60_000_000)
+            .iter()
+            .all(|h| h.ext != "apk"));
+        assert!(identify(&head, &tail, 100).iter().all(|h| h.ext != "apk"));
 
-        // Size gate below min (cpr: min 10240): its 8-byte header at +8 does
-        // not matter when the candidate is too small (row 2: "NUNDROOT").
+        // Size gate below min (cpr: min 10240 KiB = 10 MiB): its 8-byte
+        // header at +8 does not matter below the gate (row 2: "NUNDROOT").
         let mut small = vec![0u8; 16];
         small[8..16].copy_from_slice(b"NUNDROOT");
         let cpr = entry("cpr").unwrap();
         assert_eq!(cpr.header[0].offset, 8);
-        assert!(identify(&small, &small, 8192)
+        assert!(identify(&small, &small, 8_192_000)
             .iter()
             .all(|h| h.ext != "cpr"));
-        assert!(identify(&small, &small, 10_240)
+        // cpr carries a tail block (O=1, 18 bytes) — required (§1.6): it
+        // lands (50−1)=49 bytes before EOF, so a full tail window matches.
+        let mut cpr_tail = vec![0u8; 80];
+        let csign = entry("cpr").unwrap().tail[0].magic;
+        let cpos = cpr_tail.len() - 49;
+        cpr_tail[cpos..cpos + csign.len()].copy_from_slice(csign);
+        assert!(identify(&small, &cpr_tail, 10_485_760)
             .iter()
             .any(|h| h.ext == "cpr"));
+        assert!(identify(&small, &small, 10_485_760)
+            .iter()
+            .all(|h| h.ext != "cpr"));
 
-        // Header offset ≠ 0: itc2's sign sits at +2 (row 1).
+        // Header offset ≠ 0: itc2's sign sits at +2 (row 1); itc2 has NO
+        // tail block — the header hit alone matches (§1.6).
         let mut itc2_head = vec![0u8; 64];
         let m = entry("itc2").unwrap().header[0].magic;
         itc2_head[2..2 + m.len()].copy_from_slice(m);
-        assert!(identify(&itc2_head, &[], 100)
+        assert!(identify(&itc2_head, &[], 2000)
             .iter()
             .any(|h| h.ext == "itc2"));
         // Same bytes at the wrong offset: no hit.
         let mut shifted = vec![0u8; 64];
         shifted[3..3 + m.len()].copy_from_slice(m);
-        assert!(identify(&shifted, &[], 100).iter().all(|h| h.ext != "itc2"));
+        assert!(identify(&shifted, &[], 2000)
+            .iter()
+            .all(|h| h.ext != "itc2"));
     }
 
-    /// Overlapping candidates rank by confidence (the documented ranking
-    /// contract); ties break by extension (D20).
+    /// Overlapping candidates rank by header sign LENGTH descending — the
+    /// reference's flat-record sort (T17-SEMANTICS §1.2); the JSON
+    /// confidence is carried data, never a rank (§1.5). Ties break by
+    /// extension ascending.
     #[test]
-    fn identify_ranks_overlaps_by_confidence() {
-        // ifo: "DVDV" at 0 (conf 0.96) — the top candidate for a DVD-video
-        // manager blob against every other entry whose signs may co-hit.
+    fn identify_ranks_overlaps_by_longest_sign() {
+        // ifo: "DVDV" at 0 (4-byte sign, conf 0.96) — the top candidate for
+        // a DVD-video manager blob (min 10240 KiB ⇒ a 20-MiB candidate).
         let mut head = vec![0u8; 64];
         head[0..4].copy_from_slice(b"DVDV");
-        let hits = identify(&head, &[], 20_000);
+        let hits = identify(&head, &[], 20_000_000);
         assert_eq!(hits.first().map(|h| h.ext), Some("ifo"));
         assert_eq!(hits.first().unwrap().confidence, 0.96);
-        // Deterministic tie-break: same confidence → extension ascending.
+        // The longer sign wins the rank regardless of confidence: ifo's
+        // second header sign is the 9-byte "DVDVIDEODVD-" (conf 0.90).
+        let mut long_head = vec![0u8; 64];
+        long_head[0..9].copy_from_slice(b"DVDVIDEO-");
+        let hits = identify(&long_head, &[], 20_000_000);
+        assert_eq!(hits.first().map(|h| h.ext), Some("ifo"));
+        assert_eq!(hits.first().unwrap().header_sign_len, 9);
+        // Deterministic order: run twice, same result.
         let mut both = vec![0u8; 64];
-        // Two entries whose FIRST sign shares the same confidence and magic
-        // prefix: use the m3u row's "#EXTM3U" (0.64) vs nothing else — the
-        // ordering check only needs stability: run twice, same order.
         both[0..7].copy_from_slice(b"#EXTM3U");
-        let a = identify(&both, &[], 20_000);
-        let b = identify(&both, &[], 20_000);
+        let a = identify(&both, &[], 20_000_000);
+        let b = identify(&both, &[], 20_000_000);
         assert_eq!(a, b);
     }
 
-    /// The tail placement (D20): offset from the END to the magic's first
-    /// byte — the apk EOCD cross-check. Moving the EOCD sign to the wrong
-    /// distance from the end drops the tail hit.
+    /// The tail placement (T17-SEMANTICS §1.3, G:25266): a tail sign
+    /// (offset O) lands (50 − O) bytes before EOF — apk's O=28 ⇒ 22 bytes
+    /// before the end (the first 8 bytes of a 22-byte EOCD). The tail block
+    /// is REQUIRED (§1.6): at the wrong distance the entry does not match.
     #[test]
-    fn tail_offset_is_measured_from_the_end() {
+    fn tail_lands_50_minus_offset_bytes_before_eof() {
         let mut head = vec![0u8; 64];
         head[0..4].copy_from_slice(b"PK\x03\x04");
-        // EOCD-shaped bytes at 28 from the end: hit.
+        // EOCD-shaped bytes at (50−28)=22 from the end: hit.
         let mut tail = vec![0u8; 64];
-        let tpos = tail.len() - 28;
+        let tpos = tail.len() - 22;
         tail[tpos..tpos + 8].copy_from_slice(b"PK\x05\x06\x00\x00\x00\x00");
-        let hits = identify(&head, &tail, 100);
+        let hits = identify(&head, &tail, 4096);
         let apk = hits.iter().find(|h| h.ext == "apk").unwrap();
-        assert!(apk.tail_hit);
-        // Same bytes at 27 from the end: the sign misses (window too short
-        // for the 8-byte magic at that distance) — header-only hit.
-        let mut tail27 = vec![0u8; 64];
-        let t27 = tail27.len() - 27;
-        tail27[t27..t27 + 8].copy_from_slice(b"PK\x05\x06\x00\x00\x00\x00");
-        let hits = identify(&head, &tail27, 100);
-        let apk = hits.iter().find(|h| h.ext == "apk").unwrap();
-        assert!(apk.header_hit && !apk.tail_hit);
-        assert_eq!(apk.confidence, 0.59); // falls back to the header sign
+        assert!(apk.header_hit && apk.tail_hit);
+        // Same bytes at 21 or 23 from the end: the sign misses — and the
+        // apk entry (which carries a tail block) then does NOT match.
+        for wrong in [21usize, 23] {
+            let mut t = vec![0u8; 64];
+            let p = t.len() - wrong;
+            t[p..p + 8].copy_from_slice(b"PK\x05\x06\x00\x00\x00\x00");
+            assert!(
+                identify(&head, &t, 4096).iter().all(|h| h.ext != "apk"),
+                "tail at {wrong} from the end must not match"
+            );
+        }
     }
 
     /// Short windows never panic: signs that do not fit are misses.
