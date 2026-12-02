@@ -69,6 +69,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }} — development release
+          # A dev release must never present as "Latest" — always prerelease.
+          prerelease: true
           body: |
             Development release for real-device testing. SMART support for
             NVMe, ATA, and WMI reliability counters. Install on a test
