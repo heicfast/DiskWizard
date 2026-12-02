@@ -19,24 +19,20 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::Storage::Nvme::NVME_LOG_PAGE_HEALTH_INFO;
 use windows::Win32::System::Ioctl::{
     NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeNvme, StorageDeviceProperty,
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, SENDCMDOUTPARAMS, SMART_CMD,
-    SMART_CYL_HI, SMART_CYL_LOW, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
-    STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA,
-    STORAGE_PROTOCOL_TYPE,
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, SENDCMDOUTPARAMS,
+    STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+    STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA, STORAGE_PROTOCOL_TYPE,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
-/// SMART READ DATA subcommand (ATA feature value 0xD0). The windows crate
-/// does not carry this constant (full-source grep, REF-ATA-SMART §f);
-/// value from smartmontools atacmds.h `ATA_SMART_READ_VALUES 0xd0`.
-/// Microsoft documents the name "READ_ATTRIBUTES" on the IDEREGS page
-/// without printing a value.
-const SMART_READ_DATA: u8 = 0xD0;
+// SMART constants (READ_DATA 0xD0, CYL_LOW 0x4F, CYL_HI 0xC2, CMD 0xB0,
+// the 512-byte sector) live in the pure ata module now, with citations
+// and byte-pinning tests (REF-ATA-SMART §b/§f).
 
 /// Size of the SMART READ DATA response sector: 512 bytes
 /// (REF-ATA-SMART §f: READ_ATTRIBUTE_BUFFER_SIZE = 512, matching the MS
 /// output-buffer rule ">= sizeof(SENDCMDOUTPARAMS) - 1 + 512").
-const SMART_BUFFER_SECTOR: usize = 512;
+const SMART_BUFFER_SECTOR: usize = ata_parse::SMART_BUFFER_SECTOR;
 
 /// Output allocation for SMART_RCV_DRIVE_DATA per the Microsoft rule:
 /// sizeof(SENDCMDOUTPARAMS) - 1 + 512 = 17 - 1 + 512 = 528 bytes
@@ -350,24 +346,15 @@ pub fn query_nvme_health_log(path: &str) -> Result<super::NvmeHealthLog> {
 }
 
 /// Read the ATA SMART attribute table via SMART_RCV_DRIVE_DATA
-/// (0x0007C088) with feature SMART_READ_DATA (0xD0). Packed structs are
-/// only ever written byte-wise / read through copies — no references
-/// into packed memory (REF-ATA-SMART caveat; CONTRIBUTING unsafe rules).
+/// (0x0007C088) with feature SMART_READ_DATA (0xD0). The packed
+/// SENDCMDINPARAMS input is built by the pure, Linux-tested
+/// [`ata_parse::sendcmd_in_params_smart_read_data`] (byte-pinned tests
+/// there; the register offsets are the documented IDEREGS order — an
+/// earlier inline builder here wrote bCommandReg at the bDriveHeadReg
+/// offset and was caught by the Windows CI run 46832947573).
 pub fn query_ata_smart_table(path: &str, drive_number: u8) -> Result<Vec<super::AtaAttribute>> {
     let h = open_physical_drive(path)?;
-
-    // SENDCMDINPARAMS (packed, 33 bytes): cBufferSize u32, IDEREGS (8
-    // u8 regs), bDriveNumber u8, bReserved[3], dwReserved[4] u32,
-    // bBuffer[1]. Build it byte-wise in a 33-byte buffer.
-    let mut in_buf = [0u8; 33];
-    in_buf[0..4].copy_from_slice(&SMART_BUFFER_SECTOR.to_le_bytes()); // cBufferSize
-    in_buf[4] = SMART_READ_DATA; // bFeaturesReg
-                                 // SMART_CYL_LOW/SMART_CYL_HI/SMART_CMD are plain `u32` consts in the
-                                 // crate (REF-ATA-SMART §f) — no newtype tuple to unwrap.
-    in_buf[7] = SMART_CYL_LOW as u8; // bCylLowReg = 0x4F
-    in_buf[8] = SMART_CYL_HI as u8; // bCylHighReg = 0xC2
-    in_buf[9] = SMART_CMD as u8; // bCommandReg = 0xB0
-    in_buf[12] = drive_number; // bDriveNumber
+    let in_buf = ata_parse::sendcmd_in_params_smart_read_data(drive_number);
 
     let mut out_buf = [0u8; SMART_RCV_OUT_BYTES]; // 528 bytes (MS rule)
     let returned = ioctl(

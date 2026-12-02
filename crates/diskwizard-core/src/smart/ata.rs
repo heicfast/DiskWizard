@@ -125,6 +125,70 @@ pub fn raw_temperature(attrs: &[AtaAttribute]) -> Option<(u8, u64)> {
         .map(|a| (a.id, a.raw))
 }
 
+/// The packed SENDCMDINPARAMS input for SMART_RCV_DRIVE_DATA, built
+/// byte-wise (packed struct: no references into it anywhere). Layout
+/// from the documented declaration (REF-ATA-SMART §b, verbatim C in the
+/// sheet):
+///
+/// ```text
+/// off  len  field
+/// 0    4    cBufferSize (ULONG)        = 512
+/// 4    8    irDriveRegs (IDEREGS):
+///        4    bFeaturesReg             = SMART_READ_DATA 0xD0
+///        5    bSectorCountReg          = 1 (one 512-byte sector; smartmontools practice)
+///        6    bSectorNumberReg         = 0
+///        7    bCylLowReg               = 0x4F SMART_CYL_LOW
+///        8    bCylHighReg              = 0xC2 SMART_CYL_HI
+///        9    bDriveHeadReg            = 0xA0 (LBA + drive 0; community value, marked UNVERIFIED in the sheet)
+///        10   bCommandReg              = 0xB0 SMART_CMD   <-- NOTE offset 10, NOT 9
+///        11   bReserved                = 0
+/// 12   1    bDriveNumber (opaque per MS; the OS uses the handle)
+/// 13   3    bReserved[3]
+/// 16   16   dwReserved[4]
+/// 32   1    bBuffer[1]
+/// = 33 bytes total
+/// ```
+///
+/// The register ORDER is the documented IDEREGS declaration order — an
+/// earlier win.rs builder wrote bCommandReg at offset 9 (bDriveHeadReg)
+/// and the Windows CI run (46832947573) caught both that and a
+/// usize/u32 copy panic; the layout now lives here where Linux tests
+/// pin every byte.
+pub fn sendcmd_in_params_smart_read_data(drive_number: u8) -> [u8; 33] {
+    let mut buf = [0u8; 33];
+    // cBufferSize: the 512-byte READ DATA sector (ULONG — 4 bytes LE,
+    // never the platform usize width).
+    buf[0..4].copy_from_slice(&(SMART_BUFFER_SECTOR as u32).to_le_bytes());
+    buf[4] = SMART_READ_DATA; // bFeaturesReg
+    buf[5] = 1; // bSectorCountReg
+    buf[6] = 0; // bSectorNumberReg
+    buf[7] = SMART_CYL_LOW; // bCylLowReg = 0x4F
+    buf[8] = SMART_CYL_HI; // bCylHighReg = 0xC2
+    buf[9] = 0xA0; // bDriveHeadReg (community value, UNVERIFIED in sheet)
+    buf[10] = SMART_CMD; // bCommandReg = 0xB0
+    buf[11] = 0; // bReserved
+    buf[12] = drive_number; // bDriveNumber (opaque per Microsoft)
+    buf
+}
+
+/// SMART READ DATA feature value (ATA subcommand 0xD0). The windows
+/// crate carries no such constant (REF-ATA-SMART §f); value from
+/// smartmontools atacmds.h `ATA_SMART_READ_VALUES 0xd0`; Microsoft
+/// documents the name (READ_ATTRIBUTES on the IDEREGS page) without a
+/// value.
+pub const SMART_READ_DATA: u8 = 0xD0;
+/// SMART_CYL_LOW = 0x4F (windows crate `SMART_CYL_LOW: u32 = 79`;
+/// smartmontools SMART_CYL_LOW; required for SMART commands).
+pub const SMART_CYL_LOW: u8 = 0x4F;
+/// SMART_CYL_HI = 0xC2 (windows crate value 194; smartmontools
+/// SMART_CYL_HI).
+pub const SMART_CYL_HI: u8 = 0xC2;
+/// SMART_CMD = 0xB0 (windows crate `SMART_CMD: u32 = 176`).
+pub const SMART_CMD: u8 = 0xB0;
+/// The 512-byte READ DATA sector size (READ_ATTRIBUTE_BUFFER_SIZE in
+/// the crate = 512, matching the MS output-buffer rule).
+pub const SMART_BUFFER_SECTOR: usize = 512;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +196,38 @@ mod tests {
     /// A realistic 4-entry table: 9 Power-On Hours, 194 Temperature,
     /// 197 Pending, 231 vendor SSD attribute (unnamed passthrough),
     /// then the id-0 terminator.
+    /// Byte-pin the SENDCMDINPARAMS layout: every register at its
+    /// documented IDEREGS offset. The Windows CI run (46832947573)
+    /// caught the win.rs builder writing bCommandReg at offset 9 — this
+    /// test makes that class of bug a Linux test failure, not a
+    /// runtime-only discovery.
+    #[test]
+    fn sendcmd_in_params_layout_is_pinned_byte_by_byte() {
+        let p = sendcmd_in_params_smart_read_data(3);
+        // cBufferSize = 512 as ULONG (4 bytes LE — the usize panic bug).
+        assert_eq!(&p[0..4], &512u32.to_le_bytes());
+        assert_eq!(p[4], 0xD0, "bFeaturesReg = SMART_READ_DATA");
+        assert_eq!(p[5], 1, "bSectorCountReg");
+        assert_eq!(p[6], 0, "bSectorNumberReg");
+        assert_eq!(p[7], 0x4F, "bCylLowReg = SMART_CYL_LOW");
+        assert_eq!(p[8], 0xC2, "bCylHighReg = SMART_CYL_HI");
+        assert_eq!(p[9], 0xA0, "bDriveHeadReg (community value)");
+        assert_eq!(p[10], 0xB0, "bCommandReg = SMART_CMD at IDEREGS offset 6");
+        assert_eq!(p[11], 0, "IDEREGS.bReserved");
+        assert_eq!(p[12], 3, "bDriveNumber passthrough");
+        assert!(p[13..33].iter().all(|&b| b == 0), "reserved tail zeroed");
+        assert_eq!(p.len(), 33, "sizeof(SENDCMDINPARAMS) packed = 33");
+    }
+
+    #[test]
+    fn smart_constants_match_the_verified_values() {
+        assert_eq!(SMART_READ_DATA, 0xD0);
+        assert_eq!(SMART_CYL_LOW, 0x4F);
+        assert_eq!(SMART_CYL_HI, 0xC2);
+        assert_eq!(SMART_CMD, 0xB0);
+        assert_eq!(SMART_BUFFER_SECTOR, 512);
+    }
+
     fn synthetic_table() -> [u8; ATA_SMART_TABLE_BYTES] {
         let mut t = [0u8; ATA_SMART_TABLE_BYTES];
         t[0] = 0x10; // version word LE = 0x0010 (plausible family value)
