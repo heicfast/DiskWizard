@@ -74,6 +74,26 @@ re-discovery.** NTFS done well beats six filesystems done badly.
    completion-driven refill (design note in `device/raw.rs`); 16 MiB read-size
    sweep against a physical device — no throughput claims until measured.
 
+   *Scope correction (2026-12-02, worklog/DEEPSCAN-SEMANTICS.md):* no
+   whole-volume FILE-signature stride scan exists anywhere in the vendor
+   corpus — the vendor's complete-scan surfaces are the RSTR/$LogFile-
+   anchored MFT locator (`FUN_18000c890` @ decompile :9452-9880), the
+   orphaned-record sweep reading records from candidate files' data runs
+   (`FUN_18001a980` @ :20957-21046), and the $MFTMirr cross-reference; the
+   FILE+fixup stride walk is external OSS prior art only (ntfs-recover
+   `scanner.rs:314-358`, mft-rescue — REF-NTFS-DEEP). A deep-scan port
+   evidence-splits accordingly: the vendor surfaces port as vendor-cited
+   behavior; the stride walk, if ported at all, is an external-prior-art
+   divergence to record here, never a "vendor" claim.
+
+   *Recycle flow (2026-12-02, DONE at the engine core — the D19 follow-up
+   deferral):* `scan/recycle.rs` — the $I parser, the flip-rule twin
+   pairer, name restoration, the consuming dedup (RECYCLE-SEMANTICS;
+   PARITY-DELTAS D26). Remaining deferred with precise scope: the
+   result-group presentation contract (the "Recycle Bin" group node, the
+   display-path insertion, the empty-state copy) — prose-level in the
+   corpus, port only with a UI-contract decision.
+
 ## Deferred explicitly (out of NTFS-foundation scope)
 
 - **Other filesystems** — FAT12/16/32, exFAT, ext2/3/4, HFS+, Btrfs, ZFS,

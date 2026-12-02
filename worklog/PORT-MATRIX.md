@@ -258,3 +258,17 @@ u32→u16→signs dispatch order. Remaining audit surface: signatures/validate.r
 and signatures/magic.rs table rows vs T17-SEMANTICS Q3/Q4 (the doc's u16
 table has 4 code-corrected rows: 0xFFF8/0xFFF9 absent, 0x4D4D = New3DS not
 TIFF, 0x4449 = MP3Analyzer, 0x3939 missing from the doc). -->
+
+<!-- T18 (2026-12-02): the dedicated recycle-flow port is DONE (the D19
+follow-up deferral): scan/recycle.rs — the $I parser (FUN_1800365f0 @
+:43318-43483), the flip-rule twin pairer (FUN_1800362f0 @ :43170), the
+descendant partitioner (FUN_1800369e0 @ :43544 / FUN_18002e5b0 @ :37355),
+name restoration + recycled flag (node+0x74 |= 4) + the consuming dedup,
+integrated at the bridge's tree-build stage (state.rs). PARITY-DELTAS D26
+records the bridge divergence + the not-ported prose-level presentation
+contract. DEEPSCAN-SEMANTICS corrected ROADMAP item 1's scope: no vendor
+FILE-stride orphan scan exists — the vendor's complete-scan surfaces are
+the RSTR-anchored MFT locator (FUN_18000c890 @ :9452-9880), the
+candidate-run orphan sweep (FUN_18001a980 @ :20957-21046), and the
+$MFTMirr cross-reference; the FILE+fixup stride walk is external OSS prior
+art only (ntfs-recover scanner.rs:314-358, mft-rescue). -->
