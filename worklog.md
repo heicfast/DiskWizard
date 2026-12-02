@@ -971,3 +971,38 @@ vitest 154/154 ✓, production build + bundle-check (zero simulator markers, 28 
 cannot install; Rust delta is version-strings only; CI runs cargo test --workspace on both OSes
 at push and the release build compiles the workspace). docs/OPEN-ITEMS.md "v1.0.2 corrections"
 has the full incident record.
+
+## T19 addendum — the ACTUAL v1.0.1 blank-window mechanism, found via CI (2026-12-02, ~16:00)
+
+The shell-boot CI gate (run 46914546092, Windows) failed with the watchdog card: "useTheme must
+be used within ThemeProvider" and an EMPTY invoke log — the production bundle crashing at first
+render ON WINDOWS while the same commit built and booted perfectly on Linux. The numbers:
+2217 vs 2205 transformed modules, index chunk 459.39 vs 429.19 kB (+30.2 kB) — **the
+simulator-exclusion alias (string find './mock/mock-connector') silently did not apply on the
+Windows builder** — the whole dev simulator entered every Windows release bundle since the
+exclusion landed, and the changed chunk graph crashed boot (duplicated-module ThemeProvider
+error). THAT is the user's v1.0.1 blank window — reproduced on CI, not a webview-timing theory.
+(All my Linux builds excluded the mock correctly, which is exactly why every local gate passed
+while the shipped Windows app crashed.)
+
+Fixes (commit 0e78375 → rebased as 9520dca):
+1. vite.config: exclusion is now a resolveId plugin hook that normalizes path separators —
+   OS-invariant by construction (a regex alias attempt proved unreliable under rolldown's
+   replacement semantics: it broke resolution on rebuild).
+2. bundle-check.mjs is now the shipped-bundle gate: zero simulator string-literal markers
+   (Samsung 970 EVO, Seagate Barracuda, WD Red Pro, dev-recycle-bin, LOC-RECYCLE, large-ntfs —
+   verified present in the simulator source, string literals survive minification) + the
+   exclusion stub's message must be present. A size budget alone passed the +30 kB leak.
+   MOCK_OK=1 opts out for build:mock.
+3. e2e.yml: bundle:check runs on the CI-built artifact immediately after the real-connector
+   build (the platform where the alias failed); the shell-boot step uploads the exact bundle
+   under test (dist + playwright artifacts) for offline decoding.
+4. release.yml: bundle:check runs against the dist the installer embedded, BEFORE
+   signing/upload — a simulator-carrying installer can never ship again.
+
+Published-release hygiene: v1.0.1/v1.0.2/v1.1.0 release bodies are patched with DO-NOT-INSTALL
+warnings (scripts/patch-release-body.py) — all three carry the Windows flaw. v1.1.1 (tag moved
+to the fixed tree, release run from 0e78375) is the first clean Windows release. The
+'late __TAURI_INTERNALS__ marker' theory from the earlier T19 entry remains UNCONFIRMED — the
+build-time mode fix is kept as defense-in-depth (it cannot hurt; it removes the timing
+dependency), but the PROVEN cause of the user's reports is the Windows alias failure.

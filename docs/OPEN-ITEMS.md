@@ -116,3 +116,21 @@ Rust source is untouched by this release (version bump only) — `cargo
 test --workspace` runs on both OSes in CI at push, and the release build
 itself compiles the workspace. Local cargo check was skipped (sandbox
 disk space; noted for honesty, not silently dropped).
+
+## v1.1.1 FINAL root-cause correction (post-CI, 2026-12-02 ~16:00)
+
+The section above documented the late-marker theory. CI run 46914546092
+(the shell-boot gate on the Windows runner) PROVED the actual mechanism:
+the simulator-exclusion alias (string find './mock/mock-connector') did
+not apply on the Windows builder — every Windows release bundle since the
+exclusion landed (v1.0.1, v1.0.2, v1.1.0) contained the entire dev
+simulator (+30.2 kB, +12 modules), and the changed chunk graph crashed
+boot ("useTheme must be used within ThemeProvider", empty invoke log —
+the user's blank window, reproduced). Linux builds excluded correctly,
+which is why every local gate passed while the shipped Windows app
+crashed. Fixed by an OS-invariant resolveId plugin + a real marker gate
+(bundle-check: zero simulator string literals + stub message present,
+run on the CI-built artifact and pre-signing in the release workflow).
+The build-time mode decision is kept as defense-in-depth. v1.0.1/v1.0.2/
+v1.1.0 release pages carry DO-NOT-INSTALL warnings; v1.1.1 is the first
+clean Windows release.
