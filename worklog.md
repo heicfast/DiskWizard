@@ -833,6 +833,8 @@ Stage Summary:
 - **Tests:** +4 vitest (connector stats: nodes/all/exclusions/wire-shape — mock parity), 2
   surface tests rewritten to pin the truthful repair/lost-partition surfaces. 152/152 vitest,
   206 Rust tests, fmt+clippy+arch-lint+prettier+tsc clean.
+--- (sibling line) ---
+
 ## Session wiring-stable-release (2026-12-02) — Batch B merged with the sibling v1.0.0 line + Batch C docs
 
 - **The merge (9a26cb3):** the sibling session had independently built T10-T14 UI + T15/T16 + the
@@ -922,6 +924,8 @@ Stage Summary:
   it no longer ships.
 --- (sibling session's parallel log follows) ---
 ## T19 — v1.0.2: the blank-window/fake-data root cause, fixed structurally (2026-12-02)
+--- (sibling line) ---
+## T19 — v1.1.1: the blank-window/fake-data root cause, fixed structurally (2026-12-02)
 
 User report on v1.0.0 ("everything simulated — fake disks, fake scan, fake results") and on
 v1.0.1 ("opens blank"). Diagnosis with a faithful simulated shell (`ui/scripts/shell-boot-diagnostic.mjs`:
@@ -952,6 +956,14 @@ Fix (defense in depth, no dependency on injection timing):
 6. release.yml: single authoritative UI build (beforeBuildCommand inside cargo tauri build);
    the redundant pre-build step removed. Versions bumped to 1.0.2 (ui/package.json,
    src-tauri/tauri.conf.json, Cargo.toml workspace).
+--- (sibling line) ---
+   the redundant pre-build step removed. Versions bumped to 1.1.1 (ui/package.json,
+   src-tauri/tauri.conf.json, Cargo.toml workspace) on the MERGED line (rebased over the
+   sibling session's v1.1.0 hardening — whose browser hard-throw still crashed the module
+   graph on a late marker: the v1.0.1 blank again; the merged connectorMode keeps their
+   shell-unconditional rule and replaces the throw with the PROD build-time rule).
+   The same session also tagged v1.0.2 from the pre-rebase tree (release run in flight)
+   as the companion 1.0.x carrier of the core fix.
 
 Local gates at tag time: typecheck ✓, lint 0 errors (1 pre-existing warning, untouched file),
 vitest 154/154 ✓, production build + bundle-check (zero simulator markers, 28 bundled @font-face)

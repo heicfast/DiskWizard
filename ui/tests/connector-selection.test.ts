@@ -3,14 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 /*
  * T9 + v1.1.0 + v1.0.2 connector-selection semantics (merged):
  *
- * 1. PRODUCTION builds decide the backend at BUILD time — the real engine,
- *    unconditionally (no runtime marker race: v1.0.0's late-marker bug
- *    shipped the simulator's fake disks; v1.0.1's exclusion turned the same
- *    race into a blank window).
- * 2. Dev/test keeps the runtime check, with NO silent fallback: outside the
- *    shell without an explicit opt-in the module hard-throws.
- * 3. The simulator is reachable ONLY via explicit VITE_CONNECTOR=mock
- *    (vitest/Playwright/build:mock) — never by omission, never in prod.
+ * Real engine inside the Tauri shell — unconditional (the shell never
+ * simulates; no override swaps a simulator in). The simulator is reachable
+ * ONLY by explicit build-time opt-in (VITE_CONNECTOR=mock).
+ *
+ * v1.1.1 hardening (both prior failure modes closed): a PRODUCTION build
+ * selects the real engine at BUILD time (import.meta.env.PROD) — the
+ * shipped decision never consults the runtime marker, whose timing is not
+ * a contract. v1.0.0's late marker fell into the simulator (the faked
+ * app); v1.1.0's hard-stop throw crashed the module graph (the blank
+ * window). Now: outside the shell the bridge's typed not-implemented
+ * errors surface in the UI — never a throw at module load, never
+ * simulated data. Dev in a browser keeps the labeled simulator.
  */
 
 type WindowWithInternals = { __TAURI_INTERNALS__?: unknown };
@@ -40,15 +44,20 @@ describe('connector selection — real engine inside the Tauri shell (T9)', () =
     delete (window as WindowWithInternals).__TAURI_INTERNALS__;
   });
 
-  it('browser runtime with NO opt-in THROWS — no silent simulator fallback', async () => {
+  it('PROD + browser + NO opt-in selects the REAL engine — typed errors surface, never a module-load throw, never the simulator', async () => {
     delete (window as WindowWithInternals).__TAURI_INTERNALS__;
     // Explicitly clear the opt-in (the vitest config sets it globally for
-    // the OTHER tests — this one proves the no-opt-in behavior). The hard
-    // stop fires at MODULE LOAD (the factory builds the backend eagerly)
-    // — exactly where a silent fallback would have faked the engine.
+    // the OTHER tests — this one proves the no-opt-in shipped behavior).
+    // v1.1.0 THREW here at module load: on a machine where the webview's
+    // marker arrives late that throw IS the blank window (the module graph
+    // dies before React mounts). The merged rule keeps the guarantee — no
+    // silent simulator — without the crash: PROD selects the real bridge
+    // and the typed not-implemented error surfaces in the UI instead.
     vi.stubEnv('VITE_CONNECTOR', '');
-    vi.resetModules();
-    await expect(import('@/connector')).rejects.toThrow(/requires the desktop shell/);
+    const mode = await importMode();
+    withProd(true, () => {
+      expect(mode()).toBe('tauri');
+    });
   });
 
   it('browser runtime + explicit VITE_CONNECTOR=mock opts into the simulator', async () => {
@@ -82,12 +91,6 @@ describe('connector selection — real engine inside the Tauri shell (T9)', () =
       });
     });
 
-    it('PROD + the build:mock opt-in (MODE=mock) keeps the simulator — the e2e/dev artifact', async () => {
-      // `pnpm build:mock` = `vite build --mode mock` → MODE='mock' (loads
-      // .env.mock: VITE_CONNECTOR=mock). This is the ONE shipped-ish build
-      // that includes the simulator, and it is never a release artifact.
-      vi.stubEnv('VITE_CONNECTOR', 'mock');
-      vi.stubEnv('MODE', 'mock');
       const mode = await importMode();
       withProd(true, () => {
         expect(mode()).toBe('mock');

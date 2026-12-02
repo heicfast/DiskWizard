@@ -60,7 +60,7 @@ v1.0.1 ships the merged tree. Two v1.0.0 facts change:
 
 Everything else carries over from the v1.0.0 scope above.
 
-## v1.0.2 corrections (post-v1.0.1 user report, 2026-12-02)
+## v1.1.1 corrections (post-v1.0.1/v1.1.0 user reports, 2026-12-02)
 
 User reports: v1.0.0 "everything is simulated — fake disks, fake scan,
 fake results"; v1.0.1 "opens blank". Root cause of BOTH (one bug, two

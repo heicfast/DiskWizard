@@ -79,59 +79,82 @@ jobs:
           # A dev release must never present as "Latest" — always prerelease.
           prerelease: true
           body: |
-            DiskWizard v1.1.1 — the fake-data and blank-window fixes, closed.
+            DiskWizard v1.1.1 — the blank-window failure mode is closed at
+            BUILD time (completes the v1.1.0 hardening, which could still
+            blank on the same machines).
 
-            THE root cause (both user reports): the UI chose its backend by
-            reading the webview's `__TAURI_INTERNALS__` marker at
-            module-load time. On machines where the init script had not run
-            at that instant: v1.0.0 fell into the dev simulator — fake
-            disks, fake scan, fake results; v1.0.1's simulator exclusion
-            turned the same late marker into a stub throw — a blank window.
-            The fix removes the timing dependency entirely:
-            - A PRODUCTION build selects the REAL engine at BUILD time
-              (unconditionally). Runtime detection now only serves `pnpm dev`.
-            - Dev in a plain browser with no explicit opt-in hard-errors
-              at load (v1.1.0): no silent simulator fallback exists anywhere.
-            - The simulator is reachable ONLY by explicit build-time
-              opt-in (VITE_CONNECTOR=mock — vitest / Playwright /
-              `build:mock`); the shipped bundle carries zero simulator
-              code (bundle-check verified; the only 'simulator' string in
-              the shipped JS is the exclusion stub's own error message).
+            THE ROOT CAUSE, one bug behind every report so far: the UI chose
+            its backend by reading the webview's `__TAURI_INTERNALS__`
+            marker at module-evaluation time. On machines where the webview
+            init script had not run at that instant:
+            - v1.0.0 fell into the dev simulator — fake disks, fake scan,
+              fake results (the simulator was still compiled in);
+            - v1.0.1 excluded the simulator, so the late marker hit a
+              throwing stub — a blank window;
+            - v1.1.0 deleted the fallback but HARD-THREW at module load in a
+              browser without an opt-in — a late marker in the shell still
+              crashed the module graph: the same blank window, louder.
+            v1.1.1 ends the class: a production build selects the REAL
+            engine at build time (import.meta.env.PROD). The shipped
+            decision no longer consults the runtime marker at all; if the
+            runtime is somehow missing, the bridge's typed errors surface
+            as a visible error card — never simulated data, never a crash.
+            (The companion v1.0.2 release, published from the same session
+            on the 1.0.x line, carries the same core fix.)
 
-            Hardening:
-            - Boot watchdog: if the app ever fails to mount, the exact
-              errors are painted into the window — a blank window is
-              impossible by construction.
-            - Fonts bundled (@fontsource/inter): ZERO network requests at
-              boot (the Google-Fonts stylesheet could white-screen the
-              webview offline).
-            - CI gates the exact production bundle's boot in a simulated
-              Tauri shell on every push: must mount, invoke real IPC, keep
-              the watchdog silent — never blank, never simulator data.
-            - Unit tests pin the build-time mode decision (PROD + missing
-              marker → real engine) and the no-opt-in hard throw.
+            Hardening in 1.1.1 (all new, on top of the v1.1.0 rule):
+            - Boot watchdog (ui/index.html, pre-bundle inline script): if
+              the app ever fails to mount, the exact errors are painted
+              into the window. A silent blank is impossible by design.
+            - Zero network at boot: Inter is bundled (@fontsource/inter);
+              the render-blocking Google-Fonts <link> — a white-screen
+              risk on offline/firewalled machines — is gone.
+            - Shell-boot CI gate (every push): the exact production bundle
+              is booted in a simulated Tauri shell (a faithful
+              __TAURI_INTERNALS__ harness) and must mount, invoke real IPC,
+              keep the watchdog silent, and show its typed error card
+              outside the shell. Two unit tests pin the build-time mode.
+            - Browser e2e added to CI — it caught and this release fixes
+              two more pre-existing regressions: the SPA focus contract
+              was dead wiring (mainRef was never focused after route
+              change), and the simulator's folder model lacked the Windows
+              system paths ($RECYCLE.BIN, Users\Public\Desktop) the
+              quick targets scan.
+            - One authoritative UI build in the release pipeline (inside
+              cargo tauri build via beforeBuildCommand); the redundant
+              pre-build step is gone.
 
-            Everything real (all CI-verified on real Windows runners):
-            - Device list: real \\.\PhysicalDriveN enumeration + partition
-              table + NTFS boot probes, real SMART serials.
-            - Scans: real MFT walk with live real paths/ETA; folder-scoped
-              scans validated against the volume.
-            - Results/recovery: real filtered queries; verified
-              byte-identical writes (per-file SHA-256), real progress,
-              mid-file cancel; smart-select ranks the full filtered set
-              engine-side; recover-all honors per-row exclusions.
+            Everything real from 1.0.x/1.1.0 still holds (CI-verified on
+            Windows runners):
+            - Device list from real Windows enumeration (\\.\\PhysicalDriveN,
+              partition table + NTFS boot probes) with real SMART serials.
+            - Quick scans: real MFT walk with live progress (real paths,
+              real ETA), folder-scoped scans validated against the volume.
+            - Results: paged/filtered/sorted queries over the real index;
+              tree (path/type/raw); hex/text preview (256 KB cap — other
+              types truthfully "preview not available").
+            - Recovery: byte-identical verified writes (SHA-256 per file);
+              real progress with per-file byte counts, verifying phase,
+              measured ETA, mid-file cancellation honored.
+            - Smart select is engine-side; neededBytes/selected-bytes from
+              the engine; recover-all honors per-row exclusions.
+            - Sessions: .rsf v2 with identity-verified volume re-attach.
             - Disk Health: NVMe/ATA/WMI SMART with per-field provenance.
-              Sessions: identity-verified .rsf v2 resume. Repair dry-run:
-              real findings with typed verdicts surfaced verbatim.
+            - Repair dry-run: real findings; the repair page surfaces the
+              engine's typed verdicts verbatim.
+            - The dev simulator is EXCLUDED from release builds (verified:
+              zero simulator markers in the shipped JS).
 
-            Known limitations (truthful — docs/OPEN-ITEMS.md): repair write
-            path typed not-implemented (engine is read-only on sources);
-            preview beyond hex/text typed unsupported; deep-walk/carve and
-            partition-rebuild deferred; installer signed with a
-            self-signed DEVELOPMENT certificate (no production identity —
-            SmartScreen will warn "Unknown publisher"; the release is
-            marked prerelease for that reason); native file dialog
-            deferred (typed-path input + real validation instead).
+            Known limitations (truthful, see docs/OPEN-ITEMS.md):
+            - Installer is signed with a SELF-SIGNED DEVELOPMENT certificate
+              ("DiskWizard Development Signing") — SmartScreen will warn
+              "Unknown publisher"; that is expected without a production
+              signing identity. Verify SHA-256 in checksums.txt first.
+            - Repair WRITE path (apply/undo) is typed not-implemented (the
+              engine is read-only on scanned sources). Lost-partition scan
+              reuses the standard scan; no partition-rebuild recovery yet.
+            - Deep-walk/carve stages and File Repair content repair are
+              deferred (docs/ROADMAP.md).
 
           files: |
             target/release/bundle/nsis/*.exe
