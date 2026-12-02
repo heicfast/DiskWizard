@@ -88,7 +88,18 @@ function connError(
   return Object.assign(new Error(message), {
     code,
     ...(reasonKey !== undefined ? { reasonKey } : {}),
-  }) as ConnectorError;
+  });
+}
+
+/**
+ * Structural narrow of the rejected invoke value: Rust's AppError arrives
+ * serialized ({kind, code, message, reasonKey?}); anything else is stringified
+ * by the caller.
+ */
+function extractErrorFields(
+  e: object & { message: unknown },
+): { code?: unknown; message: string; reasonKey?: unknown } {
+  return e as { code?: unknown; message: string; reasonKey?: unknown };
 }
 
 /** Map the Rust AppError ({kind, code, message}) into a ConnectorError. */
@@ -97,13 +108,12 @@ function wrapError(e: unknown): ConnectorError {
     e !== null &&
     typeof e === 'object' &&
     'message' in e &&
-    typeof (e as { message: unknown }).message === 'string'
+    typeof e.message === 'string'
   ) {
-    const raw = e as { code?: unknown; message: string; reasonKey?: unknown };
-    const code =
-      typeof raw.code === 'string' && ERROR_CODES.includes(raw.code as ConnectorErrorCode)
-        ? (raw.code as ConnectorErrorCode)
-        : 'unknown';
+    const raw = extractErrorFields(e);
+    const code: ConnectorErrorCode = ERROR_CODES.includes(raw.code as ConnectorErrorCode)
+      ? (raw.code as ConnectorErrorCode)
+      : 'unknown';
     const reasonKey = typeof raw.reasonKey === 'string' ? raw.reasonKey : undefined;
     return connError(code, raw.message, reasonKey);
   }
@@ -254,7 +264,7 @@ export function createTauriConnector(): RecoveryConnector {
           truncated: p.truncated,
         };
       },
-      getThumbnail: async () => null,
+      getThumbnail: () => Promise.resolve(null),
     },
     sessions: {
       saveSession: (scanId, path) => call<SessionMeta>('save_session', { scanId, path }),

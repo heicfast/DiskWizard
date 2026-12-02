@@ -472,7 +472,7 @@ export const en = {
     aboutTitle: 'About',
     version: 'Version',
     connectorMode: 'Data source',
-    connectorMock: 'Standard recovery engine',
+    connectorMock: 'Simulator (dev) — not the recovery engine',
     connectorTauri: 'Recovery engine',
     engineStatus: 'Engine status',
     licenses: 'Open-source licenses',

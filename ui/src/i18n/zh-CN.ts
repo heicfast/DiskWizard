@@ -463,7 +463,7 @@ export const zhCN: TranslationSchema = {
     aboutTitle: '关于',
     version: '版本',
     connectorMode: '数据来源',
-    connectorMock: '标准恢复引擎',
+    connectorMock: '模拟器（开发）——非恢复引擎',
     connectorTauri: '恢复引擎',
     engineStatus: '引擎状态',
     licenses: '开源许可',
