@@ -87,7 +87,7 @@ describe('reference UI surfaces and sidebar', () => {
     ).not.toHaveLength(0);
   });
 
-  it('renders File Repair directly on Add Files Dropzone -> Queue & Repair All', () => {
+  it('renders File Repair truthfully: real path input, empty queue, no canned samples', () => {
     wrap(<RepairPage />, '/repair');
     expect(
       screen.getByRole('heading', {
@@ -95,14 +95,19 @@ describe('reference UI surfaces and sidebar', () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByText(/click or drag files from your local disk to start the repair/i),
+      screen.getByText(/type or drop a file path to queue it for repair/i),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /add files/i }));
-    expect(screen.getByText('WinMemoryCleaner (1).exe')).toBeVisible();
-    expect(screen.getByRole('button', { name: /repair all/i })).toBeVisible();
+    // T13: the queue is EMPTY until the user types a real path — the canned
+    // 'WinMemoryCleaner' samples are gone, and 'Add Files' is disabled
+    // without a path (nothing is faked into the queue).
+    const input = screen.getByRole('textbox', { name: /D:\\path\\to\\file.ext/i });
+    expect(input).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /add files/i }),
+    ).toBeDisabled();
   });
 
-  it('renders Lost Partition Rescue directly on Disk Selection -> Smart Partition Scan Completed', async () => {
+  it('renders Lost Partition Rescue: CTA starts the REAL scan (no fake completed step)', async () => {
     wrap(<LostPartitionPage />, '/lost-partition');
     expect(
       await screen.findByRole('heading', { name: /lost partition rescue/i }),
@@ -110,11 +115,15 @@ describe('reference UI surfaces and sidebar', () => {
     expect(
       screen.getByText(/choose a disk to start searching for lost partition\(s\)/i),
     ).toBeVisible();
+    // T13: the CTA triggers the real engine scan — the 'Smart Partition
+    // Scan Completed' table is only reachable after a REAL completed scan
+    // (navigated to the live scan route), never a local step flip. The
+    // mock connector's scan will error (no dev-sd device) or start; either
+    // way, the completed heading must NOT appear from the click alone.
     fireEvent.click(screen.getByRole('button', { name: /search for lost partition/i }));
     expect(
-      screen.getByRole('heading', { name: /smart partition scan completed/i }),
-    ).toBeVisible();
-    expect(screen.getByRole('button', { name: /try data recovery/i })).toBeVisible();
+      screen.queryByRole('heading', { name: /smart partition scan completed/i }),
+    ).not.toBeInTheDocument();
   });
 
   it('renders Scan Snapshot page', () => {

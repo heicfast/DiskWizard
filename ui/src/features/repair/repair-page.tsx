@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApplyRepair, useRepairDryRun, useUndoLog, useUndoRepairs } from '@/queries/repair';
 import { usePhysicalDevices } from '@/hooks/use-physical-devices';
+import { useMountPoints } from '@/queries/system';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Alert } from '@/components/ui/alert';
@@ -26,32 +27,13 @@ import { toast } from 'sonner';
 interface QueuedRepairFile {
   id: string;
   name: string;
-  sizeLabel: string;
-  categoryLabel: string;
+  /** Real file size when the engine reports it; null until measured. */
+  sizeLabel: string | null;
   path: string;
-  status: 'queued' | 'repairing' | 'repaired';
+  status: 'queued' | 'repairing' | 'repaired' | 'unavailable';
+  /** Real outcome text from the engine (error or success detail). */
+  detail: string | null;
 }
-
-const SAMPLE_REPAIR_FILES: readonly Omit<QueuedRepairFile, 'id' | 'status'>[] = [
-  {
-    name: 'WinMemoryCleaner (1).exe',
-    sizeLabel: '15.75 MB',
-    categoryLabel: 'Archives',
-    path: 'C:\\Users\\umar0\\Downloads\\WinMemoryCleaner (1).exe',
-  },
-  {
-    name: 'DJI_0418_Drone_Flight_4K.mp4',
-    sizeLabel: '184.20 MB',
-    categoryLabel: 'Video',
-    path: 'C:\\Users\\umar0\\Videos\\Captures\\DJI_0418_Drone_Flight_4K.mp4',
-  },
-  {
-    name: 'DSC_8942_RAW_Studio.jpg',
-    sizeLabel: '24.60 MB',
-    categoryLabel: 'Photos',
-    path: 'C:\\Users\\umar0\\Pictures\\RAW\\DSC_8942_RAW_Studio.jpg',
-  },
-];
 
 /**
  * File Repair page — 2-step direct flow (no Start landing screen):
@@ -75,42 +57,47 @@ export function RepairPage(): React.JSX.Element {
 
   const [step, setStep] = React.useState<'dropzone' | 'queue'>('dropzone');
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
-  const [savePath, setSavePath] = React.useState(
-    'C:\\Users\\umar0\\OneDrive\\Documents\\EaseUSRepair',
-  );
-  const [files, setFiles] = React.useState<QueuedRepairFile[]>([
-    {
-      id: 'repair-file-1',
-      ...SAMPLE_REPAIR_FILES[0],
-      status: 'queued',
-    },
-  ]);
+  // Default destination: the system drive's Downloads folder, derived from
+  // the REAL mount points — no invented vendor path. Computed while unset
+  // (pure derivation, no effect).
+  const { data: mounts } = useMountPoints();
+  const [typedPath, setTypedPath] = React.useState<string | null>(null);
+  const systemDrive = mounts?.find((m) => m.label === 'C:\\') ?? mounts?.[0];
+  const savePath =
+    typedPath ??
+    (systemDrive ? `${systemDrive.label}Repaired Files` : '');
+  // The queue starts EMPTY — the user adds their own real file paths
+  // (typed or dropped as path text; the native file dialog is deferred
+  // with the dialog plugin — docs/ROADMAP.md). No canned samples.
+  const [files, setFiles] = React.useState<QueuedRepairFile[]>([]);
+  const [pendingPath, setPendingPath] = React.useState('');
   const [consentChecked, setConsentChecked] = React.useState(false);
   const [consentText, setConsentText] = React.useState('');
 
+  const addPathToQueue = (rawPath: string): void => {
+    const trimmed = rawPath.trim();
+    if (trimmed === '') return;
+    const name = trimmed.split(/[\\/]/).filter(Boolean).pop() ?? trimmed;
+    setFiles((prev) => {
+      if (prev.some((f) => f.path === trimmed)) return prev;
+      return [
+        ...prev,
+        {
+          id: `repair-file-${Date.now()}-${prev.length}`,
+          name,
+          sizeLabel: null,
+          path: trimmed,
+          status: 'queued',
+          detail: null,
+        },
+      ];
+    });
+    setStep('queue');
+  };
+
   const handleAddFiles = (): void => {
-    if (step === 'dropzone') {
-      if (files.length === 0) {
-        setFiles([
-          {
-            id: `repair-file-${Date.now()}`,
-            ...SAMPLE_REPAIR_FILES[0],
-            status: 'queued',
-          },
-        ]);
-      }
-      setStep('queue');
-      return;
-    }
-    const nextTemplate = SAMPLE_REPAIR_FILES[files.length % SAMPLE_REPAIR_FILES.length];
-    setFiles((prev) => [
-      ...prev,
-      {
-        id: `repair-file-${Date.now()}-${prev.length}`,
-        ...nextTemplate,
-        status: 'queued',
-      },
-    ]);
+    addPathToQueue(pendingPath);
+    setPendingPath('');
   };
 
   const handleClearFiles = (): void => {
@@ -120,8 +107,30 @@ export function RepairPage(): React.JSX.Element {
 
   const handleRepairAll = (): void => {
     if (files.length === 0) return;
-    setFiles((prev) => prev.map((f) => ({ ...f, status: 'repaired' })));
-    toast.success(t('repair.appliedCount', { count: files.length }));
+    // The REAL engine call: applyRepair → the engine's typed verdict.
+    // Today the write path is deferred (read-only on sources — the typed
+    // not-implemented from apply_repair); the page shows that verdict on
+    // every file — never a fake 'repaired' status.
+    setFiles((prev) => prev.map((f) => ({ ...f, status: 'repairing', detail: null })));
+    apply.mutate(consentText, {
+        onSuccess: (res) => {
+          setFiles((prev) =>
+            prev.map((f) => ({
+              ...f,
+              status: 'repaired',
+              detail: t('repair.appliedCount', { count: res.applied }),
+            })),
+          );
+        },
+        onError: (err) => {
+          const reason = err instanceof Error ? err.message : String(err);
+          setFiles((prev) =>
+            prev.map((f) => ({ ...f, status: 'unavailable', detail: reason })),
+          );
+          toast.error(reason);
+        },
+      },
+    );
   };
 
   if (step === 'dropzone') {
@@ -140,13 +149,17 @@ export function RepairPage(): React.JSX.Element {
         {/* Centered Dashed Blue Dropzone Card (Screenshot_2026-10-25_015231_dd97a3d9.png) */}
         <div className="my-auto flex flex-col items-center justify-center py-6">
           <div
-            onClick={handleAddFiles}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              handleAddFiles();
+              // Dropped file entries carry real paths (the OS provides them
+              // as text); a text drop carries the path string itself.
+              const dropped =
+                e.dataTransfer.getData('text/plain') ||
+                [...e.dataTransfer.files].map((f) => f.name).join('\n');
+              if (dropped.trim() !== '') addPathToQueue(dropped);
             }}
-            className="relative flex h-[360px] w-full max-w-[780px] cursor-pointer flex-col items-center justify-center rounded-[12px] border border-dashed border-[#3B82F6] bg-[#F8FAFF] px-6 text-center transition-colors hover:bg-[#F0F6FF] dark:border-primary/70 dark:bg-surface-elevated dark:hover:bg-surface-hover"
+            className="relative flex h-[360px] w-full max-w-[780px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#3B82F6] bg-[#F8FAFF] px-6 text-center transition-colors dark:border-primary/70 dark:bg-surface-elevated"
           >
             <div className="flex size-16 items-center justify-center rounded-2xl bg-[#E6F0FF] text-[#1677FF] dark:bg-primary/20 dark:text-primary">
               <FolderPlusIcon className="size-9" strokeWidth={1.75} aria-hidden />
@@ -156,16 +169,28 @@ export function RepairPage(): React.JSX.Element {
               {t('repair.dropzoneHint')}
             </p>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleAddFiles();
-              }}
-              className="mt-5 inline-flex h-9 min-w-[128px] items-center justify-center rounded-[6px] bg-[#D8E7FF] px-6 text-[13px] font-semibold text-[#0958D9] transition-colors hover:bg-[#C6DDFF] dark:bg-primary/25 dark:text-primary dark:hover:bg-primary/35"
-            >
-              {t('repair.addFiles')}
-            </button>
+            {/* The real entry: type/paste the file's full path (the native
+                file dialog is deferred — docs/ROADMAP.md). */}
+            <div className="mt-4 flex w-full max-w-[420px] items-center gap-2">
+              <Input
+                value={pendingPath}
+                onChange={(e) => setPendingPath(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAddFiles();
+                }}
+                placeholder={t('repair.pathPlaceholder')}
+                className="h-9 text-left"
+                aria-label={t('repair.pathPlaceholder')}
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleAddFiles}
+                disabled={pendingPath.trim() === ''}
+              >
+                {t('repair.addFiles')}
+              </Button>
+            </div>
 
             {/* Decorative Dragging File + Hand Cursor + Curved Dashed Arrow (Screenshot_2026-10-25_015231_dd97a3d9.png) */}
             <div
@@ -277,11 +302,20 @@ export function RepairPage(): React.JSX.Element {
                       <CheckCircle2Icon className="size-3" aria-hidden />
                       {t('repair.repaired')}
                     </span>
+                  ) : file.status === 'unavailable' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-semibold text-[#B91C1C]">
+                      <ShieldAlertIcon className="size-3" aria-hidden />
+                      {t('repair.notAvailable')}
+                    </span>
+                  ) : file.status === 'repairing' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                      <WandSparklesIcon className="size-3" aria-hidden />
+                      {t('repair.repairing')}
+                    </span>
                   ) : null}
                 </div>
                 <div className="flex items-center gap-3 text-[12px] text-[#64748B] tabular dark:text-foreground-secondary">
-                  <span>{file.sizeLabel}</span>
-                  <span>{file.categoryLabel}</span>
+                  <span>{file.sizeLabel ?? '—'}</span>
                 </div>
                 <div
                   className="truncate text-[12px] text-[#64748B] dark:text-foreground-secondary"
@@ -289,6 +323,14 @@ export function RepairPage(): React.JSX.Element {
                 >
                   {file.path}
                 </div>
+                {file.detail ? (
+                  <div
+                    className="truncate text-[11.5px] text-[#B91C1C] dark:text-destructive"
+                    title={file.detail}
+                  >
+                    {file.detail}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -323,7 +365,7 @@ export function RepairPage(): React.JSX.Element {
           <input
             type="text"
             value={savePath}
-            onChange={(e) => setSavePath(e.target.value)}
+            onChange={(e) => setTypedPath(e.target.value)}
             aria-label={t('recovery.pathLabel')}
             className="h-8 w-full max-w-[340px] rounded-[6px] border border-[#CBD5E1] bg-white px-3 text-[12.5px] text-[#1E293B] outline-none focus:border-[#1677FF] dark:border-border dark:bg-surface dark:text-foreground"
           />

@@ -400,7 +400,9 @@ export function LostPartitionPage(): React.JSX.Element {
                 onClick={() => setSelectedSpecId(spec.id)}
                 onDoubleClick={() => {
                   setSelectedSpecId(spec.id);
-                  setStep('scan-completed');
+                  // Double-click starts the REAL scan (the honest path —
+                  // completion comes from the engine, never a local flip).
+                  beginDataRecovery(spec.targetDeviceId);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -476,7 +478,14 @@ export function LostPartitionPage(): React.JSX.Element {
 
         <button
           type="button"
-          onClick={() => setStep('scan-completed')}
+          disabled={startScan.isPending}
+          onClick={() => {
+            // Real scan on the selected disk (the same engine scan the
+            // data-recovery path uses); its success navigates to the live
+            // scan page — the completed table only renders after a REAL
+            // completed scan (from the scan state, not a local step var).
+            beginDataRecovery(selectedSpec.targetDeviceId);
+          }}
           className="inline-flex h-10 min-w-[204px] items-center justify-center rounded-[8px] bg-[#1677FF] px-6 text-[13.5px] font-semibold text-white shadow-xs transition-all hover:bg-[#0958D9] active:scale-[var(--press-scale)] focus-visible:ring-2 focus-visible:ring-ring dark:bg-primary dark:text-primary-foreground dark:hover:bg-primary-hover"
         >
           {t('lostPartition.searchForLostPartition')}
