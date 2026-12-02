@@ -33,7 +33,7 @@ src/styles/
 Component classes use Tailwind utilities + `@variant` only; no ad-hoc hexes
 (enforced by `tests/theme-snapshot.test.ts`).
 
-## 3. Color roles (summary — full table in visual-spec.md & VISUAL-SPEC.md)
+## 3. Color roles (summary — full table in ui/docs/history/visual-spec.md (corpus evidence) full table in visual-spec.md & VISUAL-SPEC.md VISUAL-SPEC.md (current))
 
 - Canvas & Surfaces: `--surface-bg`, `--surface-card`, `--surface-elevated`, `--surface-hover`
 - Brand & CTA: `--accent-primary`, `--accent-hover`, `--accent-muted`, `--cta-gradient`
@@ -87,7 +87,7 @@ Interim assets tracked in `docs/INTERIM-ASSETS.md`.
 
 ## 9. Change process
 
-1. Proposal → `docs/visual-spec.md` & `docs/VISUAL-SPEC.md` row (with source) → `tokens.css` change.
+1. Proposal → `docs/history/visual-spec.md` (corpus evidence) `docs/visual-spec.md` & `docs/VISUAL-SPEC.md` `docs/VISUAL-SPEC.md` (current) row (with source) → `tokens.css` change.
 2. Component changes require updated state matrix + a11y check.
 3. Breaking token renames logged in this file's changelog section below.
 

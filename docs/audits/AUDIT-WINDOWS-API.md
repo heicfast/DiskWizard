@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/AUDIT-WINDOWS-API.md`.
+> Point-in-time Win32 call audit; the living registry is docs/WINDOWS-API.md.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # AUDIT-WINDOWS-API — Windows API correctness audit (Audit Agent D)
 
 - **Date:** 2026-12-01

@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/PORT-MATRIX-2.md`.
+> Clean-room port extension queue — consumed by the port sessions; see PORT-MATRIX.md (this directory).
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # PORT-MATRIX extension 2 — the second post-T20 port session
 
 > Session "Increase the port surface" (continuation of the Task-13/17 clean-room

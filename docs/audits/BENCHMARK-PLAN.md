@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/BENCHMARK-PLAN.md`.
+> Benchmarking session gate plan — EXECUTED (bench-* workflows live); the living benchmark doc is docs/BENCHMARKS.md.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # BENCHMARK-PLAN — the benchmarking session's gate document (T3 consolidation)
 
 Consolidates the six Phase-0 sheets written at b27fb7e by agents A–F

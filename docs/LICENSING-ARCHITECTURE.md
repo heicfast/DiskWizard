@@ -1,6 +1,12 @@
 # DiskWizard Licensing Architecture
 
-*Borrowed as-is from DiskGenie's licensing system, adapted to the DW- key prefix
+> **STATUS (2026-12-02): DESIGN-INTENT / MOCK-ONLY — NO LICENSING CODE EXISTS IN THE
+> PRODUCT.** No license, activation, or posture code exists in `crates/` or `src-tauri`
+> (grep-verified). The activation dialog in the UI is unbacked chrome (MOCK-INVENTORY
+> M-043); every surface it implies is honestly absent. This document is preserved as
+> design intent for a future licensing session — it describes nothing that runs today.
+
+*Borrowed-as-is design from DiskGenie's licensing system, adapted to the DW- key prefix
 and DiskWizard's product surface. Everything below is **mocked** in this session
 (the posture machine runs client-side with simulated activation) but the contracts,
 markers, and postures are production-shaped so the core drops in without UI changes.*

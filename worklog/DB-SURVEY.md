@@ -11,38 +11,13 @@ channel) and concurrent UI readers.
 
 ## Part 1 — current storage reality
 
-### 1.1 The SQLite session store in diskwizard-core (`crates/diskwizard-core/src/session/mod.rs`)
+### 1.1 The SQLite session store — REMOVED (2026-11-30, production-hardening session)
 
-A rusqlite-backed `SessionStore { conn: Connection }` (session/mod.rs:11-13), opened with
-pragmas `journal_mode=WAL` (session/mod.rs:32), `synchronous=NORMAL` (session/mod.rs:33),
-`foreign_keys=ON` (session/mod.rs:34).
-
-Schema (session/mod.rs:35-54), created with `CREATE TABLE IF NOT EXISTS` (no `user_version`,
-no migration mechanism yet):
-
-- `sessions(id TEXT PRIMARY KEY, device TEXT NOT NULL, created_at INTEGER NOT NULL)`
-- `nodes(session_id TEXT NOT NULL, record INTEGER NOT NULL, node_json TEXT NOT NULL, PRIMARY KEY(session_id, record))`
-- `scan_state(session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, records_done INTEGER NOT NULL, records_total INTEGER NOT NULL, updated_at INTEGER NOT NULL)`
-
-What it stores: whole `FileNode`s serialized as one JSON `TEXT` blob per MFT record
-(session/mod.rs:68-81), plus a stage checkpoint `(stage, records_done, records_total)`
-upserted per call (session/mod.rs:83-90). Sessions get UUID v4 ids (session/mod.rs:58-65).
-
-Checkpoint/resume behavior: `save_nodes` is an `INSERT OR REPLACE` per node — the header
-comment says "upsert — resumable across re-walks" (session/mod.rs:67); each insert is its own
-implicit transaction (no explicit `BEGIN` batch), so a crash loses only the in-flight row.
-`load_nodes` re-reads every row for a session, **skips corrupt JSON rows with a warn instead
-of failing** (session/mod.rs:100-105), and sorts by `record` (session/mod.rs:107).
-`load_checkpoint` returns `(stage, records_done, records_total)` (session/mod.rs:111-127);
-`list_sessions` lists from the tiny `sessions` table ordered by `created_at DESC`
-(session/mod.rs:129-145).
-
-Gap vs. what is required: it is a prototype — nodes are opaque JSON (no queryable columns, no
-parent/path/size/mtime indexes, no pushdown of filter/sort/pagination, no count-only query,
-no totals), there are no extents/errors/filters tables, and it is **not wired into the app**:
-its only callers are the core integration test (`crates/diskwizard-core/tests/seeded_image.rs:246-256`)
-and its own unit test. The workspace already pins `rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }`
-(Cargo.toml:24; Cargo.lock has `rusqlite 0.43.0` + `libsqlite3-sys 0.40.0`).
+The rusqlite `SessionStore` this section described (`crates/diskwizard-core/src/session/mod.rs`)
+was deleted as dead code — it was wired to nothing. No `rusqlite` in any Cargo.toml/Cargo.lock;
+the module directory does not exist. Removal evidence: `scripts/dev/check-windows.sh:8-13`,
+`docs/audits/AUDIT-DEAD-CODE.md`. The schema text survives in git history (this file at
+`49d18b4`). **No SQLite, no sled, no redb — no embedded database exists in the product today.**
 
 ### 1.2 The `.rsf` JSON session files in diskwizard-ipc (`crates/diskwizard-ipc/src/state.rs`)
 
@@ -257,7 +232,16 @@ the scan pipeline as the single writer and UI queries as concurrent readers.
 
 ---
 
-## Part 3 — decision
+## Part 3 — decision (SUPERSEDED 2026-12-02)
+
+> **SUPERSEDED by the wiring-stable-release session's Decision B1** (`worklog/WIRING-PLAN.md`):
+> the reference corpus binary-greps to ZERO sqlite3 API usage (`worklog/REF-DATABASE.md` §1) —
+> the reference's store is the proprietary `.rsf` record-decomposition session file, not SQL.
+> Per the no-fabrication rule, DiskWizard stays on its working JSON `.rsf` store, semantically
+> aligned to the reference's record classes/naming/lifecycle where the corpus documents them.
+> Part 3 below is the 2026-11-30 decision record, kept as history.
+
+### Original decision (2026-11-30)
 
 ### Pick: **SQLite via rusqlite** (keep `rusqlite = "0.43.0", features = ["bundled"]`)
 

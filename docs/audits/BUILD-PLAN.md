@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/BUILD-PLAN.md`.
+> Engine-foundation gate plan (commit 3d74769) — EXECUTED. The living build doc is BUILD.md; the CI default-members split it documented survives in Cargo.toml comments.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # DiskWizard — BUILD-PLAN (Phase-0 gate document)
 
 Consolidates agents A–F (worklog/UI-SURFACE.md, REF-NTFS-DEEP.md, REF-FORENSIC.md,

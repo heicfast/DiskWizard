@@ -11,14 +11,22 @@ rejected), attribute iteration (resident + non-resident), runlist decode (signed
 deltas, sparse), $FILE_NAME (parent refs, namespaces), $Bitmap, MFT walk with
 extent-addressed record reads + $MFTMirr fallback, quick scan with tree
 reconstruction (orphans/cycles), deletion detection + confidence, recovery with
-byte-identical SHA-256 verification, SQLite session persistence (WAL, checkpoints).
-Windows raw-device layer (`crates/diskwizard-core/src/device/raw.rs`) is written and
-cited but is compile-verified only on Windows CI — see `worklog.md` for exactly what
-is and is not validated.
+byte-identical SHA-256 verification, `.rsf` JSON session files in the bridge
+(`crates/diskwizard-ipc/src/state.rs` — no SQLite; the old core-side SessionStore
+was removed as dead code, see docs/ROADMAP.md).
+Windows raw-device layer (`crates/diskwizard-core/src/device/raw.rs`) is
+runtime-validated by the `device-e2e` workflow against real VHDs and
+clippy-checked for msvc from Linux (`scripts/dev/check-windows.sh`) — see
+`worklog.md` for exactly what is and is not validated. The full 36-op
+`RecoveryConnector` contract is wired to the real engine through
+`crates/diskwizard-ipc` + `src-tauri` (39 commands, Channel-based streaming —
+ARCHITECTURE.md). The UI runs the deterministic mock connector by default in
+dev (`VITE_CONNECTOR` unset); CI and release builds pin
+`VITE_CONNECTOR=tauri`, so the shipped bundle contains no mock.
 
-Scope discipline: NTFS only, no carving/imaging/VSS (docs/ROADMAP.md). SMART is now REAL: hybrid IOCTL (NVMe health log + ATA attributes) + WMI reliability counters (worklog/SMART-PLAN.md; hardware validation evidence worklog/VALIDATION/SMART/).
+Scope discipline: NTFS only, no carving/imaging/VSS (docs/ROADMAP.md, SCOPE.md). SMART is now REAL: hybrid IOCTL (NVMe health log + ATA attributes) + WMI reliability counters (worklog/SMART-PLAN.md; hardware validation evidence worklog/VALIDATION/SMART/).
 Phase-0 research with per-claim citations lives in `worklog/`; the plan is
-`worklog/BUILD-PLAN.md`. Reference projects (TestDisk, Sleuth Kit, ntfs-recover,
+`docs/audits/BUILD-PLAN.md`. Reference projects (TestDisk, Sleuth Kit, ntfs-recover,
 mft-rescue, halim-recovery, sectorforge) were studied with agents and re-implemented
 from understanding with citations — no code copied.
 

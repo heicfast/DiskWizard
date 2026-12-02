@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/AUDIT-QUALITY.md`.
+> Point-in-time quality audit (tree f2df3d5); driven the production-hardening session (worklog.md Task 9).
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # AUDIT-QUALITY — full code-quality audit of the DiskWizard product codebase
 
 - **Scope:** all product Rust code — `crates/diskwizard-core/src` (17 files), `crates/diskwizard-ipc/src` (4 files), `crates/diskwizard-testkit/src` (lib, seed, bin/dw-e2e), `src-tauri/src` (lib, commands, main, build), `ui/src-tauri/src` (lib, commands/mod, commands/system, main, build). The `ui/src-tauri` crate turned out to be a **dead legacy shell** (see 9.6) and is audited as such. Windows PowerShell e2e scripts and TS/UI code are out of scope for this audit.

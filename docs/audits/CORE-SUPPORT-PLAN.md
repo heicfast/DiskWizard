@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/CORE-SUPPORT-PLAN.md`.
+> Core-support session gate plan — EXECUTED; superseded by the wiring session's worklog/WIRING-PLAN.md.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # DiskWizard — Core Support Plan (gate document)
 
 Session "Core support for the full UI feature set" (worklog.md Task ID 7). Consolidates the six Phase-0 sheets produced by parallel read agents A–F on the tree at b2428d1 (post-845139c): UI-SURFACE.md (supersedes the session-5 sheet), CORE-STATE.md, STREAMING-MODEL.md, DB-SURVEY.md, TREE-REFERENCE.md, FILTER-MODEL.md. The cross-reference below is agent G's mandate, consolidated by the main agent from those sheets; every gap cites its sheet, and the sheets cite file:line. **Nothing in the product tree changes before this plan is committed and pushed.** Implementation phases (session T4–T20) execute against this document in order.

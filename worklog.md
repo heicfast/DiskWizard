@@ -606,3 +606,42 @@ Stage Summary:
 - **Honest stop:** the sandbox turn's step budget ended here. Code changes (Phases 2–6)
   are NOT started — WIRING-PLAN.md is the resume point; next action is T4 (docs to
   reality) then T9 batch one (device list + default connector).
+
+## Session wiring-stable-release (2026-12-02) — T4 complete: docs to current reality
+
+- **Session resumed** from the honest stop at `7e3d3b4` (step budget). Environment rebuilt in a
+  fresh sandbox: rustc 1.100.1 (repo pin, sandbox-local toolchain), pnpm 12.15, UI deps
+  installed; corpus re-cloned at `be0cfe9` (matches the recorded baseline). Local baseline
+  gates green before any change: fmt + clippy -D warnings + 153 core/17+4 integration/12
+  bridge/1 ipc unit tests (engine), 145/145 vitest.
+- **CREATE-MISSING (8 docs, 1,083 lines, every claim file:line-verified by three parallel
+  doc agents + main-agent review):** `ARCHITECTURE.md` (208 — the 4-layer stack, layering
+  rules, connector architecture, threading, .rsf persistence, data flows),
+  `BUILD.md` (135), `TESTING.md` (161), `RELEASE.md` (108 — the real tag-triggered
+  pipeline + v0.1.0-dev.1 history), `SECURITY.md` (133 — privilege model, read-only
+  sources, supply chain, self-signed-dev-cert honesty), `SCOPE.md` (85),
+  `docs/CAPABILITY-MATRIX.md` (159 — 37 rows, 6 status values),
+  `docs/OPEN-ITEMS.md` (94 — engine/IPC/UI/validation/deferred groups, in-flight items
+  marked). IPC-CONTRACT.md deferred to T16 (after the wiring surface is final).
+- **UPDATE:** README.md (stale SQLite claim → .rsf reality; device-layer validation
+  claim corrected); ROADMAP.md header (2026-12-02 refresh, landed-since list);
+  DB-SURVEY.md (§1.1 → removal note; Part 3 SQLite decision marked SUPERSEDED by
+  WIRING-PLAN Decision B1); UI-SURFACE.md (dead `ui/src-tauri` shell claim removed —
+  that dir no longer exists; refresh banner + 39-command correction);
+  worklog/CORE-SURFACE.md (absorbed CORE-STATE's `run_scan` stage machine as §12 with
+  re-verified current line numbers).
+- **ARCHIVED to docs/audits/ (12 files, git mv, historical headers + README index):**
+  AUDIT-{DEAD-CODE,NAMING,PRIVILEGE,QUALITY,WINDOWS-API}, BUILD-PLAN, PRODUCTION-PLAN,
+  CORE-SUPPORT-PLAN, PORT-MATRIX{,-2}, BENCHMARK-PLAN, CORE-STATE. All citations in
+  living docs updated (README, AGENTS, CONTRIBUTING, 3 ADRs, ROADMAP, WINDOWS-API,
+  PARITY-DELTAS, OPEN-ITEMS, CORE-SURFACE, WIRING-PLAN, check-windows.sh).
+- **MARKED HISTORICAL in place:** docs/LICENSING-ARCHITECTURE.md (prominent
+  MOCK-ONLY/design-intent banner — no licensing code exists), ui/worklog.md (pre-merge
+  UI-repo history banner).
+- **DELETED/FOLDED:** worklog/COMPARISON.md (placeholder folded into docs/BENCHMARKS.md);
+  the three case-colliding lowercase ui/docs duplicates (visual-spec, screen-manifest,
+  component-inventory) moved to ui/docs/history/ with banners — fixes the
+  Windows-checkout case collision while preserving the corpus-evidence generation.
+- **Known follow-ups recorded:** commands.rs:1-2 header comment still says "36 ops, 37
+  commands" (39 today — to fix in T16), connector/index.ts:5 "loud stub" wording (T9),
+  state.rs:1086 undocumented unsafe (T15 candidate).

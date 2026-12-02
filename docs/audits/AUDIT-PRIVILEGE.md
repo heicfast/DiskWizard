@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/AUDIT-PRIVILEGE.md`.
+> Point-in-time privilege audit; the decisions live on in docs/ADR/0002-privilege-model.md.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # AUDIT-PRIVILEGE — Privilege model, current state (Audit Agent E)
 
 - **Scope**: every operation in the product tree — 37 `#[tauri::command]`s in the shipped shell

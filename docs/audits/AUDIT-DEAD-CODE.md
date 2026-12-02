@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/AUDIT-DEAD-CODE.md`.
+> Point-in-time dead/duplicate-code audit (tree f2df3d5); its removals are already applied (e.g. ui/src-tauri gone, core SessionStore dropped).
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # AUDIT-DEAD-CODE — dead & duplicate code audit (Agent C)
 
 - **Scope:** every crate (`diskwizard-core`, `diskwizard-ipc`, `diskwizard-testkit`, `src-tauri`/diskwizard-app, `ui/src-tauri`/recovery-wizard-ui), fuzz targets, tests, scripts, workflows, root configs, docs references.

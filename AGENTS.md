@@ -5,7 +5,7 @@ Working agreements for coding agents on DiskWizard.
 ## Before you start
 
 1. Read `worklog.md` (the shared multi-agent log) — the current state lives
-   there. Read `worklog/PRODUCTION-PLAN.md` for the production-hardening plan
+   there. Read `docs/audits/PRODUCTION-PLAN.md` for the production-hardening plan
    and `docs/ROADMAP.md` for precise deferred scopes.
 2. Read `CONTRIBUTING.md` — it codifies the naming convention and the quality
    gates. Follow it; it exists because an audit found 21 naming findings.
@@ -37,7 +37,7 @@ Working agreements for coding agents on DiskWizard.
 - **Strict TS**: `pnpm --dir ui typecheck` must pass with zero errors.
 - **One shell**: `src-tauri` is the only Tauri shell. The old `ui/src-tauri`
   mock-era shell was removed (dead code, evidence in
-  `worklog/AUDIT-DEAD-CODE.md`); do not resurrect it.
+  `docs/audits/AUDIT-DEAD-CODE.md`); do not resurrect it.
 - **Windows-only code is linted for the Windows target before push**
   (`scripts/dev/check-windows.sh`) — Linux clippy cannot see `cfg(windows)`
   blocks.

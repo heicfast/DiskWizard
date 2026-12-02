@@ -2,7 +2,7 @@
 
 This document codifies the project's conventions so they do not drift again.
 Every deviation found in the production-hardening audit
-(`worklog/AUDIT-NAMING.md`, 2026-12-01) was fixed against these rules; new
+(`docs/audits/AUDIT-NAMING.md`, 2026-12-01) was fixed against these rules; new
 code follows them, and review enforces them. When a rule and reality
 conflict, fix reality here first — in a commit that changes the rule and the
 code together.

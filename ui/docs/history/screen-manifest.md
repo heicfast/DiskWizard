@@ -1,5 +1,7 @@
 # Screen & Flow Manifest — Corpus Ground Truth
 
+> HISTORICAL (2026-12-02): Screen & Flow Manifest — Corpus Ground Truth (pre-Session-4 generation; the current manifest is ui/docs/SCREENSHOT-MANIFEST.md). Moved here to end the case-collision with its uppercase twin on Windows checkouts.
+
 > **Corpus source of truth**: `heicfast/easeus-drw-research` (`docs/07-user-flow-uiux.md`, `artifacts/UIUX/01..35`, `artifacts/UIUX/dynamic-ground-truth--*.md`, `artifacts/DRWUI-exe--main-ui-architecture.md`, `artifacts/DRWUI-subsystems--assistant-grading-preview.md`, `artifacts/CORRECTIONS.md`, `screenshots/01..57`).
 > **Application mapping**: Cross-referenced with `docs/UI-MAP.md` and `docs/adr/008-lost-data-flow.md`.
 

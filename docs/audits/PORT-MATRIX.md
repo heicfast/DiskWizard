@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/PORT-MATRIX.md`.
+> Clean-room port matrix (ADR 0003 companion) — every P0/P1/P2 row ported or precisely deferred; superseded by docs/PARITY-DELTAS.md + docs/ROADMAP.md.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # PORT-MATRIX — the clean-room port plan (gate document)
 
 > Task-13 session consolidation (agent G's role, written by the main agent from the six

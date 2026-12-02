@@ -1,5 +1,7 @@
 # Component Inventory — Reference Corpus to Application Mapping
 
+> HISTORICAL (2026-12-02): Component Inventory — Reference Corpus to Application Mapping (pre-Session-4 generation; component coverage now lives in ui/docs/IMPLEMENTATION-STATUS.md). Moved here to end the case-collision with its uppercase twin on Windows checkouts.
+
 > Derived from `artifacts/UIUX/05-components-catalog.md`, `35-redesign-reference-atlas.md`, `DRWUI-exe--main-ui-architecture.md`, and `DRWUI-subsystems--assistant-grading-preview.md`.
 
 ---

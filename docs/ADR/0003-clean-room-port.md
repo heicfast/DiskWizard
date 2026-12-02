@@ -3,7 +3,7 @@
 Status: Accepted.
 Date: 2026-12-01.
 Owners: Task-13 clean-room port session (gate document:
-worklog/PORT-MATRIX.md; Phase-0 sheets: worklog/PRODUCT-STATE.md,
+docs/audits/PORT-MATRIX.md; Phase-0 sheets: worklog/PRODUCT-STATE.md,
 REF-INVENTORY.md, REF-NTFS.md, REF-LOADERS.md, REF-SIGNATURES.md,
 REF-GRADING.md; corpus: heicfast/easeus-drw-research @ be0cfe9).
 
@@ -55,7 +55,7 @@ performed so the result stays a clean-room re-implementation.
    CI machinery, as recorded since Task 8).
 4. **No hallucination.** If the corpus does not document a behavior, that
    surface is not ported; the gap is recorded as UNRESOLVED in
-   worklog/PORT-MATRIX.md §5. Current behavior is preserved where sensible,
+   docs/audits/PORT-MATRIX.md §5. Current behavior is preserved where sensible,
    with a PARITY-DELTAS entry where the corpus is silent.
 5. **No behavior change beyond the port.** Existing working surfaces keep
    working; ports are additive or replace a weaker implementation with the
@@ -102,6 +102,6 @@ preserve-entry in PARITY-DELTAS (not invented parity).
 
 Every Phase-0 sheet was produced by agents reading the corpus and citing
 file + function + address; the sheets contain no copied code. The ports that
-follow (worklog/PORT-MATRIX.md §1–§3) are fresh Rust implementations from
+follow (docs/audits/PORT-MATRIX.md §1–§3) are fresh Rust implementations from
 those behavioral descriptions. The audit trail is: corpus citation in commit
 + test proving the behavior + PARITY-DELTAS for every divergence.

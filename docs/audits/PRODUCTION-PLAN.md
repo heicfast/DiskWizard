@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/PRODUCTION-PLAN.md`.
+> Production-hardening gate plan — EXECUTED (T15 shipped, worklog.md Tasks 9-11).
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # DiskWizard — Production-Hardening Plan (Phase 0 consolidation, agent G)
 
 Consolidated by the main agent from the six Phase-0 sheets, cross-referenced against the

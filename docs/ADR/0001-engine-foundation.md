@@ -27,7 +27,7 @@ the TS adapter — commit 49d18b4).
    past the bridge; the bridge never leaks into the shell.
 3. **One shell** (`src-tauri`, the workspace member) — the mock-era
    `ui/src-tauri` shell was removed as dead code (production-hardening
-   session, evidence in worklog/AUDIT-DEAD-CODE.md).
+   session, evidence in docs/audits/AUDIT-DEAD-CODE.md).
 4. **Honest typed errors over simulated data:** operations the engine
    cannot truthfully back return typed errors (`not-implemented`,
    `health-unavailable`), never fabricated values.

@@ -44,9 +44,9 @@ The contract is specified in `src/connector/contract.ts` and documented in
 | Doc                           | Contents                                                            |
 | ----------------------------- | ------------------------------------------------------------------- |
 | `docs/AUDIT-REPORT.md`        | Full corpus-to-application parity audit + 55-parameter grid + fixes |
-| `docs/screen-manifest.md`     | Screen & flow manifest derived from the corpus                      |
-| `docs/visual-spec.md`         | Visual parameters specification with corpus citations               |
-| `docs/component-inventory.md` | Complete component inventory derived from the reference             |
+| `docs/history/screen-manifest.md` (historical corpus generation; current: `docs/SCREENSHOT-MANIFEST.md`)     | Screen & flow manifest derived from the corpus                      |
+| `docs/history/visual-spec.md` (historical corpus generation; current: `docs/VISUAL-SPEC.md`)         | Visual parameters specification with corpus citations               |
+| `docs/history/component-inventory.md` (historical corpus generation) | Complete component inventory derived from the reference             |
 | `docs/ACCEPTANCE.md`          | Session verdicts: the 55-parameter grid per surface                 |
 | `docs/SCREENSHOT-MANIFEST.md` | The 63-capture corpus inventory + VLM evidence index                |
 | `docs/VISUAL-SPEC.md`         | Design tokens with per-value sources + §A11 mapping                 |

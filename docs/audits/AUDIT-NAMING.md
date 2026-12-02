@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/AUDIT-NAMING.md`.
+> Point-in-time naming audit (tree f2df3d5); all 21 findings fixed per CONTRIBUTING.md.
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # AUDIT-NAMING — Naming & Consistency Audit (Phase 0, Session 7)
 
 - **Date:** 2026-12-01

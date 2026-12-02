@@ -4,7 +4,7 @@ Every Win32 API the product uses, its contract, its error surface, and its
 privilege requirement. New API ⇒ new row, in the same commit
 (CONTRIBUTING.md). Sources: Microsoft Learn pages cited per row (fetched and
 verified 2026-12-01; the audit's per-call verification trail is in
-`worklog/AUDIT-WINDOWS-API.md`). Crate: `windows 0.62.2`.
+`docs/audits/AUDIT-WINDOWS-API.md`). Crate: `windows 0.62.2`.
 
 Privilege context: `docs/ADR/0002-privilege-model.md` — the app runs
 elevated via a `requireAdministrator` manifest; the device layer is the only
@@ -70,7 +70,7 @@ From Microsoft "File buffering"
 ## Verification trail
 
 - Per-call verification against Microsoft Learn (2026-12-01) with verdicts:
-  `worklog/AUDIT-WINDOWS-API.md` (including the addendum covering
+  `docs/audits/AUDIT-WINDOWS-API.md` (including the addendum covering
   `GetFileSizeEx`).
 - The cfg(windows) surface is checked + clippy'd for
   `x86_64-pc-windows-msvc` before every push

@@ -1,6 +1,6 @@
 # PARITY-DELTAS — deliberate divergences from the reference
 
-> Companion to docs/ADR/0003-clean-room-port.md and worklog/PORT-MATRIX.md.
+> Companion to docs/ADR/0003-clean-room-port.md and docs/audits/PORT-MATRIX.md.
 > Every entry: the behavior, the reference's documented semantics (corpus
 > citation), the product's semantics, the rationale, and a measurement where
 > the claim is performance. Two entry kinds:

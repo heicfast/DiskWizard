@@ -172,7 +172,7 @@ smart/win.rs (cfg(windows)): `probe_opens` (:101), `query_bus_type` (:137), `que
 
 ## 4. Persistence — there is NO embedded database
 
-- The SQLite `SessionStore` described in worklog/DB-SURVEY.md §1.1 **no longer exists**: `crates/diskwizard-core/src/session/` is gone (find over the tree returns nothing), `rusqlite` appears in no Cargo.toml and no Cargo.lock entry (grep over /home/z/my-project/DiskWizard returns nothing; lockfile has 410 packages, none rusqlite). The production-hardening session removed it — scripts/dev/check-windows.sh:8-13 documents "removed the dead core SessionStore (dropping rusqlite/uuid/serde_json from the engine — worklog/AUDIT-DEAD-CODE.md)". **No SQLite, no sled, no redb, no custom DB — no tables, no schema, no WAL/pragmas/checkpoints exist today.**
+- The SQLite `SessionStore` described in worklog/DB-SURVEY.md §1.1 **no longer exists**: `crates/diskwizard-core/src/session/` is gone (find over the tree returns nothing), `rusqlite` appears in no Cargo.toml and no Cargo.lock entry (grep over /home/z/my-project/DiskWizard returns nothing; lockfile has 410 packages, none rusqlite). The production-hardening session removed it — scripts/dev/check-windows.sh:8-13 documents "removed the dead core SessionStore (dropping rusqlite/uuid/serde_json from the engine — docs/audits/AUDIT-DEAD-CODE.md)". **No SQLite, no sled, no redb, no custom DB — no tables, no schema, no WAL/pragmas/checkpoints exist today.**
 - What persistence exists: **JSON session files**, `.rsf`, written by `AppState::save_session` (state.rs:450-484) into `sessions_dir` (set at app setup, src-tauri/src/lib.rs:51-56 → `app_data_dir/sessions`). Format: `SessionFile { version: u32 (=1), meta: SessionMeta, params: ScanParams, nodes: Vec<FileNode>, paths: BTreeMap<u64,String> }` (state.rs:617-624), serialized `serde_json::to_vec_pretty` (state.rs:479). Intentional mixed casing (DTO camelCase + engine FileNode snake_case) — frozen v1 format (comment state.rs:609-616).
 - `load_session` (state.rs:486-551): bare names resolve against sessions_dir; version != 1 → `session-corrupt`; rebuilds `dtos`/`index` from nodes+paths and registers the job as `completed`/`done`. `list_sessions` scans `*.rsf` sorted by saved_at DESC (state.rs:553-574); `get_session_meta` (state.rs:576-586).
 - Resume semantics: **a session loads results, not a scan** — loading creates a completed job handle (state.rs:537-550); a cancelled quick scan still auto-saves its partial node set (finish_scan → save_session, state.rs:1010-1013), but there is no mid-scan resumable checkpoint (scan restarts from record 0; the old `scan_state` checkpoint table is gone with SessionStore).
@@ -240,3 +240,18 @@ Provides: deterministic seeded NTFS image building — `SeedFile` builder DSL (l
 5. `get_thumbnail` → None, `pick_directory` → None, `apply_repair`/`undo_repairs` → not-implemented, raw-origin tree mode → empty page (commands.rs:181-189, :526-528, :405-438; results.rs:388-394).
 6. `scan_id`/`job_id` are `scan-<uuid4>`/`job-<uuid4>` strings (state.rs:361, results.rs:628); node ids are `mft-<record>` (results.rs:76) — no cross-scan uniqueness.
 7. Device serial is always `""` in the Device DTO (state.rs:302) — real serials only flow through SMART's model.
+
+## 12. `run_scan` stage machine + progress internals (merged from the archived CORE-STATE sheet, re-verified 2026-12-02 at current line numbers)
+
+`run_scan` (state.rs:808+) implements a four-stage string machine with fixed weights (comment state.rs:851-853):
+
+| Stage | Weight | Entry | What it actually does |
+|---|---|---|---|
+| `volume-analysis` | 0.04 | thread start (state.rs:825) | wraps device in `OffsetDevice`, `NtfsVolume::open`, stores the open volume on the job for preview/recovery (state.rs:839-848); `bytes_total` set from the real boot sector |
+| `quick-index` | 0.80 | state.rs:848 | the real MFT walk via `quick_scan`; every node appended to the job's in-memory structures; progress: `stage_progress = fraction`, `overall = (0.04 + 0.80*fraction).clamp(0, 0.84)`, `bytes_scanned = records_done * 1024` (`record_size_hint` const, state.rs:818/877 — **synthetic, not measured**; snapped to `bytes_total` at walk end), ETA = `(elapsed/fraction)*(1-fraction)` after `elapsed>0.05 && fraction>0.02` |
+| `tree-build` | 0.16 | state.rs:910 | `build_paths` + recycle flow + junk-suppressed index rebuild; **no intermediate progress — overall jumps 0.84 → 1.0 at finish** |
+| `done` | — | `finish_scan` (state.rs:991+) | sets `completed_at`, final broadcast, auto-saves the `.rsf` session |
+
+Other progress facts (current tree): `badSectorMap` always empty (dto.rs:78; init state.rs:666); `currentPath` = the node's **name**, not a path (state.rs:820 area — the on_node closure); `recoverableDuringScan`/`deviceConnected` hardcoded `true` in defaults; emission cadence = every 128-record engine tick + stage transitions + pause/resume/subscribe + finish. Engine `Stage::Deep`/`deep-walk`/`carve` contract stages are never emitted. `files_found` counts directories too; `data_found_bytes` sums real_size for non-directories. Loaded sessions keep default zeroed progress counters with status `completed` (load_session state.rs:537-547 overwrites status/stage only).
+
+The full 2026-11-30 gap assessment (G1–G22, several since fixed — e.g. the skipped-classification fix landed at 734b0ba, the SMART subsystem landed since) is preserved at **docs/audits/CORE-STATE.md** (historical).

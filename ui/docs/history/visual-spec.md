@@ -1,5 +1,7 @@
 # Visual Parameters Specification — Corpus & Adopted Token Evidence
 
+> HISTORICAL (2026-12-02): Visual Parameters Specification — Corpus & Adopted Token Evidence (pre-Session-4 corpus-evidence generation; the current spec is ui/docs/VISUAL-SPEC.md). Moved here to end the case-collision with its uppercase twin on Windows checkouts.
+
 > **Sources**:
 >
 > 1. Adopted theme token layer (`src/theme/adopted/tokens.css` & `src/theme/adopted/themes.ts` per ADR-007)

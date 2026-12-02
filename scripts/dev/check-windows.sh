@@ -6,7 +6,7 @@
 # this script worked around rusqlite's bundled-C dependency with a scratch
 # crate covering only the device sources. The production-hardening session
 # removed the dead core SessionStore (dropping rusqlite/uuid/serde_json from
-# the engine — worklog/AUDIT-DEAD-CODE.md), so the whole engine + bridge +
+# the engine — docs/audits/AUDIT-DEAD-CODE.md), so the whole engine + bridge +
 # testkit are now pure Rust and check/clippy DIRECTLY for the Windows target:
 # every cfg(windows) block in every crate is linted before push. This kills
 # the "Windows-only clippy failure after push" class (ci run 46513579909,

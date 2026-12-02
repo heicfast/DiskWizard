@@ -1,5 +1,10 @@
 # Worklog — recovery-wizard-ui-new
 
+> **HISTORICAL (2026-12-02): pre-merge UI-repo history.** This log covers the standalone
+> `recovery-wizard-ui-new` repo era (D1–D8 mock-era fixes) before the UI merged into
+> DiskWizard with full history. Product-session entries are NOT appended here — the live
+> append-only log is the repo-root `worklog.md` (per AGENTS.md).
+
 Multi-session work log. Append-only; newest at the bottom. Format per SOP:
 what / why / evidence / next.
 

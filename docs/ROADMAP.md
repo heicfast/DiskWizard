@@ -1,10 +1,14 @@
 # DiskWizard — Roadmap (precise deferred scopes)
 
-State as of 2026-11-30, session "NTFS recovery engine foundation" (see
-`worklog.md` for the audit trail and `worklog/BUILD-PLAN.md` for the plan this
-executes). The pre-engine roadmap (mock-era product plan, preserved in git
-history at the T4 merge) listed simulated features; this file now reflects
-reality. **NTFS-first discipline: nothing below is implemented yet; each item
+State as of 2026-12-02 (refreshed by the wiring-stable-release session; see
+`worklog.md` for the audit trail, `docs/audits/BUILD-PLAN.md` for the foundation plan,
+`worklog/WIRING-PLAN.md` for the in-flight wiring gate). The pre-engine roadmap
+(mock-era product plan, preserved in git history at the T4 merge) listed simulated
+features; this file now reflects reality. Landed since the 2026-11-30 pass: the SMART
+subsystem (worklog/SMART-PLAN.md), the signatures/carrying layer (`crates/diskwizard-core/src/signatures/`),
+the recycle flow, LZNT1, EBR/GPT hardening, volume validation, the T17 fidelity
+reconciliation — see worklog.md Tasks 13–21. The wiring session (mock removal +
+real-data wiring of every UI surface) is IN FLIGHT. **NTFS-first discipline: nothing below is implemented yet; each item
 carries its exact scope so a future session can pick it up without
 re-discovery.** NTFS done well beats six filesystems done badly.
 
@@ -21,7 +25,7 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   classification. (The core-side SQLite `SessionStore` was removed as dead
   code in the production-hardening session — the shipped session format is
   the bridge's `.rsf` JSON files in `diskwizard-ipc`; evidence in
-  worklog/AUDIT-DEAD-CODE.md.)
+  docs/audits/AUDIT-DEAD-CODE.md.)
 - Partition layer (`partitions.rs`): MBR + GPT enumeration with NTFS
   boot-sector probing as the authoritative detector; `device::OffsetDevice`
   exposes a partition as a volume — the engine scans whole-disk devices
@@ -145,7 +149,7 @@ re-discovery.** NTFS done well beats six filesystems done badly.
   structure after T15.
 
 
-## Clean-room port session deferrals (Task 13, worklog/PORT-MATRIX.md P1/P2 rows)
+## Clean-room port session deferrals (Task 13, docs/audits/PORT-MATRIX.md P1/P2 rows)
 
 Precise scope, each port is a coherent unit for a follow-up session (every
 input is already extracted and cited in the Phase-0 sheets):
@@ -198,4 +202,4 @@ input is already extracted and cited in the Phase-0 sheets):
    port needs its own extraction pass first.
 7. **USN journal backfill chain, deep scan, other filesystems, carving,
    imaging/VSS**: unchanged ROADMAP deferrals; precise scope in
-   worklog/PORT-MATRIX.md §4.
+   docs/audits/PORT-MATRIX.md §4.

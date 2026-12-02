@@ -2,8 +2,8 @@
 
 Status: Accepted.
 Date: 2026-12-01.
-Owners: production-hardening session (audit: worklog/AUDIT-PRIVILEGE.md;
-plan: worklog/PRODUCTION-PLAN.md §D-P).
+Owners: production-hardening session (audit: docs/audits/AUDIT-PRIVILEGE.md;
+plan: docs/audits/PRODUCTION-PLAN.md §D-P).
 
 ## The request under review
 

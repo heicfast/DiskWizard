@@ -1,3 +1,7 @@
+> HISTORICAL — archived by the wiring-stable-release session (2026-12-02) from `worklog/CORE-STATE.md`.
+> Engine/IPC/shell state sheet documented 2026-11-30 at 49d18b4+845139c — SUPERSEDED by worklog/CORE-SURFACE.md (2026-12-02, which absorbed the run_scan stage machine in §12). Its G1-G22 gap list is the 2026-11-30 assessment; several gaps are since fixed (skipped-classification 734b0ba, SMART subsystem, recycle flow).
+> Content below is the point-in-time record, unmodified; file:line citations pin the tree of that day.
+
 # CORE-STATE — current state of the DiskWizard core/IPC/shell (documented 2026-11-30, tree at 49d18b4+845139c)
 
 Purpose: record exactly what the engine (`crates/diskwizard-core`), the contract bridge (`crates/diskwizard-ipc`), and the Tauri shell (`src-tauri`) do **today** — every stage, counter, structure, and query path — plus the complete gap list against the UI contract (`ui/src/connector/contract.ts`). All citations are repo-relative `file:line`, verified against the current tree. No fix design here.

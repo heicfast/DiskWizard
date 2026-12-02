@@ -5,8 +5,12 @@
 > with a throwing `tauri-connector` stub; since then the UI landed at `ui/`, the repo
 > gained `crates/diskwizard-ipc` + a real root `src-tauri` shell, and
 > `ui/src/connector/tauri/tauri-connector.ts` became a **real invoke/Channel adapter**.
-> Everything below is re-verified against the current tree at `49d18b4..845139c`
-> (2026-11-30). Only what is still true from session 5 was kept, with refreshed line numbers.
+> Everything below is re-verified against the tree at `49d18b4..845139c` (2026-11-30);
+> **refresh note 2026-12-02**: the command count grew 37 → 39 (SMART added
+> `get_smart_data`/`list_health_devices`), the Disk Health page is fully rewired to real
+> SMART, and the recycle-flow landed in the bridge. The page/element demand list below
+> remains the UI inventory; the authoritative current state is
+> `worklog/UI-EXPECTATIONS.md` (2026-12-02).
 
 Purpose: the complete UI→core demand list — every page, interactive element, displayed
 value, filter control, progress indicator, and UI state in `ui/src`, each mapped to the
@@ -567,7 +571,8 @@ Priority-ordered; each names the UI surface that breaks today.
   from ui/src/i18n/en.ts (e.g. `home.title` :87, `scan.quickScanning` :177,
   `scan.readingSector` :180, `results.countOnly` :217, `recovery.filesToRecover`
   :325).
-- The repo still contains a second, thin dev shell at `ui/src-tauri/` (Recovery Wizard
-  0.3.4, 3 helper commands, ui/src-tauri/src/lib.rs:17-21). It is NOT the app shell;
-  the real shell is root `src-tauri` (diskwizard-app, 37 commands,
-  src-tauri/tauri.conf.json with `frontendDist: "../ui/dist"`).
+- (Fixed 2026-12-02 — this conclusion was stale) `ui/src-tauri/` NO LONGER EXISTS: the
+  old dev shell was removed when the real shell landed (verified by `ls ui/`; the removal
+  is recorded in worklog.md Task 5 / docs/audits/CORE-STATE.md's counting note). The one
+  and only shell is root `src-tauri` (diskwizard-app, 39 commands, tauri.conf.json with
+  `frontendDist: "../ui/dist"`).
