@@ -906,3 +906,272 @@ fallback + native-shape fixture; D19 the recycle-family exemption + twin grammar
     bitmap-verified band assignment stands in (PARITY-DELTAS D7). Preview-time up-only
     re-grade + same-type-parent propagation likewise not ported (ROADMAP.md:133-136).
 
+---
+
+## Delta since fc80187 (refreshed at 2c55ae4, 2026-12-02)
+
+Refresh agent P, second pass, same day. Range = fc80187..2c55ae4 (33 commits on
+main; git log fc80187..2c55ae4). Four interleaved lines landed inside that range
+and are now in the tree: (1) the SMART/health line completed (215a589 → 2c55ae4:
+engine providers, IPC, UI rewire, evidence workflow, release pipeline); (2) the
+dedicated recycle-flow port (f0ac815); (3) the T17 signature reconciliation pair
+(e78b036 code-pinned match semantics, ee3bd46 u16-table + validator
+reconciliation); (4) the port-surface-extension session (25d4ce5 → 235a979:
+PORT-MATRIX §8 rows 8.5 LZNT1 decompression, 8.6 EBR chain + GPT hardening,
+8.7 volume validation + the dryRunRepair upgrade). Method: every changed file was
+re-read in the tree at 2c55ae4; test counts are static `#[test]` greps — no cargo
+was run (refresh instruction). This section APPENDS to the fc80187 body above;
+the body text of §1-§9 is untouched and §D.7 below flags exactly which of its
+claims these ports supersede.
+
+### D.1 The SMART/health line — completed (closes §9.6's "no engine code")
+
+- Engine: `crates/diskwizard-core/src/smart/` — six files, 2,367 lines: mod.rs
+  (382), ata.rs (371), nvme_log.rs (267), query.rs (660), win.rs (384,
+  cfg(windows)), wmi.rs (303, cfg(windows)); the five submodules declared at
+  smart/mod.rs:20-30, `pub mod smart` at crates/diskwizard-core/src/lib.rs:16.
+  - mod.rs — the unified model: `SmartData` (smart/mod.rs:165-205) — every field
+    `Option<T>`, summary `source` (:203) + field-granular `provenance:
+    BTreeMap<String, SmartSource>` (:207); `SmartSource {IoctlNvme, IoctlAta,
+    Wmi, Composite}` (:69-75); `HealthStatus` with deliberately NO numeric
+    health score (:57); `SmartData::unsupported` is the honest all-None shape
+    (:219).
+  - nvme_log.rs — `parse_nvme_health_log` (smart/nvme_log.rs:85) +
+    `decode_critical_warning` (:154).
+  - ata.rs — `parse_ata_smart_table` (smart/ata.rs:46), `derived_media_errors`
+    (:102 — reallocated 5 + pending 197 + offline 198), and
+    `sendcmd_in_params_smart_read_data` (:157 — the SENDCMDINPARAMS builder whose
+    register-offset bug the Windows runner caught, 7b2ec7b).
+  - query.rs — pure hybrid dispatch/merge: `assemble` (smart/query.rs:119) does
+    the per-field merge with per-field provenance marks; `dispatch_all` (:314)
+    enumerates every physical drive (direct probe + WMI join on device number) —
+    every drive appears in the output.
+  - win.rs (cfg(windows)) — the Win32 providers: `query_bus_type` (:137),
+    `query_device_number` (:201), `query_device_descriptor` (:226),
+    `query_nvme_health_log` (:275), `query_ata_smart_table` (:355).
+  - wmi.rs (cfg(windows)) — `WMIConnection::with_namespace_path` (smart/wmi.rs:24);
+    MSFT_PhysicalDisk DTO (:31), MSFT_Disk identity DTO (:52-54), the
+    MSFT_PhysicalDiskToStorageReliabilityCounter association (:67) and the
+    reliability-counter DTO (:79).
+- Deps: core's cfg(windows) block gains `Win32_Storage_Nvme` +
+  `Win32_Storage_IscsiDisc` features and `wmi = "0.18.4"`
+  (crates/diskwizard-core/Cargo.toml:28-29, 36); serde_json dev-dep for the DTO
+  wire-shape tests (Cargo.toml:41).
+- IPC: crates/diskwizard-ipc/src/health.rs (173 lines) — `list_health_devices`
+  (health.rs:122), `get_smart_data` (health.rs:149), `HealthDeviceDto` (device +
+  smart, health.rs:170-173); `SmartDataDto` is a re-export alias of the core
+  model (crates/diskwizard-ipc/src/dto.rs:342).
+- Tauri shell: `get_smart_data` (src-tauri/src/commands.rs:310-317) and
+  `list_health_devices` (:321-327) are thin passes to diskwizard-ipc; the legacy
+  `get_health` is now an ADAPTER over the real subsystem — the same SmartData
+  mapped into the original DiskHealth shape (:330-362). All three registered at
+  src-tauri/src/lib.rs:86-88. The shell still talks only to diskwizard-ipc (the
+  T18-5 rule restore, 7b27b65: imports at commands.rs:13-17); the range's last
+  commit 2c55ae4 fixed the `HealthDeviceDto` import (crate-root re-export, not
+  `dto::*` — commands.rs:14-17).
+- UI rewired to real data: ui/src/features/health/health-page.tsx (682 lines) —
+  "every value comes from the unified SmartData model via IPC" (health-page.tsx:43),
+  "Real status badge — no fabricated percentage gauge" (:237), telemetry tiles
+  with per-tile provenance and nulls as "—" (:372), the NVMe health-log section
+  (:497). Query layer `useHealthDevices` (ui/src/queries/health.ts:21-33).
+  Contract: `SmartProvenance` (ui/src/connector/contract.ts:548), `SmartData`
+  (:602-629), `HealthDevice` (:631), `listHealthDevices`/`getSmartData` ops
+  (:640-641). The tauri adapter invokes the real commands
+  (ui/src/connector/tauri/tauri-connector.ts:318-322); the mock mirrors the same
+  shapes (ui/src/connector/mock/mock-connector.ts:1437-1445).
+- Evidence + release CI: .github/workflows/smart-e2e.yml (53 lines) — real-runner
+  SMART validation cross-checked against Get-PhysicalDisk /
+  Get-StorageReliabilityCounter and smartctl (smart-e2e.yml:9-24);
+  .github/workflows/release.yml (73 lines) — the dev-release pipeline (real-connector
+  UI build, NSIS installer, self-signed DEV cert, SHA-256, mandated release notes;
+  release.yml:1-25). worklog/SMART-MATRIX.md (32 lines) — the OS × transport
+  availability matrix. worklog/VALIDATION/SMART/README.md (11 lines, STATUS
+  PENDING first run, :9-11) + T16-TEST-MACHINE-RUNBOOK.md (21 lines).
+- Windows CI fixes in range: MSVC misaligned-deref aborts fixed in raw.rs —
+  `read_unaligned` on DISK_GEOMETRY_EX (crates/diskwizard-core/src/device/raw.rs:257-260)
+  and on STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR (:291-298), `ptr::addr_of!` for
+  STORAGE_PROPERTY_QUERY (:279-283); the platform-truthful honesty test (real
+  disks may be Healthy, dd976fc) at bridge.rs:681+.
+- Tests: `smart_wire_shapes_match_the_ts_contract_exactly`
+  (crates/diskwizard-ipc/tests/bridge.rs:585) and
+  `list_health_devices_is_honest_per_platform_and_reports_unknown_devices`
+  (:681); UI "renders the real-data Disk Health page (unified SMART surface)"
+  (ui/tests/reference-surfaces.test.tsx:76).
+
+### D.2 The recycle flow ported (f0ac815 — closes §9.9)
+
+- crates/diskwizard-core/src/scan/recycle.rs (431 lines): `RecycleInfo` (:51);
+  `parse_i` (:80 — version ∈ {1,2} u32 gate, the drive gate, name after the last
+  backslash, NUL terminator); `is_twin_pair` (:131 — the 2nd-char I↔R swap,
+  case-insensitive from byte 2); `is_recycle_descendant` (:157);
+  `apply_recycle_flow` (:240 — the partitioner: $R/$I pools, first-match-wins
+  CONSUMING pairing, restored name set on the $R twin, consumed $I removed from
+  results) + `RecycleStats` (:217). 8 tests in-module.
+- The bridge tree-build consumes it: the scan pipeline calls
+  `diskwizard_core::scan::recycle::apply_recycle_flow(&ntfs, entries)`
+  (crates/diskwizard-ipc/src/state.rs:916-921), then recycled nodes are filtered
+  into the listing with an extra "recycled" property (state.rs:930-946).
+- The testkit $I twin is a REAL $I stream (version-2 DWORD, the 20-byte unread
+  span, 0x18 size, 0x18 FILETIME, the wide path) inside
+  `build_with_recycle_bin` (crates/diskwizard-testkit/src/lib.rs:767-782, builder
+  at :406).
+- Proof: `recycle_bin_subtree_stays_in_results`
+  (crates/diskwizard-core/tests/seeded_image.rs:669) +
+  `recycle_flow_restores_original_names_and_consumes_the_i_twin` (:738) — the
+  device-e2e 'not-found-in-recycle' failure (run 46594623153) was the motivator.
+- Ledger: PARITY-DELTAS D26 (docs/PARITY-DELTAS.md:499); ROADMAP's recycle entry
+  now records DONE-at-engine-core with the result-group presentation contract
+  still deferred.
+
+### D.3 The signatures line — registry landed + code-pinned (e78b036, ee3bd46; closes the registry half of §9.8)
+
+- `crates/diskwizard-core/src/signatures/` — five files, 3,765 lines: mod.rs
+  (200), raw_signs.rs (505), raw_signs_data.rs (981), magic.rs (1020),
+  validate.rs (1059); `pub mod signatures` at lib.rs:15.
+- raw_signs_data.rs — 139 entries / 199 header signs / 62 tail signs / 46 entries
+  with tails, generated from the corpus's raw_signs.json (md5 bd6aef64…c29) by
+  scripts/gen_raw_signs.py (raw_signs_data.rs:1-6).
+- raw_signs.rs — `parse_sign` (:141) and `identify` (:200) carry the e78b036
+  code-pinned match semantics (KiB min/max gates, the (50−O) tail offset,
+  tail-required entries, sign-length ranking, u32-first dispatch).
+- magic.rs — the u32 4CC magic-key table (:28+) and `dispatch_u16` (:807); the
+  consult order is u32 → u16 → analyser list — the dual-registry "u16 first" doc
+  is an ERRATUM (signatures/mod.rs:6-14).
+- validate.rs — nine `pub fn validate_*` grammar validators (zip :166, pst :342,
+  rar4 :388, ebml :427, mkv :472, heic :522, pdf :552, jpeg :596, wpg :650); the
+  module doc records the reference's "8 structural checks" surface
+  (signatures/mod.rs:15-16). The composed `identify` is at mod.rs:88.
+- `classify::sniff` is re-based on the u32 registry dispatch — PNG 0x474e5089,
+  the four JPEG keys, PDF, ZIP resolved through `magic::dispatch_u32`
+  (crates/diskwizard-core/src/classify/mod.rs:473-485; PARITY-DELTAS D22 at
+  docs/PARITY-DELTAS.md:335).
+- Reconciliation entries D24 (:406) and D25 (:442). Still deferred: the carving
+  PIPELINE (raw-sector walking, fragmentation) — ROADMAP's carving bullet now
+  reads "the signature layer now exists … the carving PIPELINE itself deferred".
+
+### D.4 The port-surface-extension session's engine ports (25d4ce5 → 235a979; PORT-MATRIX §8 rows 8.5-8.7)
+
+- **8.5 LZNT1 decompression (371f2b2)** — supersedes §9.5's "compressed $DATA is
+  copied raw" (and D5's "reference-equal" note: the corpus's .mo line DOES
+  document decompression, REF-NTFSLIB §1):
+  - crates/diskwizard-core/src/ntfs/lznt1.rs (536 lines): `decompress_chunk`
+    (:51), `decompress_stream` (:167), plus the fixture encoder mirror
+    `encode_chunk_for_fixtures` (:234) / `encode_stream_for_fixtures` (:320).
+    12 tests in-module; module declared at ntfs/mod.rs:11.
+  - Plumbing: `NonResident.compression_unit` (ntfs/attribute.rs:46, decoded from
+    the header's +0x22 at attribute.rs:164); `FileNode.compressed` +
+    `FileNode.compression_unit` (scan/mod.rs:51-54, captured at :364-366/:413-415,
+    carried into the node at :479-481); the recovery read-through
+    `read_compressed` (recover/mod.rs:159) dispatched from `read_data` (:122),
+    calling `lznt1::decompress_stream` (:199).
+  - Fixtures: testkit `SeedFile::compressed` (testkit lib.rs:74-81), the
+    compressible 64-byte-cycle content generator (:84-93),
+    `attr_nonres_data_compressed` (:306), the LZNT1 stream built by the CORE
+    encoder (lib.rs:468-471); integration specs `compressed.txt` (20000 B —
+    spans 3 compression units) + `deleted_compressed.docx`
+    (tests/seeded_image.rs:26-34), exercised by the round-trip tests
+    (seeded_image.rs:361).
+  - Ledger: PARITY-DELTAS D27 (docs/PARITY-DELTAS.md:505);
+    worklog/VALIDATION/lznt1/README.md (56 lines).
+- **8.6 EBR chain walk + GPT hardening (8657e52)** — supersedes §9.7's "MBR
+  extended/EBR chains skipped / no backup-GPT" and §2.15's claims:
+  - partitions.rs (953 lines): the EBR chain walk lives in `parse_mbr`
+    (:160-246) — the single-used-extended-entry rule (:167-174), first hop
+    absolute then EBR-relative against the chain base (:188-189, :236-238), the
+    0x31 cap (EBR_CHAIN_CAP :44, enforced :195-198), the ≥2-entry invalid-EBR
+    stop (:211-220), the self-loop guard (:240-244). `parse_partitions`
+    (:75-104): a readable LBA 0 with a bad MBR signature yields an EMPTY table,
+    not an error (:88-91); the hybrid-MBR not-GPT rule (:111).
+  - GPT hardening: `parse_gpt` (:266) + `validate_gpt_header` (:338) — CRC32 poly
+    0xEDB88320 over the header (field zeroed, :392-397) and the entry table
+    (:284), entry size == 0x80 (:39), the 128-entry clamp (:37), the backup GPT
+    at the last LBA (:264, :361-371); `crc32` at :410. 16 tests in-module (3 at
+    fc80187).
+  - Ledger: PARITY-DELTAS D28 (docs/PARITY-DELTAS.md:542);
+    worklog/VALIDATION/partitions-ext/README.md (67 lines). The GUID→name table
+    + LDM detection stay deferred (no consumer surface).
+- **8.7 Volume validation + the dryRunRepair upgrade (235a979)**:
+  - crates/diskwizard-core/src/ntfs/volume_check.rs (609 lines):
+    `StrictDbrError` (:44) + `strict_dbr_validate` (:82);
+    `loose_ntfs_recognize` (:124); `VolumeCheckCode` with the reference's numeric
+    codes (:147); `is_valid_root_dir` (:202); `MftAssessment` (:234) +
+    `check_mft_assessment` (:250); `total_sectors_from_bitmap` (:332); the 6-step
+    `check_volume` (:380). 9 tests in-module; module declared at ntfs/mod.rs:16.
+  - The IPC `dry_run_repair` is now reference-derived
+    (crates/diskwizard-ipc/src/state.rs:1136-1143): the strict-DBR validator
+    finding, the loose-recognizer gate, the 6-step check, the CheckMFT
+    re-derivation, and the backup-DBR probe at the $Bitmap-re-derived last
+    sector; the WRITE path (apply/undo = FixFromDBR/UpdateDBR/Undo) stays
+    deferred (state.rs:1140-1142 doc). Command at commands.rs:397-401,
+    registered src-tauri/src/lib.rs:89, contract op `dryRunRepair`
+    (ui/src/connector/contract.ts:680); bridge test
+    `repair_dry_run_is_reference_derived_on_healthy_and_damaged_volumes`
+    (crates/diskwizard-ipc/tests/bridge.rs:736).
+  - Ledger: PARITY-DELTAS D29 (docs/PARITY-DELTAS.md:584);
+    worklog/VALIDATION/volume-check/README.md (54 lines).
+- Testkit (shared by 8.5/8.7): `SeedFile::compressed` + the compressible content
+  generator (testkit lib.rs:74-93); the backup boot sector written at the
+  volume's LAST sector (lib.rs:525-530) — FixFromDBR's backup source at
+  GetTotalSectors()−1.
+
+### D.5 Worklog extraction sheets + gate documents (added in range)
+
+- This session's six sheets (25d4ce5): worklog/SMART-REMAINING.md (248 lines),
+  REF-RECYCLE.md (399), REF-NTFSLIB.md (558), REF-VOLUME-CHECK.md (367),
+  REF-DEEP-SCAN.md (531), REF-PARTITION-EXT.md (409) — plus PORT-MATRIX.md §8,
+  the port-surface extension gate (PORT-MATRIX.md:275-311: rows 8.1-8.9 with
+  evidence sheets, integration points, priorities, and the UNRESOLVED ledger
+  additions: $I +0x08/+0x10, $LogFile backfill, $EFS, $Max, XPRESS/LZX).
+- Sibling-session sheets: worklog/PORT-MATRIX-2.md (55 lines — the second queue
+  gate: USN journal, $ATTRIBUTE_LIST, FILE0, hex-datarun, RawConfig, FAT, exFAT),
+  REF-USN-JOURNAL.md (322), REF-NTFS-MISC.md (228), REF-FAT.md (545),
+  REF-EXFAT.md (498); plus RECYCLE-SEMANTICS.md / DEEPSCAN-SEMANTICS.md (b36cd25)
+  and SMART-PLAN.md (the realized plan).
+- VALIDATION additions in range: SMART/ (README 11 + T16-TEST-MACHINE-RUNBOOK 21
+  lines), lznt1/ (56), partitions-ext/ (67), volume-check/ (54), signatures/
+  (136).
+- docs/: ROADMAP.md (186 lines) gained the deep-scan scope correction (no
+  whole-volume FILE-stride scan exists in the vendor corpus — the RSTR-anchored
+  MFT locator, orphan-record sweep, and $MFTMirr cross-ref are the documented
+  surfaces) and the recycle DONE entry; PARITY-DELTAS.md now runs D1-D29 (622
+  lines); WINDOWS-API.md gained the SMART IOCTL rows (91 lines).
+- worklog.md: Task-18 / 18-close-out / 20 / 21 entries at worklog.md:474-533 —
+  Task 21 (:517) is the session-OPEN entry; no close-out entry exists yet (the
+  ports' record lives in the PORT-MATRIX §8 DONE marks and the commit messages).
+
+### D.6 Test inventory (static `#[test]` counts — no cargo run, per instruction)
+
+- 191 markers across the pure-Rust crates at 2c55ae4, up from 85 at fc80187
+  (+106). New-module counts: smart 29 (mod.rs 6, nvme_log.rs 4, ata.rs 10,
+  query.rs 9); signatures 30 (raw_signs.rs 7, magic.rs 6, validate.rs 14,
+  mod.rs 3); scan/recycle.rs 8; ntfs/lznt1.rs 12; ntfs/volume_check.rs 9;
+  partitions.rs 16 (was 3).
+- Added tests in existing files: tests/seeded_image.rs 17 (was 16 — the recycle
+  round-trip), bridge.rs 12 (was 9 — smart wire shapes, honest per-platform
+  listing, repair dry-run); classify/mod.rs stays at 7 (the sniff test re-based
+  on the registry, not added).
+- UI: reference-surfaces.test.tsx now renders the real-data Disk Health page
+  (ui/tests/reference-surfaces.test.tsx:76) among the pinned reference surfaces.
+
+### D.7 §9 gap-list status after the delta (which body claims are superseded)
+
+- CLOSED by the range: §9.6 (SMART/health — engine + IPC + UI + evidence now
+  real; repair dry-run real too — apply/undo still deferred); §9.9 (recycle-flow
+  core ported; result-group presentation deferred); §9.7 (EBR chains walked, GPT
+  CRC/backup validated; GUID→name + LDM deferred); §9.8's registry half
+  (raw_signs + dual magic + validators landed; the carving pipeline itself
+  stays deferred); §9.5's LZNT1 half (compressed $DATA now decoded; encrypted
+  $DATA still copied raw).
+- STILL OPEN (unchanged or re-scoped): §9.1 deep scan — evidence now
+  double-pinned (REF-DEEP-SCAN.md + DEEPSCAN-SEMANTICS.md) but the port stays
+  deferred (PORT-MATRIX §8 row 8.8, re-scoped P3); §9.2 per-file $ATTRIBUTE_LIST
+  following and the USN-journal chain — claimed by the sibling queue
+  (PORT-MATRIX-2.md rows 8.2/8.1); §9.3 results-storage workstreams; §9.4
+  bytes_scanned synthetic; §9.10 T14 result groups (needs deep scan + USN first);
+  §9.11 overlap guard; §9.12 buffered I/O; §9.13 bench baseline still
+  bootstrap-null AND SMART evidence still PENDING the first smart-e2e run
+  (worklog/VALIDATION/SMART/README.md:9-11 — no release tag exists yet either);
+  §9.15 T11 middle-band probes. §9.14 Windows 7: the SMART-MATRIX records the
+  truthful per-cell "unsupported by toolchain/namespace" posture
+  (worklog/SMART-MATRIX.md:24-27).
+

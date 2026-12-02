@@ -51,14 +51,26 @@ re-discovery.** NTFS done well beats six filesystems done badly.
 
 ## Next (in dependency order)
 
-1. **Deep scan.** Scope: raw-sector scan for orphaned FILE records
-   (record-size stride + fixup+header validation — ntfs-recover
-   `scanner.rs:314-358` and mft-rescue fixup-required filter, cited in
-   `worklog/REF-NTFS-DEEP.md`, incl. its must-fix list), merged with quick
-   scan via weighted monotonic progress, streamed like quick scan, cancellable,
-   checkpointed in the `.rsf` session format (`diskwizard-ipc`). This also
-   fills the `raw` tree branch and `raw`-origin nodes the connector already
-   models.
+1. **Deep scan.** Scope (CORRECTED + evidence-pinned 2026-12-02 — the vendor
+   surface is NOT a FILE-stride walk): the engine deep pass is the
+   bitmap-gated free-space sector sweep that JUMPS whole in-use clusters and
+   walks free space at sector granularity (FUN_18000c890 @
+   NTFSSearchDLL_decompiled.c :9500-9696), the **RSTR-page anchor**
+   (restart-page magic + wide "NTFS" at +0x90 + the 8-element tail pattern,
+   :9580-9590 — $LogFile physically follows $MFT, so RSTR hits anchor the
+   lost MFT region), the **INDX 8-sector block claim** (contiguous INDX
+   staging, fixup, index-entry walk with sequence-half file-ref equality,
+   run-map translation, dedup — FUN_18000b4c0 @ :8586-8790), and the deep
+   finalize's region merge (FUN_18000a040 @ :7602-7791; the USN injection for
+   found regions at :7781 pairs with the USN module once ported). Evidence:
+   worklog/REF-DEEP-SCAN.md Part 1 (this session's code-pinned extraction) +
+   worklog/DEEPSCAN-SEMANTICS.md (the sibling's independent pinning). The
+   external-OSS FILE-stride walk (ntfs-recover scanner.rs:314-358) is prior
+   art only. Merge with quick scan via weighted monotonic progress, streamed
+   like quick scan, cancellable, checkpointed in the `.rsf` session format;
+   fills the `raw`/`File Path Lost` surfaces the connector already models.
+   A dedicated session — the port-surface-ext session deferred it rather
+   than leave a partial port.
 2. **$ATTRIBUTE_LIST following.** Entry parsing is implemented and unit
    tested (`ntfs/mft.rs`); scope: follow entries to extension records for
    $DATA runs with depth limit 4 + visited-set cycle guard, sorted by
@@ -98,8 +110,11 @@ re-discovery.** NTFS done well beats six filesystems done badly.
 
 - **Other filesystems** — FAT12/16/32, exFAT, ext2/3/4, HFS+, Btrfs, ZFS,
   ReFS: partition-layer enumeration first (MBR/GPT incl. backup structures —
-  reference models cited in `worklog/REF-FORENSIC.md`), then one filesystem
-  at a time behind the same `Device` + scan/recover traits.
+  DONE for MBR+EBR+GPT hardening @ 8657e52; reference models cited in
+  `worklog/REF-FORENSIC.md` + `worklog/REF-PARTITION-EXT.md`), then one
+  filesystem at a time behind the same `Device` + scan/recover traits (the
+  sibling session's PORT-MATRIX-2 §9 claims FAT + exFAT next; their
+  REF-FAT/REF-EXFAT sheets are the evidence base).
 - **Carving** — the signature layer now exists (T17 @ this commit:
   `crates/diskwizard-core/src/signatures/` — the raw_signs registry,
   the dual magic dispatch, and the 8 grammar validators; entry surface
